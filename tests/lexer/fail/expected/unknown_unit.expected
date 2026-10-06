@@ -1,0 +1,6 @@
+8:12: unknown unit 'kg'
+10:14: unknown unit 'kmx'
+12:14: unknown unit 'em'
+14:14: unknown unit 'parsec'
+16:9: unknown unit 'xyz'
+5 lexical error(s)

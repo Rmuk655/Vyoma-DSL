@@ -1,0 +1,9 @@
+11:1: unknown character '@'
+13:12: unknown unit 'kg'
+15:11: integer out of range '99999999999999999999'
+17:22: bad escape '\q' in string
+19:12: unknown character '#'
+21:14: unknown unit 'em'
+23:17: unterminated string
+27:27: unterminated string
+8 lexical error(s)

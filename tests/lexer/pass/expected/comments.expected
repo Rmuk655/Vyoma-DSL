@@ -1,0 +1,53 @@
+3:1    KW_INT         Int
+3:5    IDENT          a
+3:7    ASSIGN         =
+3:9    INT_LIT        1    (1)
+3:10   SEMI           ;
+4:1    KW_INT         Int
+4:5    IDENT          b
+4:7    ASSIGN         =
+4:9    INT_LIT        2    (2)
+4:10   SEMI           ;
+7:1    KW_INT         Int
+7:5    IDENT          c
+7:7    ASSIGN         =
+7:9    INT_LIT        3    (3)
+7:10   SEMI           ;
+9:1    IDENT          x
+9:22   IDENT          y
+14:1   KW_INT         Int
+14:5   IDENT          line_check_after_block
+14:28  ASSIGN         =
+14:30  INT_LIT        4    (4)
+14:31  SEMI           ;
+20:1   KW_INT         Int
+20:5   IDENT          after_line_comment
+20:24  ASSIGN         =
+20:26  INT_LIT        5    (5)
+20:27  SEMI           ;
+26:1   KW_STRING      String
+26:8   IDENT          s1
+26:11  ASSIGN         =
+26:13  STRING_LIT     "// not a comment"
+26:31  SEMI           ;
+27:1   KW_STRING      String
+27:8   IDENT          s2
+27:11  ASSIGN         =
+27:13  STRING_LIT     "/* not a comment */"
+27:34  SEMI           ;
+30:1   KW_DOUBLE      Double
+30:8   IDENT          q
+30:10  ASSIGN         =
+30:12  IDENT          a
+30:14  SLASH          /
+30:16  IDENT          b
+30:17  SEMI           ;
+31:1   KW_DOUBLE      Double
+31:8   IDENT          r
+31:10  ASSIGN         =
+31:12  IDENT          a
+31:13  SLASH          /
+31:14  IDENT          b
+31:15  SEMI           ;
+34:40  IDENT          marker_same_line
+35:1   IDENT          marker_next_line

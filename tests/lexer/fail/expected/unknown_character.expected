@@ -1,0 +1,12 @@
+8:1: unknown character '@'
+10:12: unknown character '#'
+12:12: unknown character '$'
+14:5: unknown character '_'
+16:16: unknown character '&'
+16:20: unknown character '|'
+18:12: unknown character '`'
+18:14: unknown character '`'
+19:11: unknown character '^'
+19:15: unknown character '~'
+19:19: unknown character '?'
+11 lexical error(s)

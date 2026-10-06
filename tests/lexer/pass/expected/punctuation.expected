@@ -1,0 +1,67 @@
+4:1    DOT            .
+4:3    DOUBLE_COLON   ::
+4:6    COLON          :
+4:8    COMMA          ,
+4:10   SEMI           ;
+5:1    LPAREN         (
+5:3    RPAREN         )
+5:5    LBRACE         {
+5:7    RBRACE         }
+5:9    LBRACKET       [
+5:11   RBRACKET       ]
+8:1    IDENT          a
+8:2    DOT            .
+8:3    IDENT          b
+8:4    DOT            .
+8:5    IDENT          c
+9:1    KW_FRAME       Frame
+9:6    DOUBLE_COLON   ::
+9:8    IDENT          ECI
+10:1   IDENT          a
+10:2   COLON          :
+10:3   IDENT          b
+11:1   IDENT          f
+11:2   LPAREN         (
+11:3   IDENT          x
+11:4   COMMA          ,
+11:5   IDENT          y
+11:6   COMMA          ,
+11:7   IDENT          z
+11:8   RPAREN         )
+11:9   SEMI           ;
+12:1   LBRACE         {
+12:2   IDENT          a
+12:3   SEMI           ;
+12:4   IDENT          b
+12:5   SEMI           ;
+12:6   RBRACE         }
+13:1   LBRACKET       [
+13:2   INT_LIT        1    (1)
+13:3   COMMA          ,
+13:4   INT_LIT        2    (2)
+13:5   COMMA          ,
+13:6   INT_LIT        3    (3)
+13:7   RBRACKET       ]
+14:1   IDENT          x
+14:2   LBRACKET       [
+14:3   INT_LIT        0    (0)
+14:4   RBRACKET       ]
+14:5   LBRACKET       [
+14:6   INT_LIT        1    (1)
+14:7   RBRACKET       ]
+17:1   IDENT          a
+17:2   DOUBLE_COLON   ::
+17:4   COLON          :
+17:5   IDENT          b
+20:1   IDENT          fleet2
+20:7   LBRACKET       [
+20:8   INT_LIT        0    (0)
+20:9   RBRACKET       ]
+20:10  DOT            .
+20:11  IDENT          mass
+21:1   IDENT          a
+21:2   DOT            .
+21:3   IDENT          b
+22:1   DOUBLE_LIT     1.5    (1.5)
+22:4   DOT            .
+22:5   IDENT          x
