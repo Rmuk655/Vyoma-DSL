@@ -1,0 +1,25 @@
+4:1    INT_LIT        0    (0)
+5:1    INT_LIT        24    (24)
+6:1    INT_LIT        100    (100)
+7:1    INT_LIT        9223372036854775807    (9223372036854775807)
+10:1   DOUBLE_LIT     0.001    (0.001)
+11:1   DOUBLE_LIT     149597870700.0    (149597870700.0)
+12:1   DOUBLE_LIT     1.5e3    (1500.0)
+13:1   DOUBLE_LIT     1.5E3    (1500.0)
+14:1   DOUBLE_LIT     1.5e-3    (0.0015)
+15:1   DOUBLE_LIT     2.5e+2    (250.0)
+16:1   DOUBLE_LIT     0.0    (0.0)
+19:1   STRING_LIT     ""
+20:1   STRING_LIT     "a"
+21:1   STRING_LIT     "hello world"
+22:1   STRING_LIT     "say \"hi\""
+23:1   STRING_LIT     "back\\slash"
+24:1   STRING_LIT     "line\nbreak"
+25:1   STRING_LIT     "tab\there"
+26:1   STRING_LIT     "mix \" \\ \n \t end"
+27:1   STRING_LIT     "2026-04-01T00:00:00Z"
+28:1   STRING_LIT     "active_fleet.tle"
+29:1   STRING_LIT     "// not a comment"
+30:1   STRING_LIT     "/* not a comment */"
+33:1   KW_TRUE        true
+33:6   KW_FALSE       false

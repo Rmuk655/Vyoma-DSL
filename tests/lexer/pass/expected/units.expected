@@ -1,0 +1,56 @@
+4:1    DISTANCE_LIT   500.0km    (500.0, km)
+4:9    DISTANCE_LIT   45.0m    (45.0, m)
+5:1    ANGLE_LIT      98.2deg    (98.2, deg)
+5:9    ANGLE_LIT      1.57rad    (1.57, rad)
+6:1    DURATION_LIT   5s    (5.0, s)
+6:4    DURATION_LIT   2.0hours    (2.0, hours)
+6:13   DURATION_LIT   3min    (3.0, min)
+6:18   DURATION_LIT   2.0days    (2.0, days)
+9:1    DURATION_LIT   5s    (5.0, s)
+10:1   DISTANCE_LIT   10m    (10.0, m)
+11:1   DISTANCE_LIT   3km    (3.0, km)
+12:1   ANGLE_LIT      90deg    (90.0, deg)
+13:1   DURATION_LIT   2days    (2.0, days)
+16:1   DURATION_LIT   5min    (5.0, min)
+17:1   DURATION_LIT   5.0min    (5.0, min)
+20:1   DISTANCE_LIT   1.5e3km    (1500.0, km)
+21:1   ANGLE_LIT      2.5E-2rad    (0.025, rad)
+24:1   MINUS          -
+24:2   ANGLE_LIT      122.41deg    (122.41, deg)
+25:1   MINUS          -
+25:2   DURATION_LIT   5s    (5.0, s)
+26:1   IDENT          x
+26:2   MINUS          -
+26:3   INT_LIT        5    (5)
+27:1   IDENT          x
+27:2   MINUS          -
+27:3   DURATION_LIT   5s    (5.0, s)
+28:1   IDENT          x
+28:3   MINUS          -
+28:5   DURATION_LIT   5s    (5.0, s)
+31:1   IDENT          s
+32:1   IDENT          min
+33:1   IDENT          m
+34:1   IDENT          km
+37:1   DOUBLE_LIT     500.0    (500.0)
+37:7   IDENT          km
+38:1   INT_LIT        5    (5)
+38:3   IDENT          s
+41:1   KW_DURATION    Duration
+41:10  IDENT          d
+41:12  ASSIGN         =
+41:14  DURATION_LIT   5s    (5.0, s)
+41:17  PLUS           +
+41:19  DURATION_LIT   2min    (2.0, min)
+41:23  SEMI           ;
+42:1   KW_DISTANCE    Distance
+42:10  IDENT          r
+42:12  ASSIGN         =
+42:14  DISTANCE_LIT   2500.0m    (2500.0, m)
+42:21  SEMI           ;
+43:1   KW_ANGLE       Angle
+43:7   IDENT          a
+43:9   ASSIGN         =
+43:11  MINUS          -
+43:12  ANGLE_LIT      10.0deg    (10.0, deg)
+43:19  SEMI           ;

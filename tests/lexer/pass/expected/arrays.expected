@@ -1,0 +1,168 @@
+4:1    KW_ARRAY       Array
+4:6    LT             <
+4:7    KW_DOUBLE      Double
+4:13   GT             >
+4:15   IDENT          coefficients
+4:28   ASSIGN         =
+4:30   LBRACKET       [
+4:31   DOUBLE_LIT     0.0012    (0.0012)
+4:37   COMMA          ,
+4:39   DOUBLE_LIT     0.0456    (0.0456)
+4:45   COMMA          ,
+4:47   DOUBLE_LIT     0.9821    (0.9821)
+4:53   RBRACKET       ]
+4:54   SEMI           ;
+5:1    KW_ARRAY       Array
+5:6    LT             <
+5:7    KW_INT         Int
+5:10   GT             >
+5:12   IDENT          ids
+5:16   ASSIGN         =
+5:18   LBRACKET       [
+5:19   INT_LIT        1    (1)
+5:20   COMMA          ,
+5:22   INT_LIT        2    (2)
+5:23   COMMA          ,
+5:25   INT_LIT        3    (3)
+5:26   RBRACKET       ]
+5:27   SEMI           ;
+6:1    KW_ARRAY       Array
+6:6    LT             <
+6:7    KW_DOUBLE      Double
+6:13   GT             >
+6:15   IDENT          empty_arr
+6:25   ASSIGN         =
+6:27   LBRACKET       [
+6:28   RBRACKET       ]
+6:29   SEMI           ;
+9:1    KW_ARRAY       Array
+9:6    LT             <
+9:7    KW_DOUBLE      Double
+9:13   GT             >
+9:15   IDENT          telemetry
+9:25   ASSIGN         =
+9:27   KW_ARRAY       Array
+9:32   LT             <
+9:33   KW_DOUBLE      Double
+9:39   GT             >
+9:40   LPAREN         (
+9:41   INT_LIT        100    (100)
+9:44   COMMA          ,
+9:46   DOUBLE_LIT     0.0    (0.0)
+9:49   RPAREN         )
+9:50   SEMI           ;
+10:1   KW_ARRAY       Array
+10:6   LT             <
+10:7   KW_INT         Int
+10:10  GT             >
+10:12  IDENT          counts
+10:19  ASSIGN         =
+10:21  KW_ARRAY       Array
+10:26  LT             <
+10:27  KW_INT         Int
+10:30  GT             >
+10:31  LPAREN         (
+10:32  INT_LIT        10    (10)
+10:34  COMMA          ,
+10:36  INT_LIT        0    (0)
+10:37  RPAREN         )
+10:38  SEMI           ;
+13:1   KW_DOUBLE      Double
+13:8   IDENT          first_coeff
+13:20  ASSIGN         =
+13:22  IDENT          coefficients
+13:34  LBRACKET       [
+13:35  INT_LIT        0    (0)
+13:36  RBRACKET       ]
+13:37  SEMI           ;
+14:1   IDENT          telemetry
+14:10  LBRACKET       [
+14:11  INT_LIT        1    (1)
+14:12  RBRACKET       ]
+14:14  ASSIGN         =
+14:16  DOUBLE_LIT     45.2    (45.2)
+14:20  SEMI           ;
+15:1   IDENT          telemetry
+15:10  LBRACKET       [
+15:11  IDENT          i
+15:13  PLUS           +
+15:15  INT_LIT        1    (1)
+15:16  RBRACKET       ]
+15:18  ASSIGN         =
+15:20  IDENT          telemetry
+15:29  LBRACKET       [
+15:30  IDENT          i
+15:31  RBRACKET       ]
+15:33  STAR           *
+15:35  DOUBLE_LIT     2.0    (2.0)
+15:38  SEMI           ;
+18:1   KW_ARRAY       Array
+18:6   LT             <
+18:7   KW_ARRAY       Array
+18:12  LT             <
+18:13  KW_DOUBLE      Double
+18:19  GT             >
+18:20  GT             >
+18:22  IDENT          grid
+18:27  ASSIGN         =
+18:29  KW_ARRAY       Array
+18:34  LT             <
+18:35  KW_ARRAY       Array
+18:40  LT             <
+18:41  KW_DOUBLE      Double
+18:47  GT             >
+18:48  GT             >
+18:49  LPAREN         (
+18:50  INT_LIT        3    (3)
+18:51  COMMA          ,
+18:53  KW_ARRAY       Array
+18:58  LT             <
+18:59  KW_DOUBLE      Double
+18:65  GT             >
+18:66  LPAREN         (
+18:67  INT_LIT        3    (3)
+18:68  COMMA          ,
+18:70  DOUBLE_LIT     0.0    (0.0)
+18:73  RPAREN         )
+18:74  RPAREN         )
+18:75  SEMI           ;
+19:1   KW_ARRAY       Array
+19:6   LT             <
+19:7   KW_ARRAY       Array
+19:12  LT             <
+19:13  KW_ARRAY       Array
+19:18  LT             <
+19:19  KW_INT         Int
+19:22  GT             >
+19:23  GT             >
+19:24  GT             >
+19:26  IDENT          cube
+19:30  SEMI           ;
+22:1   KW_ARRAY       Array
+22:6   LT             <
+22:7   KW_DISTANCE    Distance
+22:15  GT             >
+22:17  IDENT          ranges
+22:24  ASSIGN         =
+22:26  LBRACKET       [
+22:27  DISTANCE_LIT   500.0km    (500.0, km)
+22:34  COMMA          ,
+22:36  DISTANCE_LIT   45.0m    (45.0, m)
+22:41  COMMA          ,
+22:43  DISTANCE_LIT   1.5e3km    (1500.0, km)
+22:50  RBRACKET       ]
+22:51  SEMI           ;
+23:1   KW_ARRAY       Array
+23:6   LT             <
+23:7   KW_DURATION    Duration
+23:15  GT             >
+23:17  IDENT          steps
+23:23  ASSIGN         =
+23:25  LBRACKET       [
+23:26  DURATION_LIT   5s    (5.0, s)
+23:28  COMMA          ,
+23:30  DURATION_LIT   5min    (5.0, min)
+23:34  COMMA          ,
+23:36  DURATION_LIT   2.0hours    (2.0, hours)
+23:44  RBRACKET       ]
+23:45  SEMI           ;
