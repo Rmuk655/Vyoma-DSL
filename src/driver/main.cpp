@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include "vyoma/lexer/Lexer.h"
+#include "../../include/vyoma/lexer/lexer.h"
 
 using namespace vyoma;
 

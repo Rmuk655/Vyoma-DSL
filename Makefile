@@ -28,3 +28,14 @@ $(TARGET): $(SOURCES)
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+TEST_SCRIPT := tests/run_lexer_tests.sh
+
+.PHONY: test
+
+test: $(TARGET)
+	@if [ -n "$(TEST)" ]; then \
+		$(TEST_SCRIPT) -b $(TARGET) "$(TEST)"; \
+	else \
+		$(TEST_SCRIPT) -b $(TARGET); \
+	fi
