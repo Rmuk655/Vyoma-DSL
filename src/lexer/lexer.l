@@ -54,13 +54,16 @@ static int number_len(const char* s) {
     if (s[i] == '.' && isdigit((unsigned char)s[i + 1])) {
         i++;
         while (isdigit((unsigned char)s[i])) i++;
-        if (s[i] == 'e' || s[i] == 'E') {
-            int j = i + 1;
-            if (s[j] == '+' || s[j] == '-') j++;
-            if (isdigit((unsigned char)s[j])) {
-                while (isdigit((unsigned char)s[j])) j++;
-                i = j;
-            }
+    }
+    if (s[i] == 'e' || s[i] == 'E') {
+        int j = i + 1;
+
+        if (s[j] == '+' || s[j] == '-')
+            j++;
+
+        if (isdigit((unsigned char)s[j])) {
+            while (isdigit((unsigned char)s[j])) j++;
+            i = j;
         }
     }
     return i;
@@ -74,8 +77,8 @@ DIGIT   [0-9]
 LETTER  [A-Za-z]
 ID      {LETTER}({LETTER}|{DIGIT}|_)*
 EXP     [eE][+-]?{DIGIT}+
-NUMBER  {DIGIT}+(\.{DIGIT}+({EXP})?)?
-DOUBLE  {DIGIT}+\.{DIGIT}+({EXP})?
+NUMBER  {DOUBLE}|{DIGIT}+
+DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
 
 %%
 

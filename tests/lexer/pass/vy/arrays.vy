@@ -19,5 +19,5 @@ Array<Array<Double>> grid = Array<Array<Double>>(3, Array<Double>(3, 0.0));
 Array<Array<Array<Int>>> cube;
 
 // arrays of units
-Array<Distance> ranges = [500.0km, 45.0m, 1.5e3km];
-Array<Duration> steps = [5s, 5min, 2.0hours];
+Array<Distance> ranges = [500.0km, 45.0m, 1.5e3km, 6E3m, 6e3m, 6e+3m, 6e-3m, 6E+3m, 6E-3m, 1.5e3km, 1.5e-3km, 0.5E2m, 0.001E+3km, 0.0m, 0.0e0m, 1e0m];
+Array<Duration> steps = [5s, 5min, 2.0hours, 6e3s, 6E3min, 1.5e2hours, 1.5e-2s];

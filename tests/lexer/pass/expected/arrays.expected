@@ -150,8 +150,34 @@
 22:36  DISTANCE_LIT   45.0m    (45.0, m)
 22:41  COMMA          ,
 22:43  DISTANCE_LIT   1.5e3km    (1500.0, km)
-22:50  RBRACKET       ]
-22:51  SEMI           ;
+22:50  COMMA          ,
+22:52  DISTANCE_LIT   6E3m    (6000.0, m)
+22:56  COMMA          ,
+22:58  DISTANCE_LIT   6e3m    (6000.0, m)
+22:62  COMMA          ,
+22:64  DISTANCE_LIT   6e+3m    (6000.0, m)
+22:69  COMMA          ,
+22:71  DISTANCE_LIT   6e-3m    (0.006, m)
+22:76  COMMA          ,
+22:78  DISTANCE_LIT   6E+3m    (6000.0, m)
+22:83  COMMA          ,
+22:85  DISTANCE_LIT   6E-3m    (0.006, m)
+22:90  COMMA          ,
+22:92  DISTANCE_LIT   1.5e3km    (1500.0, km)
+22:99  COMMA          ,
+22:101 DISTANCE_LIT   1.5e-3km    (0.0015, km)
+22:109 COMMA          ,
+22:111 DISTANCE_LIT   0.5E2m    (50.0, m)
+22:117 COMMA          ,
+22:119 DISTANCE_LIT   0.001E+3km    (1.0, km)
+22:129 COMMA          ,
+22:131 DISTANCE_LIT   0.0m    (0.0, m)
+22:135 COMMA          ,
+22:137 DISTANCE_LIT   0.0e0m    (0.0, m)
+22:143 COMMA          ,
+22:145 DISTANCE_LIT   1e0m    (1.0, m)
+22:149 RBRACKET       ]
+22:150 SEMI           ;
 23:1   KW_ARRAY       Array
 23:6   LT             <
 23:7   KW_DURATION    Duration
@@ -164,5 +190,13 @@
 23:30  DURATION_LIT   5min    (5.0, min)
 23:34  COMMA          ,
 23:36  DURATION_LIT   2.0hours    (2.0, hours)
-23:44  RBRACKET       ]
-23:45  SEMI           ;
+23:44  COMMA          ,
+23:46  DURATION_LIT   6e3s    (6000.0, s)
+23:50  COMMA          ,
+23:52  DURATION_LIT   6E3min    (6000.0, min)
+23:58  COMMA          ,
+23:60  DURATION_LIT   1.5e2hours    (150.0, hours)
+23:70  COMMA          ,
+23:72  DURATION_LIT   1.5e-2s    (0.015, s)
+23:79  RBRACKET       ]
+23:80  SEMI           ;
