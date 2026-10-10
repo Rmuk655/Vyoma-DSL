@@ -1,0 +1,319 @@
+# Vyoma Parser Plan
+
+**Deadline:** Thu, Oct 15 (working parser + demo)
+**Tool:** bison, C++ mode (`%language "c++"`), classic `%union`, building an AST
+**Source of truth:** the whitepaper (`Whitepaper.pdf`), plus the decisions in §9 below
+**Input:** the token stream from the flex lexer (`lexer-plan.md`)
+
+---
+
+## 1. Goal
+
+Turn the token stream into an AST, or report syntax errors with `line:col` and keep going.
+The parser does **not** check types, frames, units or names. That is the semantic phase
+(Oct 27). The parser only decides whether the program has the right *shape*.
+
+`vyoma --dump-ast file.vy` prints the tree. This is what we show in the Oct 15 demo,
+next to the existing `--dump-tokens`.
+
+---
+
+## 2. What the whitepaper requires us to parse
+
+| Whitepaper § | Construct | Grammar rule (§3) |
+|---|---|---|
+| 2.1, 2.3 | `Distance alt = 500.0km;` and the other typed declarations | `var_decl` |
+| 2.2 | `[a, b, c]`, `Array<Double>(100, 0.0)`, `dcm[1][2]`, `telemetry[1] = 45.2;` | `array_lit`, `Array<T>(...)` call, `index`, `assign` |
+| 2.3 | `start to end step 5s` | `range_expr` |
+| 2.3, 2.7 | `a + b`, `end - start`, `-122.41deg`, `v * 2.5` | binary / unary operators |
+| 2.4 | `Satellite { orbit: o, mass: 250.0 }`, `GroundStation { ... }`, `Target { ... }`, `Sensor { ... }` | `block_init` |
+| 2.4 | `sat.mass = 150.0;`, `fleet2[0].mass = 150.0;` | `assign` with an lvalue chain |
+| 2.4, 2.5 | `LoadTLE("f.tle")`, `WalkerDelta(sats: 24, planes: 6, ...)`, `Keplerian(a: ..., e: ...)` | `call` with named arguments |
+| 2.5 | `SpatialVector<Frame::ECI>(x: 1.0, y: 0.0, z: 0.0)` as a type and as a constructor | `type`, `type '(' args ')'` |
+| 2.5 | `Frame::ECI`, `FOV::Circular(half_angle: 15.0deg)`, `AttitudeLaw::TargetTracking(gs)`, `Sensor::None` | `scoped_name` |
+| 2.6 | C operator precedence, `&&` `||` `!` | §3.3 table |
+| 2.8 | `v.dot(w)`, `r.in_frame(Frame::ECEF, t)`, `orb.propagate(start: t0, duration: 1.0days, step: 10.0s)` | postfix `.` + `call` |
+| 2.9 | `sweep (s in fleet, g in network) over (t in window) { ... }` | `sweep_stmt` |
+| 2.9 | `when (el >= g.min_elevation) { ... }` (nested allowed) | `when_stmt` |
+| 3.1 to 3.5 | Top-level programs: declarations, then a `sweep`, with no `main` | `program` is a list of items |
+
+Not in the whitepaper but added by decision (§9): functions, `if/else`, `while`, `for`,
+`return`, `break`, `continue`, compound assignment.
+
+---
+
+## 3. Grammar
+
+### 3.1 Program and statements
+
+```
+program     := item* EOF
+item        := func_def | stmt
+
+func_def    := type IDENT '(' [param (',' param)*] ')' block
+param       := type IDENT
+
+stmt        := var_decl ';'
+             | assign ';'
+             | expr ';'
+             | block
+             | if_stmt | while_stmt | for_stmt
+             | return_stmt ';' | 'break' ';' | 'continue' ';'
+             | sweep_stmt
+             | when_stmt
+
+block       := '{' stmt* '}'
+var_decl    := type IDENT ['=' expr]
+assign      := lvalue ('=' | '+=' | '-=' | '*=' | '/=') expr
+lvalue      := IDENT | lvalue '.' IDENT | lvalue '[' expr ']'
+
+if_stmt     := 'if' '(' expr ')' block ['else' (block | if_stmt)]
+while_stmt  := 'while' '(' expr ')' block
+for_stmt    := 'for' '(' [var_decl | assign] ';' [expr] ';' [assign] ')' block
+return_stmt := 'return' [expr]
+
+sweep_stmt  := 'sweep' '(' axis (',' axis)* ')' 'over' '(' axis ')' block
+axis        := IDENT 'in' expr
+when_stmt   := 'when' '(' expr ')' block
+```
+
+### 3.2 Types
+
+```
+type        := 'Int' | 'Double' | 'Boolean' | 'String' | 'Void'
+             | 'Distance' | 'Angle' | 'Duration' | 'Epoch' | 'TimeGrid'
+             | 'Frame' | 'Orbit' | 'FOV' | 'Sensor' | 'AttitudeLaw'
+             | 'Satellite' | 'GroundStation' | 'Target'
+             | 'Constellation' | 'GroundNetwork'
+             | 'Array' '<' type '>'
+             | 'SpatialVector' '<' 'Frame' '::' IDENT '>'
+```
+
+`Array<Array<Double>>` works because the lexer has no `>>` token (lexer plan §2.5).
+Only `Frame::X` is accepted inside `SpatialVector<...>`. The whitepaper's bare
+`SpatialVector<Frame>` is notation, not code.
+
+### 3.3 Expressions (lowest to highest precedence)
+
+| Level | Operators | Assoc. | Notes |
+|---|---|---|---|
+| 1 | `to` ... `step` | none | `a to b step c`; TimeGrid range, whitepaper §2.3. `step` is required |
+| 2 | `\|\|` | left | |
+| 3 | `&&` | left | |
+| 4 | `==` `!=` | left | |
+| 5 | `<` `<=` `>` `>=` | left | |
+| 6 | `+` `-` | left | |
+| 7 | `*` `/` `%` | left | |
+| 8 | unary `-` `!` | right | `-5s` is unary minus applied to `5s`, never a negative literal |
+| 9 | postfix `.name`, `[i]`, `(args)` | left | |
+
+```
+primary     := INT_LIT | DOUBLE_LIT | STRING_LIT
+             | DISTANCE_LIT | ANGLE_LIT | DURATION_LIT
+             | 'true' | 'false'
+             | IDENT
+             | scoped_name                          # Frame::ECI, FOV::Circular
+             | type '(' [args] ')'                  # Epoch("..."), Array<Double>(100, 0.0), SpatialVector<Frame::ECI>(x: ...)
+             | type '{' field (',' field)* '}'      # Satellite { orbit: o }   (block initialiser)
+             | '[' [expr (',' expr)*] ']'           # array literal, also Constellation / GroundNetwork literals
+             | '(' expr ')'
+scoped_name := type '::' IDENT
+args        := arg (',' arg)*
+arg         := [IDENT ':'] expr                     # positional or named
+field       := IDENT ':' expr
+```
+
+`call` is `postfix '(' [args] ')'`, so `Keplerian(...)`, `LoadTLE(...)` and `x.dot(y)` are all calls
+on an identifier or member. Whether `Keplerian` exists is the semantic phase's problem.
+
+### 3.4 Points that would be easy to get wrong
+
+| Situation | How the grammar resolves it |
+|---|---|
+| `Epoch start = ...` (declaration) vs `Epoch("...")` (constructor) at the start of a statement | Both begin with `type`. The next token decides: `IDENT` means declaration, `(` or `{` means expression |
+| `Foo<Bar>(...)` vs `a < b` | Only type keywords can be followed by `<` as a generic, and type names are keywords. No conflict |
+| `x - 5` vs `-5` | Unary minus is an operator; the lexer never folds `-` into a literal |
+| `type IDENT '('` is a function definition and `type IDENT '=' / ';'` is a variable | Same prefix, decided by the next token. LALR(1) is enough |
+| Dangling `else` | Avoided: all bodies are mandatory blocks (decision 3) |
+| `{` as a block vs `{` as a block initialiser | A block initialiser always follows a `type` token; a block follows `)`, `else`, or a statement boundary |
+| Assignment as an expression (`if (a = b)`) | Not allowed: assignment is a statement only (decision 4) |
+| `to` / `step` vs identifiers named `step` | Both are keywords (lexer plan §2.1), so they cannot be identifiers |
+
+The target is **zero shift/reduce conflicts** (`%expect 0`). If a conflict appears, fix the grammar
+rather than adding `%expect N`.
+
+---
+
+## 4. AST
+
+One C++ class per node, with a common base `Node { int line, col; virtual ~Node(); }`.
+
+| Group | Nodes |
+|---|---|
+| Program | `Program`, `FuncDef`, `Param` |
+| Types | `SimpleType(kind)`, `ArrayType(elem)`, `SpatialVectorType(frame_ident)` |
+| Statements | `VarDecl`, `AssignStmt(op)`, `ExprStmt`, `Block`, `IfStmt`, `WhileStmt`, `ForStmt`, `ReturnStmt`, `BreakStmt`, `ContinueStmt`, `SweepStmt(axes, time_axis, body)`, `WhenStmt` |
+| Expressions | `IntLit`, `DoubleLit`, `StringLit`, `BoolLit`, `UnitLit(value, unit, kind)`, `Ident`, `ScopedName(type, member)`, `Unary`, `Binary`, `RangeExpr(start, end, step)`, `Call(callee, args)`, `BlockInit(type, fields)`, `ArrayLit`, `Member`, `Index` |
+
+Rules:
+
+- **`line`/`col` come from `vyoma_line`/`vyoma_col`** at the first token of the node. The semantic phase needs them for its error messages.
+- **Unit literals keep `(value, unit)` as written.** The AST does no unit conversion; that happens later (lexer plan §3).
+- **`Call` arguments** are `(optional name, expr)` pairs, so positional and named arguments share one node.
+- **Ownership:** `%union` members are raw pointers (`Node*`, `std::vector<Node*>*`, `char*`). Each pointer kind gets a `%destructor`, so a syntax error does not leak the half-built tree. After a successful parse, the `Program` owns everything.
+- **No semantic annotations** (types, frames, resolved symbols) in the parser's nodes beyond empty fields the semantic phase will fill in.
+
+---
+
+## 5. Required lexer changes
+
+The parser cannot start until these small lexer changes land. They need to go in a PR of their own.
+
+| # | Change | Why |
+|---|---|---|
+| 1 | `{ID}` must set `vyoma_lval.str_val = strdup(yytext)`. Today it only does `return TOK_IDENT;` | The parser has no other way to get an identifier's name |
+| 2 | `parser.y` owns the `%token` list; `lexer.l` includes `parser.tab.hh` instead of the hand-written enum in `token.h`. Keep `VyomaUnit`, `VyomaUnitValue`, `VyomaLVal` and the `vyoma_*` globals in `token.h` | `lexer-plan.md` §5 and CLAUDE.md both say bison owns the token list. Token names stay `TOK_*`, so no lexer rule changes |
+| 3 | `yylex()` wrapper in `parser.y`: calls the flex lexer, then copies `vyoma_lval` into the `%union` according to the token kind | The lexer keeps `int yylex()` and communicates through `vyoma_lval` |
+| 4 | `lexer_adapter.cpp` (`--dump-tokens`) must keep working from the new token header | The lexer tests must still pass; they are our regression suite |
+
+---
+
+## 6. Errors (report `line:col: message`, then recover)
+
+| Error | Example | Message |
+|---|---|---|
+| Unexpected token | `Distance = 5km;` | `1:10: syntax error: unexpected '=', expecting identifier` |
+| Missing `;` | `Int x = 5` followed by a new statement | `syntax error: unexpected 'Int', expecting ';'` |
+| Unclosed `{` / `(` / `[` | | reported at end of file with the position of the opener |
+| `5 km` (number then identifier) | `Distance d = 500.0 km;` | caught as a missing `;` / unexpected identifier. The lexer already warns |
+| Bad `sweep` header | `sweep (s fleet) over ...` | unexpected `fleet`, expecting `in` |
+| `a to b` without `step` | | unexpected `;`, expecting `step` |
+
+**Recovery:** `error` productions at statement level resynchronise on `;` and `}`.
+Use `%define parse.error verbose` for the "expecting ..." text. Stop after 20 errors.
+A lexical error counts too: if the lexer reported any, the driver exits non-zero even when the
+parse itself succeeded, and the semantic phase must not run.
+
+At the end print `N syntax error(s)` and exit with status 1 if N > 0.
+
+---
+
+## 7. Files
+
+| File | Contents |
+|---|---|
+| `src/parser/parser.y` | `%token` list, `%union`, `%destructor`s, grammar, `yylex` wrapper |
+| `include/vyoma/ast/ast.h` | Node classes (§4) |
+| `src/ast/ast.cpp` | `dump()` for each node (`--dump-ast`), destructors |
+| `include/vyoma/parser/parser.h` | `Program* parse(FILE*, int& errors)` |
+| `src/driver/main.cpp` | add `--dump-ast`, keep `--dump-tokens` |
+| `CMakeLists.txt` / `Makefile` | add `src/ast/ast.cpp`; the bison target already exists and is picked up once `parser.y` exists |
+| `tests/parser/pass/vy/*.vy` + `expected/*.expected` | valid programs and their AST dumps |
+| `tests/parser/fail/vy/*.vy` + `expected/*.expected` | invalid programs and their expected stderr |
+| `tests/run_parser_tests.sh` | same layout and options as `run_lexer_tests.sh` |
+
+### `--dump-ast` format (fixed, so tests can diff it)
+
+One node per line, two spaces of indent per level, no positions (so reformatting a test
+doesn't change the expected output):
+
+```
+Program
+  VarDecl Distance alt
+    UnitLit 500.0 km
+  VarDecl Satellite sat1
+    BlockInit Satellite
+      Field orbit
+        Ident leo_orbit
+  SweepStmt axes=[s, g] time=t
+    Ident fleet
+    Ident network
+    Ident window
+    Block
+      When
+        Binary >=
+          Ident el
+          Member min_elevation
+            Ident g
+```
+
+---
+
+## 8. Tests
+
+**pass/**, one file per item:
+
+- Every whitepaper code block in §2.1 to §3.5. Replace each `...` placeholder first, because `...` is not a token
+  (e.g. `SpatialVector<Frame::ECI>(x: 0.0, y: 0.0, z: 0.0)`). Use `Boolean`, not `Bool` (decision 6).
+- One file per grammar area: declarations of every type, arrays and nested arrays, block initialisers, named and positional arguments,
+  `Frame::X` / `FOV::X` / `AttitudeLaw::X`, TimeGrid ranges, member and index chains as lvalues, `sweep` with 1, 2 and 3 asset axes, nested `when`.
+- Precedence: `a + b * c`, `-x.y`, `!a && b || c`, `a < b == c < d`, `x to y step z`, `1500.0m + 2.5km`.
+- Statements: functions (including `Void`, array and `SpatialVector` parameters), `if / else if / else`, `while`, `for` with each part omitted, `break`, `continue`, `return` with and without a value.
+- Generics: `Array<Array<Double>>`, `SpatialVector<Frame::ECEF>` as parameter, return and variable types.
+
+**fail/:** one file per row of §6, plus one with several errors to check that recovery reports all of them and then stops
+cleanly. Also: a missing `{` after `sweep (...) over (...)`; `if (x) y = 1;` (mandatory braces); `Satellite {}` with a trailing comma;
+`x = (y = 3);` (assignment is not an expression).
+
+**Round trip:** for each pass test, the dump must be stable. Parsing the same file twice gives identical output
+(catches uninitialised fields).
+
+**Memory:** run the fail tests under `valgrind` or `-fsanitize=address` once. This verifies the `%destructor`s.
+
+---
+
+## 9. Decisions
+
+### Confirmed
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Statement syntax (the whitepaper defines only `sweep` / `when`) | **C-style subset:** functions, `if/else`, `while`, `for`, `return`, `break`, `continue`, with top-level script-style statements as in whitepaper §3 |
+| 2 | `sweep` axes | **One or more asset axes, exactly one time axis.** Types of the axes are checked in the semantic phase |
+
+### Defaults taken (the language guru should confirm; record in the language-evolution log)
+
+| # | Question | Default | Reason |
+|---|---|---|---|
+| 3 | Bodies of `if` / `while` / `for` / `when` / `sweep` | Always a `{ }` block | Every whitepaper example uses braces; removes the dangling `else` |
+| 4 | Is assignment an expression? | No, a statement only | Avoids `if (a = b)`; `for` init and step take an `assign` directly |
+| 5 | `when` outside a `sweep` | Parses anywhere; the semantic phase rejects it (whitepaper: "placed inside sweep blocks") | Gives a better error message than a syntax error |
+| 6 | `Bool` (whitepaper §2.6, §2.8) vs `Boolean` (§2.1) | `Boolean` only (the lexer already decided this) | One name |
+| 7 | Function definitions | `Type name(Type p, ...) { ... }`; no overloading, no nested functions, no default parameters | Smallest thing that works |
+| 8 | Argument lists | Positional and named arguments may be mixed in the grammar; the semantic phase checks them | The whitepaper uses both: `TargetTracking(gs)` in §2.8 and `TargetTracking(target: gs_1)` in §2.5 |
+| 9 | Trailing commas, empty `;` statement, ternary `?:` | Not allowed | Not in the whitepaper |
+| 10 | Output from a sweep (`print`) | No keyword. `print(...)` is an ordinary call resolved as a built-in by the semantic phase | The whitepaper only has comments in the bodies; the parser needs nothing special |
+| 11 | `...` in whitepaper snippets | Stays a lexical error | It is placeholder text, not language syntax |
+
+### Whitepaper inconsistencies that do not block the parser (for the semantic phase / manual)
+
+- §2.8 uses `Quaternion` (in `v.in_frame(Frame::Body, quaternion)`), which is not in the type list and not a keyword. Calls with any expression argument parse fine. A *declaration* of that type will not.
+- §2.4 builds `GroundNetwork net1 = [gs1, gs2, target1];`, but `target1` is declared as `tgt1` in the same section.
+- Satellite `drag_coefficient` is written "drag coefficient" in the attribute list and `drag_coefficient` in the code. We use the underscore form.
+- The abstract mentions "decoupling the algorithm from the execution schedule", but §2 has no schedule syntax, so the parser has no `Schedule` construct.
+
+---
+
+## 10. Build integration
+
+`CMakeLists.txt` already calls `BISON_TARGET` when `src/parser/parser.y` exists. Add `src/ast/ast.cpp` to the
+`vyoma` target and a `test-parser` custom target that calls `tests/run_parser_tests.sh`.
+`parser.tab.cc` / `parser.tab.hh` go in `build/` (already in `.gitignore`).
+The `Makefile` fallback has the same parser rule. Keep both working, because teammates use both.
+
+---
+
+## 11. Schedule
+
+| Date | Language guru | Architect | Tester | Integrators |
+|---|---|---|---|---|
+| Sat Oct 10 | Confirm §9, write the grammar on paper (§3) | Node list and `ast.h` skeleton | Write pass tests from whitepaper blocks | Lexer PR for §5 (IDENT text, token header) |
+| Sun Oct 11 | `parser.y`: types, declarations, expressions | AST classes and `dump()` | Expected dumps for pass tests | Add `ast.cpp`, `--dump-ast` in the driver |
+| Mon Oct 12 | `parser.y`: statements, `sweep`, `when`, functions | Finish AST | Run tests, report conflicts and bugs | `run_parser_tests.sh`, CMake and Makefile |
+| Tue Oct 13 | Error productions and recovery | `%destructor`s, leak check | Fail tests | Full build from a clean clone |
+| Wed Oct 14 | Bug fixes, CHANGELOG, LOC per member | | Final test run | |
+| Thu Oct 15 | **Submit:** slides PDF, 2-min design video, 5-min demo video, code on GitHub | | | |
+
+**Before writing a rule:** everyone should be able to explain each grammar rule in `parser.y`
+and say which test covers it. The viva may ask for a live change, such as a new statement,
+operator or constructor form.
