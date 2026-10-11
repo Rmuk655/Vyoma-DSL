@@ -5,12 +5,9 @@ CXXFLAGS := -std=c++17 -Iinclude -I$(BUILD_DIR)
 LEXER_SRC := src/lexer/lexer.l
 LEXER_OUT := $(BUILD_DIR)/lexer.yy.cc
 
-# Parser: built only once src/parser/parser.y exists (parser phase),
-# so the lexer-only build keeps working. Mirrors CMakeLists.txt.
-PARSER_Y := src/parser/parser.y
-ifneq ($(wildcard $(PARSER_Y)),)
-PARSER_SRC := $(BUILD_DIR)/parser.tab.cc
-endif
+PARSER_Y := src/parser/vyoma.y
+PARSER_SRC := $(BUILD_DIR)/vyoma.tab.cc
+PARSER_HDR := $(BUILD_DIR)/vyoma.tab.h
 
 TARGET := $(BUILD_DIR)/vyoma
 
@@ -20,19 +17,18 @@ SOURCES := \
 	$(LEXER_OUT) \
 	$(PARSER_SRC)
 
-.PHONY: all clean
+.PHONY: all clean test
 
 all: $(TARGET)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(LEXER_OUT): $(LEXER_SRC) | $(BUILD_DIR)
-	mkdir -p $(BUILD_DIR)
-	flex -o $@ $<
+$(PARSER_SRC) $(PARSER_HDR): $(PARSER_Y) | $(BUILD_DIR)
+	bison -d -o $(PARSER_SRC) --defines=$(PARSER_HDR) $<
 
-$(BUILD_DIR)/parser.tab.cc: $(PARSER_Y) | $(BUILD_DIR)
-	bison -o $@ --defines=$(BUILD_DIR)/parser.tab.hh $<
+$(LEXER_OUT): $(LEXER_SRC) $(PARSER_HDR) | $(BUILD_DIR)
+	flex -o $@ $<
 
 $(TARGET): $(SOURCES)
 	$(CXX) $(CXXFLAGS) $(SOURCES) -o $@
@@ -41,8 +37,6 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 TEST_SCRIPT := tests/run_lexer_tests.sh
-
-.PHONY: test
 
 test: $(TARGET)
 	@if [ -n "$(TEST)" ]; then \

@@ -8,37 +8,30 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(FLEX REQUIRED)
 find_package(BISON REQUIRED)
 
+set(PARSER_Y
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/parser/vyoma.y
+)
+
 set(LEXER_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lexer/lexer.l
 )
 
-set(LEXER_OUT
-    ${CMAKE_CURRENT_BINARY_DIR}/lexer.yy.cc
+BISON_TARGET(VyomaParser ${PARSER_Y}
+    ${CMAKE_CURRENT_BINARY_DIR}/vyoma.tab.cpp
+    DEFINES_FILE ${CMAKE_CURRENT_BINARY_DIR}/vyoma.tab.h
 )
 
-add_custom_command(
-    OUTPUT ${LEXER_OUT}
-    COMMAND ${FLEX_EXECUTABLE} -o ${LEXER_OUT} ${LEXER_SRC}
-    DEPENDS ${LEXER_SRC}
-    COMMENT "Generating lexer with Flex"
+FLEX_TARGET(VyomaLexer ${LEXER_SRC}
+    ${CMAKE_CURRENT_BINARY_DIR}/lexer.yy.cpp
 )
 
-# Parser: generated into the build directory. Until src/parser/parser.y exists
-# (parser phase) the target is skipped, so the lexer-only build keeps working.
-set(PARSER_Y ${CMAKE_CURRENT_SOURCE_DIR}/src/parser/parser.y)
-set(PARSER_SRCS)
-if(EXISTS ${PARSER_Y})
-    BISON_TARGET(VyomaParser ${PARSER_Y}
-        ${CMAKE_CURRENT_BINARY_DIR}/parser.tab.cc
-        DEFINES_FILE ${CMAKE_CURRENT_BINARY_DIR}/parser.tab.hh)
-    set(PARSER_SRCS ${BISON_VyomaParser_OUTPUTS})
-endif()
+ADD_FLEX_BISON_DEPENDENCY(VyomaLexer VyomaParser)
 
 add_executable(vyoma
     src/driver/main.cpp
     src/driver/lexer_adapter.cpp
-    ${LEXER_OUT}
-    ${PARSER_SRCS}
+    ${FLEX_VyomaLexer_OUTPUTS}
+    ${BISON_VyomaParser_OUTPUTS}
 )
 
 target_include_directories(vyoma PRIVATE

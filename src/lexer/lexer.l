@@ -18,7 +18,14 @@ int vyoma_lex_errors = 0;
 static int yycol = 1;
 static int comment_line = 0, comment_col = 0;
 
-#define YY_USER_ACTION  vyoma_line = yylineno; vyoma_col = yycol; yycol += yyleng;
+#define YY_USER_ACTION \
+    vyoma_line = yylineno; \
+    vyoma_col = yycol; \
+    yylloc.first_line = vyoma_line; \
+    yylloc.first_column = vyoma_col; \
+    yylloc.last_line = yylineno; \
+    yylloc.last_column = yycol + (yyleng > 0 ? yyleng - 1 : 0); \
+    yycol += yyleng;
 
 static void lex_error(int line, int col, const char* fmt, ...) {
     va_list ap;

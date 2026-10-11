@@ -52,37 +52,99 @@ static void print_token(const Token &t)
     std::printf("\n");
 }
 
+#include "vyoma.tab.h"
+
+extern int vyoma_parse_errors;
+
 int main(int argc, char **argv)
 {
-    if (argc != 3 || std::strcmp(argv[1], "--dump-tokens") != 0)
+    if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s --dump-tokens file.vy\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens] <file.vy>\n", argv[0]);
         return 2;
     }
 
-    std::FILE *in = std::fopen(argv[2], "r");
+    bool dump_tokens = false;
+    const char *filepath = nullptr;
+
+    if (std::strcmp(argv[1], "--dump-tokens") == 0)
+    {
+        if (argc != 3)
+        {
+            std::fprintf(stderr, "usage: %s --dump-tokens <file.vy>\n", argv[0]);
+            return 2;
+        }
+        dump_tokens = true;
+        filepath = argv[2];
+    }
+    else if (std::strcmp(argv[1], "--parse") == 0)
+    {
+        if (argc != 3)
+        {
+            std::fprintf(stderr, "usage: %s --parse <file.vy>\n", argv[0]);
+            return 2;
+        }
+        filepath = argv[2];
+    }
+    else if (argv[1][0] == '-')
+    {
+        std::fprintf(stderr, "error: unknown flag '%s'\n", argv[1]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens] <file.vy>\n", argv[0]);
+        return 2;
+    }
+    else
+    {
+        if (argc != 2)
+        {
+            std::fprintf(stderr, "usage: %s <file.vy>\n", argv[0]);
+            return 2;
+        }
+        filepath = argv[1];
+    }
+
+    std::FILE *in = std::fopen(filepath, "r");
     if (!in)
     {
-        std::fprintf(stderr, "error: cannot open '%s'\n", argv[2]);
+        std::fprintf(stderr, "error: cannot open '%s'\n", filepath);
         return 2;
     }
 
     lexer_open(in);
 
-    // The "parser" loop: keep asking the lexer for the next token.
-    for (;;)
+    if (dump_tokens)
     {
-        Token t = next_token();
-        if (t.kind == 0)
-            break; // end of file
-        print_token(t);
+        for (;;)
+        {
+            Token t = next_token();
+            if (t.kind == 0)
+                break;
+            print_token(t);
+        }
+        std::fclose(in);
+
+        int errors = lexer_error_count();
+        if (errors > 0)
+        {
+            std::fprintf(stderr, "%d lexical error(s)\n", errors);
+            return 1;
+        }
+        return 0;
     }
+
+    int parse_result = yyparse();
     std::fclose(in);
 
-    int errors = lexer_error_count();
-    if (errors > 0)
+    int lex_errors = lexer_error_count();
+    if (parse_result != 0 || vyoma_parse_errors > 0 || lex_errors > 0)
     {
-        std::fprintf(stderr, "%d lexical error(s)\n", errors);
+        if (vyoma_parse_errors > 0)
+        {
+            std::fprintf(stderr, "%d syntax error(s)\n", vyoma_parse_errors);
+        }
+        if (lex_errors > 0)
+        {
+            std::fprintf(stderr, "%d lexical error(s)\n", lex_errors);
+        }
         return 1;
     }
     return 0;
