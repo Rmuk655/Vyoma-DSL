@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <string>
@@ -89,6 +90,10 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
 
 %%
 
+<INITIAL><<EOF>>    { vyoma_line = yylineno; vyoma_col = yycol; 
+                    yylloc.first_line = yylloc.last_line = vyoma_line; 
+                    yylloc.first_column = yylloc.last_column = vyoma_col;
+                    yyterminate(); }
 [ \t\r]+            { }
 \n                  { yycol = 1; }
 "//".*              { }
@@ -142,7 +147,16 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
 "GroundNetwork"     { return TOK_KW_GROUNDNETWORK; }
 
  /* DOUBLE before the unit rule: "1.5e3" ties with 1.5 + suffix "e3" */
-{DOUBLE}            { vyoma_lval.double_val = strtod(yytext, nullptr); return TOK_DOUBLE_LIT; }
+{DOUBLE}    {
+        errno = 0;
+        double v = strtod(yytext, nullptr);
+        if (isinf(v)) {
+            lex_error(vyoma_line, vyoma_col, "number out of range '%s'", yytext);
+        } else {
+            vyoma_lval.double_val = v;
+            return TOK_DOUBLE_LIT;
+        } 
+    }
 
 {NUMBER}[A-Za-z_][A-Za-z0-9_]*  {
         int n = number_len(yytext);
@@ -152,9 +166,14 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
         if (!u) {
             lex_error(vyoma_line, vyoma_col, "unknown unit '%s'", suffix);
         } else {
-            vyoma_lval.unit_val.value = v;
-            vyoma_lval.unit_val.unit  = u->unit;
-            return u->token;
+            if (isinf(v)) {
+                lex_error(vyoma_line, vyoma_col, "number out of range '%s'", yytext);
+            }
+            else{
+                vyoma_lval.unit_val.value = v;
+                vyoma_lval.unit_val.unit  = u->unit;
+                return u->token;
+            }
         }
     }
 {DIGIT}+            {
@@ -194,7 +213,7 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
     }
 \"([^\"\\\n]|\\.)*\\?  { lex_error(vyoma_line, vyoma_col, "unterminated string"); }
 
-{ID}                { return TOK_IDENT; }
+{ID}                { vyoma_lval.str_val = strdup(yytext); return TOK_IDENT; }
 
 "+="                { return TOK_PLUS_ASSIGN; }
 "-="                { return TOK_MINUS_ASSIGN; }

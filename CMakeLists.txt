@@ -9,7 +9,7 @@ find_package(FLEX REQUIRED)
 find_package(BISON REQUIRED)
 
 set(PARSER_Y
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/parser/vyoma.y
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/parser/parser.y
 )
 
 set(LEXER_SRC
@@ -42,7 +42,8 @@ target_include_directories(vyoma PRIVATE
 add_custom_target(test
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lexer_tests.sh
             -b $<TARGET_FILE:vyoma>
-            $(TEST)
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_parser_tests.sh
+            -b $<TARGET_FILE:vyoma>
     DEPENDS vyoma
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )

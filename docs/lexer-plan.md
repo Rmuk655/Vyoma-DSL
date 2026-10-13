@@ -1,7 +1,7 @@
 # Vyoma Lexer Plan
 
 **Deadline:** Wed, Oct 7 (working lexer + demo)
-**Tool:** flex (output used by a bison C++ parser in the next phase)
+**Tool:** flex (output used by a bison parser (C skeleton, compiled as C++) in the next phase)
 **Source of truth:** the whitepaper (`Whitepaper.pdf`), plus the decisions in §7 below
 
 ---
@@ -212,7 +212,7 @@ Record the final answers in the language-evolution log.
 
 CMake's built-in `FindFLEX` / `FindBISON`:
 `flex_target(...)`, `bison_target(...)`, `add_flex_bison_dependency(...)`.
-Generated files (`lexer.yy.cc`, `parser.tab.cc/.hh`) go in `build/`, never in `src/`.
+Generated files (`lexer.yy.cc`, `vyoma.tab.cc/.h`) go in `build/`, never in `src/`.
 Add `build/` to `.gitignore`. Delete the empty `Makefile`; MLIR requires CMake.
 
 ---

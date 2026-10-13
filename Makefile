@@ -5,7 +5,7 @@ CXXFLAGS := -std=c++17 -Iinclude -I$(BUILD_DIR)
 LEXER_SRC := src/lexer/lexer.l
 LEXER_OUT := $(BUILD_DIR)/lexer.yy.cc
 
-PARSER_Y := src/parser/vyoma.y
+PARSER_Y := src/parser/parser.y
 PARSER_SRC := $(BUILD_DIR)/vyoma.tab.cc
 PARSER_HDR := $(BUILD_DIR)/vyoma.tab.h
 
@@ -36,11 +36,13 @@ $(TARGET): $(SOURCES)
 clean:
 	rm -rf $(BUILD_DIR)
 
-TEST_SCRIPT := tests/run_lexer_tests.sh
+LEXER_TESTS := tests/run_lexer_tests.sh
+PARSER_TESTS := tests/run_parser_tests.sh
 
+# make test             -> lexer + parser suites
+# make test TEST=units  -> only tests whose name contains "units"
 test: $(TARGET)
-	@if [ -n "$(TEST)" ]; then \
-		$(TEST_SCRIPT) -b $(TARGET) "$(TEST)"; \
-	else \
-		$(TEST_SCRIPT) -b $(TARGET); \
-	fi
+	@rc=0; \
+	$(LEXER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
+	$(PARSER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
+	exit $$rc

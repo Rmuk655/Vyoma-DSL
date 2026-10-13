@@ -1,0 +1,5 @@
+1:1: unknown unit 'kmx'
+1:5: syntax error, unexpected ;
+2:6: syntax error, unexpected ;
+2 syntax error(s)
+1 lexical error(s)

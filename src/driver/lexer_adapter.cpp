@@ -9,10 +9,13 @@
 #include "vyoma/lexer/lexer.h"
 #include "vyoma/lexer/token.h"
 
+using namespace vyoma;
+using namespace std;
+
 // provided by the flex-generated lexer
 extern int yylex();
 extern char *yytext;
-extern std::FILE *yyin;
+extern FILE *yyin;
 
 namespace vyoma
 {
@@ -41,7 +44,7 @@ namespace vyoma
         return "?";
     }
 
-    void lexer_open(std::FILE *in) { yyin = in; }
+    void lexer_open(FILE *in) { yyin = in; }
 
     Token next_token()
     {
@@ -78,7 +81,11 @@ namespace vyoma
             break;
         case TOK_STRING_LIT:
             // the lexer malloc'd the unescaped text; the dump doesn't print it, so free it
-            std::free(vyoma_lval.str_val);
+            free(vyoma_lval.str_val);
+            vyoma_lval.str_val = nullptr;
+            break;
+        case TOK_IDENT:
+            free(vyoma_lval.str_val);
             vyoma_lval.str_val = nullptr;
             break;
         default:

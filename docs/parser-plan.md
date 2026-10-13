@@ -1,7 +1,7 @@
 # Vyoma Parser Plan
 
 **Deadline:** Thu, Oct 15 (working parser + demo)
-**Tool:** bison, C++ mode (`%language "c++"`), classic `%union`, building an AST
+**Tool:** bison with its default C skeleton (`yyparse`, `%union`), compiled as C++. No AST: the parser only validates, and semantic checking is done later by actions plus a symbol table (decision 13). See decision 12
 **Source of truth:** the whitepaper (`Whitepaper.pdf`), plus the decisions in §9 below
 **Input:** the token stream from the flex lexer (`lexer-plan.md`)
 
@@ -9,12 +9,13 @@
 
 ## 1. Goal
 
-Turn the token stream into an AST, or report syntax errors with `line:col` and keep going.
+Decide whether the token stream is a valid Vyoma program, or report syntax errors with `line:col` and keep going.
 The parser does **not** check types, frames, units or names. That is the semantic phase
 (Oct 27). The parser only decides whether the program has the right *shape*.
 
-`vyoma --dump-ast file.vy` prints the tree. This is what we show in the Oct 15 demo,
-next to the existing `--dump-tokens`.
+`vyoma --parse file.vy` exits 0 and prints nothing for a valid program, and prints `line:col`
+syntax errors with exit status 1 otherwise. This is what we show in the Oct 15 demo, next to
+the existing `--dump-tokens`.
 
 ---
 
@@ -144,36 +145,24 @@ rather than adding `%expect N`.
 
 ---
 
-## 4. AST
+## 4. No AST (decision 13)
 
-One C++ class per node, with a common base `Node { int line, col; virtual ~Node(); }`.
-
-| Group | Nodes |
-|---|---|
-| Program | `Program`, `FuncDef`, `Param` |
-| Types | `SimpleType(kind)`, `ArrayType(elem)`, `SpatialVectorType(frame_ident)` |
-| Statements | `VarDecl`, `AssignStmt(op)`, `ExprStmt`, `Block`, `IfStmt`, `WhileStmt`, `ForStmt`, `ReturnStmt`, `BreakStmt`, `ContinueStmt`, `SweepStmt(axes, time_axis, body)`, `WhenStmt` |
-| Expressions | `IntLit`, `DoubleLit`, `StringLit`, `BoolLit`, `UnitLit(value, unit, kind)`, `Ident`, `ScopedName(type, member)`, `Unary`, `Binary`, `RangeExpr(start, end, step)`, `Call(callee, args)`, `BlockInit(type, fields)`, `ArrayLit`, `Member`, `Index` |
-
-Rules:
-
-- **`line`/`col` come from `vyoma_line`/`vyoma_col`** at the first token of the node. The semantic phase needs them for its error messages.
-- **Unit literals keep `(value, unit)` as written.** The AST does no unit conversion; that happens later (lexer plan §3).
-- **`Call` arguments** are `(optional name, expr)` pairs, so positional and named arguments share one node.
-- **Ownership:** `%union` members are raw pointers (`Node*`, `std::vector<Node*>*`, `char*`). Each pointer kind gets a `%destructor`, so a syntax error does not leak the half-built tree. After a successful parse, the `Program` owns everything.
-- **No semantic annotations** (types, frames, resolved symbols) in the parser's nodes beyond empty fields the semantic phase will fill in.
+The parser builds no tree. Its output is accept or reject, plus errors. Type, frame, unit and
+name checking is done in the semantic phase by syntax-directed actions and a scoped symbol table,
+the same approach as the Tcl-to-C++ transpiler. That phase will add the `%union` for semantic
+values and the `%destructor`s. Until then the grammar rules have empty actions.
 
 ---
 
 ## 5. Required lexer changes
 
-The parser cannot start until these small lexer changes land. They need to go in a PR of their own.
+Rows 2 and 4 are needed now. Rows 1 and 3 only matter once the parser reads token values, so they are deferred to the semantic phase (decision 13).
 
 | # | Change | Why |
 |---|---|---|
 | 1 | `{ID}` must set `vyoma_lval.str_val = strdup(yytext)`. Today it only does `return TOK_IDENT;` | The parser has no other way to get an identifier's name |
-| 2 | `parser.y` owns the `%token` list; `lexer.l` includes `parser.tab.hh` instead of the hand-written enum in `token.h`. Keep `VyomaUnit`, `VyomaUnitValue`, `VyomaLVal` and the `vyoma_*` globals in `token.h` | `lexer-plan.md` §5 and CLAUDE.md both say bison owns the token list. Token names stay `TOK_*`, so no lexer rule changes |
-| 3 | `yylex()` wrapper in `parser.y`: calls the flex lexer, then copies `vyoma_lval` into the `%union` according to the token kind | The lexer keeps `int yylex()` and communicates through `vyoma_lval` |
+| 2 | `parser.y` owns the `%token` list; `lexer.l` includes `vyoma.tab.h` (via `token.h`) instead of the hand-written enum in `token.h`. Keep `VyomaUnit`, `VyomaUnitValue`, `VyomaLVal` and the `vyoma_*` globals in `token.h` | `lexer-plan.md` §5 says bison owns the token list. Token names stay `TOK_*`, so no lexer rule changes |
+| 3 | `yylex()` wrapper in `parser.y`: calls the flex lexer, then copies `vyoma_lval` into `yylval` according to the token kind. The flex entry point is renamed with `#define YY_DECL int vyoma_lex()` so the two do not clash; `lexer_adapter.cpp` calls `vyoma_lex()` too | The lexer communicates through `vyoma_lval` and keeps `yytext`/`yyin` |
 | 4 | `lexer_adapter.cpp` (`--dump-tokens`) must keep working from the new token header | The lexer tests must still pass; they are our regression suite |
 
 ---
@@ -202,40 +191,12 @@ At the end print `N syntax error(s)` and exit with status 1 if N > 0.
 
 | File | Contents |
 |---|---|
-| `src/parser/parser.y` | `%token` list, `%union`, `%destructor`s, grammar, `yylex` wrapper |
-| `include/vyoma/ast/ast.h` | Node classes (§4) |
-| `src/ast/ast.cpp` | `dump()` for each node (`--dump-ast`), destructors |
-| `include/vyoma/parser/parser.h` | `Program* parse(FILE*, int& errors)` |
-| `src/driver/main.cpp` | add `--dump-ast`, keep `--dump-tokens` |
-| `CMakeLists.txt` / `Makefile` | add `src/ast/ast.cpp`; the bison target already exists and is picked up once `parser.y` exists |
-| `tests/parser/pass/vy/*.vy` + `expected/*.expected` | valid programs and their AST dumps |
+| `src/parser/parser.y` | `%token` list, precedence, grammar, `error` productions, `yyerror` |
+| `src/driver/main.cpp` | `--parse` runs `yyparse()`, keep `--dump-tokens` |
+| `CMakeLists.txt` / `Makefile` | the bison target already exists and is picked up once `parser.y` exists; `test` runs both suites |
+| `tests/parser/pass/vy/*.vy` + `expected/*.expected` | valid programs; the expected stdout is empty |
 | `tests/parser/fail/vy/*.vy` + `expected/*.expected` | invalid programs and their expected stderr |
 | `tests/run_parser_tests.sh` | same layout and options as `run_lexer_tests.sh` |
-
-### `--dump-ast` format (fixed, so tests can diff it)
-
-One node per line, two spaces of indent per level, no positions (so reformatting a test
-doesn't change the expected output):
-
-```
-Program
-  VarDecl Distance alt
-    UnitLit 500.0 km
-  VarDecl Satellite sat1
-    BlockInit Satellite
-      Field orbit
-        Ident leo_orbit
-  SweepStmt axes=[s, g] time=t
-    Ident fleet
-    Ident network
-    Ident window
-    Block
-      When
-        Binary >=
-          Ident el
-          Member min_elevation
-            Ident g
-```
 
 ---
 
@@ -255,10 +216,7 @@ Program
 cleanly. Also: a missing `{` after `sweep (...) over (...)`; `if (x) y = 1;` (mandatory braces); `Satellite {}` with a trailing comma;
 `x = (y = 3);` (assignment is not an expression).
 
-**Round trip:** for each pass test, the dump must be stable. Parsing the same file twice gives identical output
-(catches uninitialised fields).
-
-**Memory:** run the fail tests under `valgrind` or `-fsanitize=address` once. This verifies the `%destructor`s.
+**Memory:** run the fail tests under `valgrind` or `-fsanitize=address` once. This checks the parser does not leak or crash while recovering from errors.
 
 ---
 
@@ -284,6 +242,8 @@ cleanly. Also: a missing `{` after `sweep (...) over (...)`; `if (x) y = 1;` (ma
 | 9 | Trailing commas, empty `;` statement, ternary `?:` | Not allowed | Not in the whitepaper |
 | 10 | Output from a sweep (`print`) | No keyword. `print(...)` is an ordinary call resolved as a built-in by the semantic phase | The whitepaper only has comments in the bodies; the parser needs nothing special |
 | 11 | `...` in whitepaper snippets | Stays a lexical error | It is placeholder text, not language syntax |
+| 12 | Bison skeleton (deviates from the original plan, decided 2026-10-12) | **C skeleton** (`yyparse`, `%union`, `%locations`, `yyerror(const char*)`), with the generated parser compiled as C++ | The lexer already works with the C skeleton (`yylloc`, global `vyoma_lval`). `%language "c++"` would change the `yylex` signature and the location type and force a lexer rewrite, with no gain for this grammar. The earlier "C++ mode" wording came from the whitepaper-phase plan |
+| 13 | AST (dropped from the original plan) | **No AST.** The parser validates only; the semantic phase uses grammar actions plus a scoped symbol table, as in the Tcl-to-C++ transpiler | Not needed for the parser deliverable. Kept simple and consistent with what the team has already built. Functions used before definition and semantic errors after a syntax error must be handled in the semantic phase |
 
 ### Whitepaper inconsistencies that do not block the parser (for the semantic phase / manual)
 
@@ -296,9 +256,8 @@ cleanly. Also: a missing `{` after `sweep (...) over (...)`; `if (x) y = 1;` (ma
 
 ## 10. Build integration
 
-`CMakeLists.txt` already calls `BISON_TARGET` when `src/parser/parser.y` exists. Add `src/ast/ast.cpp` to the
-`vyoma` target and a `test-parser` custom target that calls `tests/run_parser_tests.sh`.
-`parser.tab.cc` / `parser.tab.hh` go in `build/` (already in `.gitignore`).
+`CMakeLists.txt` already calls `BISON_TARGET` when `src/parser/parser.y` exists. The CMake `test` target and `make test` run both `run_lexer_tests.sh` and `run_parser_tests.sh`.
+`vyoma.tab.cc` / `vyoma.tab.h` go in `build/` (already in `.gitignore`).
 The `Makefile` fallback has the same parser rule. Keep both working, because teammates use both.
 
 ---
@@ -307,10 +266,10 @@ The `Makefile` fallback has the same parser rule. Keep both working, because tea
 
 | Date | Language guru | Architect | Tester | Integrators |
 |---|---|---|---|---|
-| Sat Oct 10 | Confirm §9, write the grammar on paper (§3) | Node list and `ast.h` skeleton | Write pass tests from whitepaper blocks | Lexer PR for §5 (IDENT text, token header) |
-| Sun Oct 11 | `parser.y`: types, declarations, expressions | AST classes and `dump()` | Expected dumps for pass tests | Add `ast.cpp`, `--dump-ast` in the driver |
-| Mon Oct 12 | `parser.y`: statements, `sweep`, `when`, functions | Finish AST | Run tests, report conflicts and bugs | `run_parser_tests.sh`, CMake and Makefile |
-| Tue Oct 13 | Error productions and recovery | `%destructor`s, leak check | Fail tests | Full build from a clean clone |
+| Sat Oct 10 | Confirm §9, write the grammar on paper (§3) | Symbol-table design (semantic phase) | Write pass tests from whitepaper blocks | Lexer PR for §5 (IDENT text, token header) |
+| Sun Oct 11 | `parser.y`: types, declarations, expressions | Symbol-table design | Pass and fail tests per grammar area | `--parse` in the driver |
+| Mon Oct 12 | `parser.y`: statements, `sweep`, `when`, functions | Symbol-table design | Run tests, report conflicts and bugs | `run_parser_tests.sh`, CMake and Makefile |
+| Tue Oct 13 | Error productions and recovery | Leak check (ASan) | Fail tests | Full build from a clean clone |
 | Wed Oct 14 | Bug fixes, CHANGELOG, LOC per member | | Final test run | |
 | Thu Oct 15 | **Submit:** slides PDF, 2-min design video, 5-min demo video, code on GitHub | | | |
 
