@@ -38,6 +38,7 @@ clean:
 
 LEXER_TESTS := tests/run_lexer_tests.sh
 PARSER_TESTS := tests/run_parser_tests.sh
+VYOMA_PARSER_TESTS := tests/run_vyoma_parser_tests.sh
 
 # make test             -> lexer + parser suites
 # make test TEST=units  -> only tests whose name contains "units"
@@ -45,4 +46,5 @@ test: $(TARGET)
 	@rc=0; \
 	$(LEXER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	$(PARSER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
+	$(VYOMA_PARSER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	exit $$rc
