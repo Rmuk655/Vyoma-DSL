@@ -1,0 +1,21 @@
+// Required: declaration coverage for every simple type keyword in parser-plan §3.2.
+Int count = 3;
+Double ratio = 1.25;
+Boolean enabled = true;
+String label = "parser test";
+Void nothing;
+Distance distance;
+Angle angle;
+Duration duration;
+Epoch epoch;
+TimeGrid grid;
+Frame frame;
+Orbit orbit;
+FOV field_of_view;
+Sensor sensor;
+AttitudeLaw attitude;
+Satellite satellite;
+GroundStation station;
+Target target;
+Constellation constellation;
+GroundNetwork network;

@@ -1,0 +1,47 @@
+# Run the custom Vyoma-DSL parser test suite.
+# Place this Makefile in the Vyoma-DSL project root.
+
+.PHONY: test-parser clean-test-results
+
+PARSER := ./build/vyoma
+TEST_DIR := tests/vyoma_parser_required_tests
+RESULTS := test_results.txt
+
+test-parser:
+	@{ \
+		echo "===== VYOMA PARSER TEST RESULTS ====="; \
+		echo "Date: $$(date)"; \
+		echo; \
+		pass_total=0; pass_ok=0; \
+		fail_total=0; fail_ok=0; \
+		for f in $(TEST_DIR)/pass/vy/*.vy; do \
+			[ -f "$$f" ] || continue; \
+			pass_total=$$((pass_total + 1)); \
+			if timeout 10 $(PARSER) --parse "$$f" > /tmp/vyoma_out.txt 2> /tmp/vyoma_err.txt; then \
+				echo "[PASS CANDIDATE ACCEPTED] $$f"; \
+				pass_ok=$$((pass_ok + 1)); \
+			else \
+				echo "[PASS CANDIDATE REJECTED] $$f"; \
+				cat /tmp/vyoma_err.txt; \
+			fi; \
+		done; \
+		echo; \
+		for f in $(TEST_DIR)/fail/vy/*.vy; do \
+			[ -f "$$f" ] || continue; \
+			fail_total=$$((fail_total + 1)); \
+			if timeout 10 $(PARSER) --parse "$$f" > /tmp/vyoma_out.txt 2> /tmp/vyoma_err.txt; then \
+				echo "[FAIL CANDIDATE ACCEPTED - CHECK] $$f"; \
+			else \
+				echo "[FAIL CANDIDATE REJECTED] $$f"; \
+				fail_ok=$$((fail_ok + 1)); \
+			fi; \
+		done; \
+		echo; \
+		echo "===== SUMMARY ====="; \
+		echo "Valid tests accepted: $$pass_ok / $$pass_total"; \
+		echo "Invalid tests rejected: $$fail_ok / $$fail_total"; \
+		echo "Total tests: $$((pass_total + fail_total))"; \
+	} 2>&1 | tee $(RESULTS)
+
+clean-test-results:
+	rm -f $(RESULTS)
