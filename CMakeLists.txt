@@ -44,6 +44,8 @@ add_custom_target(test
             -b $<TARGET_FILE:vyoma>
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_parser_tests.sh
             -b $<TARGET_FILE:vyoma>
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vyoma_parser_tests.sh
+            -b $<TARGET_FILE:vyoma>
     DEPENDS vyoma
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
