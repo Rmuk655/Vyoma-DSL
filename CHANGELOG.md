@@ -25,6 +25,8 @@
 - `.gitattributes` forces LF line endings.
 
 ### Decisions
+- Unclosed `(`, `{` or `[` is reported at end of file, not at the opener (design decision; the verbose bison message is kept).
+- `f() = 3;` and `when` outside `sweep` parse; the semantic phase rejects them (L5, I9).
 - No AST: the parser validates only; semantic checks come later through grammar actions and a symbol table (I7).
 - C bison skeleton, generated parser compiled as C++ (I2).
 - `Boolean` only, `...` placeholders remain lexical errors (L6, L11).
@@ -34,19 +36,16 @@
   (`last_str` in `lexer.l`); `str_val` is valid only until the next IDENT / STRING token, so the semantic phase must copy it.
   ASan + LeakSanitizer are clean on all 102 inputs in both `--parse` and `--dump-tokens`.
 - **K2.** Syntax error messages use bison's verbose text (`unexpected ;`) and do not always list the expected tokens.
-- **K3.** An unclosed `(`, `{` or `[` is reported at end of file, not at the opener.
-- **K4.** `f() = 3;` and `when` outside `sweep` parse; the semantic phase rejects them (L5, I9).
-- **K5.** Whitepaper §2.8 snippets do not parse verbatim (`Bool`, `...`, `Quaternion`); tests use substituted forms.
+- **K3.** Whitepaper §2.8 snippets do not parse verbatim (`Bool`, `...`, `Quaternion`); tests use substituted forms.
 
 ### Lines of code per member (git, `src include tests docs`, added / removed)
-Git author names are not unified, so the same person may appear twice. Merge before submitting.
+Author aliases are merged through `.mailmap`. Tests, expected files and docs are included.
 
 | Author | Added | Removed |
 |---|---|---|
 | Xen00n | 2540 | 0 |
-| Krishnan / Krishnan R | 1415 | 299 |
+| Krishnan R | 1773 | 344 |
 | Dhathvi | 621 | 70 |
-| Rmuk655 | 320 | 1 |
 | jkskymit | 262 | 38 |
 
 ## Lexer phase (2026-10-07)
