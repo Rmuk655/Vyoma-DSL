@@ -1,6 +1,7 @@
 # Vyoma Parser Plan
 
 **Deadline:** Thu, Oct 15 (working parser + demo)
+**Status (2026-10-15):** implemented. `bison -Wall` reports no conflicts (`%expect 0`), and `make test` passes 102 / 102 (20 lexer, 17 parser smoke, 65 parser requirement tests)
 **Tool:** bison with its default C skeleton (`yyparse`, `%union`), compiled as C++. No AST: the parser only validates, and semantic checking is done later by actions plus a symbol table (decision 13). See decision 12
 **Source of truth:** the whitepaper (`Whitepaper.pdf`), plus the decisions in §9 below
 **Input:** the token stream from the flex lexer (`lexer-plan.md`)
@@ -171,15 +172,15 @@ Rows 2 and 4 are needed now. Rows 1 and 3 only matter once the parser reads toke
 
 | Error | Example | Message |
 |---|---|---|
-| Unexpected token | `Distance = 5km;` | `1:10: syntax error: unexpected '=', expecting identifier` |
-| Missing `;` | `Int x = 5` followed by a new statement | `syntax error: unexpected 'Int', expecting ';'` |
+| Unexpected token | `Distance = 5km;` | `1:10: syntax error, unexpected =` (bison's verbose text; `expecting ...` appears only when at most four tokens are valid) |
+| Missing `;` | `Int x = 5` followed by a new statement | `syntax error, unexpected Int` |
 | Unclosed `{` / `(` / `[` | | reported at end of file with the position of the opener |
 | `5 km` (number then identifier) | `Distance d = 500.0 km;` | caught as a missing `;` / unexpected identifier. The lexer already warns |
-| Bad `sweep` header | `sweep (s fleet) over ...` | unexpected `fleet`, expecting `in` |
-| `a to b` without `step` | | unexpected `;`, expecting `step` |
+| Bad `sweep` header | `sweep (s fleet) over ...` | `syntax error, unexpected identifier` |
+| `a to b` without `step` | | `syntax error, unexpected ;` |
 
 **Recovery:** `error` productions at statement level resynchronise on `;` and `}`.
-Use `%define parse.error verbose` for the "expecting ..." text. Stop after 20 errors.
+Use `%define parse.error verbose` for the "expecting ..." text. Stop after 50 errors (`MAX_ERRORS` in `parser.y`; checked by `tests/vyoma_parser_tests/fail/vy/34_error_cap_50.vy`).
 A lexical error counts too: if the lexer reported any, the driver exits non-zero even when the
 parse itself succeeded, and the semantic phase must not run.
 
@@ -196,7 +197,9 @@ At the end print `N syntax error(s)` and exit with status 1 if N > 0.
 | `CMakeLists.txt` / `Makefile` | the bison target already exists and is picked up once `parser.y` exists; `test` runs both suites |
 | `tests/parser/pass/vy/*.vy` + `expected/*.expected` | valid programs; the expected stdout is empty |
 | `tests/parser/fail/vy/*.vy` + `expected/*.expected` | invalid programs and their expected stderr |
-| `tests/run_parser_tests.sh` | same layout and options as `run_lexer_tests.sh` |
+| `tests/run_parser_tests.sh` | same layout and options as `run_lexer_tests.sh`; runs `tests/parser` (17 smoke tests) |
+| `tests/vyoma_parser_tests/{pass,fail}/` + `tests/run_vyoma_parser_tests.sh` | the 65 requirement tests (31 pass, 34 fail), one per grammar area and per §6 row |
+| `Makefile.tests` | optional `make -f Makefile.tests test-parser`; writes `test_results.txt` (git-ignored) |
 
 ---
 
@@ -217,6 +220,7 @@ cleanly. Also: a missing `{` after `sweep (...) over (...)`; `if (x) y = 1;` (ma
 `x = (y = 3);` (assignment is not an expression).
 
 **Memory:** run the fail tests under `valgrind` or `-fsanitize=address` once. This checks the parser does not leak or crash while recovering from errors.
+Result (2026-10-15, ASan + UBSan + LeakSanitizer, all 102 inputs, `--parse` and `--dump-tokens`): no memory errors and no leaks. The lexer owns the latest identifier / string text (`last_str`), valid until the next such token; the semantic phase must copy it.
 
 ---
 
@@ -256,8 +260,8 @@ cleanly. Also: a missing `{` after `sweep (...) over (...)`; `if (x) y = 1;` (ma
 
 ## 10. Build integration
 
-`CMakeLists.txt` already calls `BISON_TARGET` when `src/parser/parser.y` exists. The CMake `test` target and `make test` run both `run_lexer_tests.sh` and `run_parser_tests.sh`.
-`vyoma.tab.cc` / `vyoma.tab.h` go in `build/` (already in `.gitignore`).
+`CMakeLists.txt` already calls `BISON_TARGET` when `src/parser/parser.y` exists. The CMake `test` target and `make test` run `run_lexer_tests.sh`, `run_parser_tests.sh` and `run_vyoma_parser_tests.sh`.
+`vyoma.tab.cc` / `vyoma.tab.h` go in `build/` (already in `.gitignore`). CMake names them `vyoma.tab.cpp` / `.h`.
 The `Makefile` fallback has the same parser rule. Keep both working, because teammates use both.
 
 ---

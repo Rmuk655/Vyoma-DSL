@@ -11,8 +11,6 @@ using namespace std;
 int yylex(void);
 void yyerror(const char* s);
 
-extern int vyoma_line;
-extern int vyoma_col;
 
 #define MAX_ERRORS 50
 int vyoma_parse_errors = 0;
@@ -136,13 +134,13 @@ func_def
         { yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT; }
     ;
 
-param_opt 
+param_opt
     : %empty
     | param_list
     ;
 
 param_list
-    : param 
+    : param
     | param_list TOK_COMMA param
     ;
 
@@ -229,7 +227,7 @@ sweep_stmt
         { yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT; }
     ;
 
-axis_list 
+axis_list
     : axis
     | axis_list TOK_COMMA axis
     ;
@@ -259,19 +257,19 @@ expr
     | expr TOK_GE expr
     | expr TOK_AND expr
     | expr TOK_OR expr
-    | expr TOK_KW_TO expr TOK_KW_STEP expr 
+    | expr TOK_KW_TO expr TOK_KW_STEP expr
     ;
 
-unary_expr 
+unary_expr
     : postfix_expr
     | TOK_MINUS unary_expr
     | TOK_NOT unary_expr
     ;
 
-postfix_expr 
+postfix_expr
     : primary_expr
     | postfix_expr TOK_DOT TOK_IDENT
-    | postfix_expr TOK_LBRACKET expr TOK_RBRACKET 
+    | postfix_expr TOK_LBRACKET expr TOK_RBRACKET
     | postfix_expr TOK_LPAREN args_opt TOK_RPAREN
     ;
 
@@ -302,7 +300,7 @@ expr_list
     | expr_list TOK_COMMA expr
     ;
 
-field_list 
+field_list
     : field
     | field_list TOK_COMMA field
     ;
@@ -321,12 +319,12 @@ args_opt
     ;
 
 args_list
-    : arg 
+    : arg
     | args_list TOK_COMMA arg
     ;
 
 arg
-    : expr 
+    : expr
     | arg_name TOK_COLON expr
     ;
 
@@ -335,7 +333,7 @@ arg_name
     | TOK_KW_STEP
     ;
 
-type 
+type
     : TOK_KW_ARRAY TOK_LT type TOK_GT
     | TOK_KW_SPATIALVECTOR TOK_LT TOK_KW_FRAME TOK_DOUBLE_COLON TOK_IDENT TOK_GT
     | TOK_KW_INT

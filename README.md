@@ -6,6 +6,7 @@ Make sure the following are installed:
 
 - C++17 compiler (`g++`)
 - Flex
+- Bison
 - CMake 3.16+
 
 Check the installed versions:
@@ -13,6 +14,7 @@ Check the installed versions:
 ```bash
 g++ --version
 flex --version
+bison --version
 cmake --version
 ```
 
@@ -59,6 +61,15 @@ For example:
 ./build/vyoma --dump-tokens tests/lexer/pass/vy/arrays.vy
 ```
 
+## Run the Parser
+
+```bash
+./build/vyoma --parse <file.vy>
+```
+
+A valid program prints nothing and exits 0. Syntax errors are printed as `line:col: message` on stderr, followed by
+`N syntax error(s)`, and the exit status is 1. Lexical errors also give exit status 1. Plain `./build/vyoma <file.vy>` is the same as `--parse`.
+
 ## Run Tests
 
 ### Run All Lexer Tests
@@ -75,15 +86,9 @@ Or from inside `build/`:
 make test
 ```
 
-This runs the complete lexer test suite.
+This runs three suites: the lexer suite (`tests/lexer`, 20 tests), the parser smoke suite (`tests/parser`, 17) and the parser requirement suite (`tests/vyoma_parser_tests`, 65). Each prints `passed N / N`; all three must end with `all tests passed`.
 
-Expected result:
-
-```text
-------------------------------------------
-passed 20 / 20
-all tests passed
-```
+To run one suite: `tests/run_lexer_tests.sh`, `tests/run_parser_tests.sh` or `tests/run_vyoma_parser_tests.sh` (all take `-b build/vyoma` and a name filter).
 
 ### Run a Specific Test
 

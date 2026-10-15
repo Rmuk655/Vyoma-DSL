@@ -21,7 +21,7 @@ struct VyomaUnitValue {
 union VyomaLVal {
     long long int_val;
     double double_val;
-    char* str_val;          /* unescaped, malloc'd: caller frees */
+    char* str_val; /* owned by the lexer; valid until the next IDENT/STRING token. Copy it if you need it later */
     VyomaUnitValue unit_val;
 };
 

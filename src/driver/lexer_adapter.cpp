@@ -80,13 +80,8 @@ namespace vyoma
             t.unit = unit_name(vyoma_lval.unit_val.unit);
             break;
         case TOK_STRING_LIT:
-            // the lexer malloc'd the unescaped text; the dump doesn't print it, so free it
-            free(vyoma_lval.str_val);
-            vyoma_lval.str_val = nullptr;
             break;
         case TOK_IDENT:
-            free(vyoma_lval.str_val);
-            vyoma_lval.str_val = nullptr;
             break;
         default:
             break;

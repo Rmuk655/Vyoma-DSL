@@ -4,7 +4,7 @@
 .PHONY: test-parser clean-test-results
 
 PARSER := ./build/vyoma
-TEST_DIR := tests/vyoma_parser_required_tests
+TEST_DIR := tests/vyoma_parser_tests
 RESULTS := test_results.txt
 
 test-parser:
