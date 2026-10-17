@@ -17,7 +17,7 @@ SOURCES := \
 	$(LEXER_OUT) \
 	$(PARSER_SRC)
 
-.PHONY: all clean test
+.PHONY: all clean test check-tools
 
 all: $(TARGET)
 
@@ -48,3 +48,7 @@ test: $(TARGET)
 	$(PARSER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	$(VYOMA_PARSER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	exit $$rc
+
+# make check-tools          -> are the build tools installed?  (make check-tools BACKEND=1 also checks MLIR 21)
+check-tools:
+	@scripts/check-requirements.sh $(if $(BACKEND),--backend,)

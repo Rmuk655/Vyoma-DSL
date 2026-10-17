@@ -2,21 +2,20 @@
 
 ## Prerequisites
 
-Make sure the following are installed:
-
-- C++17 compiler (`g++`)
-- Flex
-- Bison
-- CMake 3.16+
-
-Check the installed versions:
+The full list is in `requirements.txt` (Ubuntu 24.04 / WSL2 system packages). To install everything:
 
 ```bash
-g++ --version
-flex --version
-bison --version
-cmake --version
+sudo apt install $(grep -vE '^\s*#|^\s*$' requirements.txt | awk '{print $1}')
 ```
+
+Check what is installed:
+
+```bash
+make check-tools              # front end tools: g++, flex, bison, cmake, make
+make check-tools BACKEND=1    # also the MLIR 21 toolchain (mlir-opt-21, clang-21, ...)
+```
+
+The front end (lexer, parser, AST, semantic analysis) needs only g++ (C++17), flex, bison, cmake and make. The MLIR backend additionally needs LLVM/MLIR 21 (`llvm-21-dev libmlir-21-dev mlir-21-tools clang-21 llvm-21-tools`) and is enabled with `cmake -S . -B build -DVYOMA_BUILD_BACKEND=ON`.
 
 ## Build with CMake
 

@@ -3,3 +3,5 @@ CS3423_ Project Schedule_ Aug26.pdf
 build/
 src/lexer/lex.yy.c
 test_results.txt
+
+docs/Vyoma Parser Phase Slides.pdf

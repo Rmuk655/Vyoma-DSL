@@ -1,0 +1,21 @@
+# Vyoma build requirements (Ubuntu 24.04 / WSL2). These are system packages, not pip packages.
+# Install everything:   sudo apt install $(grep -vE '^\s*#|^\s*$' requirements.txt | awk '{print $1}')
+# Check what is missing: scripts/check-requirements.sh      (or: make check-tools)
+
+# --- front end (lexer, parser, AST, semantic analysis) ---
+g++          # C++17 compiler
+flex         # lexer generator (2.6+)
+bison        # parser generator (3.8+)
+cmake        # 3.16+
+make
+
+# --- backend (MLIR generation, optimization, lowering to LLVM), LLVM/MLIR 21 ---
+llvm-21-dev        # LLVM headers and libraries
+libmlir-21-dev     # MLIR headers, libraries and CMake package (MLIRConfig.cmake)
+mlir-21-tools      # mlir-opt-21, mlir-translate-21, mlir-tblgen-21 (dialect definitions)
+clang-21           # compiles the generated LLVM IR; must match the MLIR version
+llvm-21-tools      # FileCheck-21, llc-21 (test tools)
+
+# --- optional ---
+ninja-build        # faster builds
+libomp-21-dev      # OpenMP, only for the parallel sweep (optimization tier 3)
