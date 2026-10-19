@@ -1,9 +1,4 @@
 // lexer_adapter.cpp -- connects the driver to the flex lexer (src/lexer/lexer.l).
-// Replaces stub_lexer.cpp. Build with g++ and -Iinclude.
-//
-// Job: call yylex(), read the lexer's globals right after it returns
-// (vyoma_line / vyoma_col / vyoma_lval / yytext), pack them into one Token,
-// and turn the token number into a readable name for printing.
 #include <cstdio>
 #include <cstdlib>
 #include "vyoma/lexer/lexer.h"
@@ -12,7 +7,7 @@
 using namespace vyoma;
 using namespace std;
 
-// provided by the flex-generated lexer
+// Provided by the flex-generated lexer
 extern int yylex();
 extern char *yytext;
 extern FILE *yyin;
@@ -48,8 +43,6 @@ namespace vyoma
 
     Token next_token()
     {
-        // Lexical errors are printed inside yylex() and produce no token,
-        // so one call gives either the next good token or end of file.
         int k = yylex();
 
         Token t;
@@ -61,7 +54,6 @@ namespace vyoma
         t.line = vyoma_line;
         t.col = vyoma_col;
 
-        // vyoma_lval only holds a meaningful value for these kinds
         switch (k)
         {
         case TOK_INT_LIT:
@@ -108,6 +100,7 @@ namespace vyoma
         case TOK_IDENT:
             return "IDENT";
 
+        // Active control keywords
         case TOK_KW_SWEEP:
             return "KW_SWEEP";
         case TOK_KW_OVER:
@@ -120,25 +113,12 @@ namespace vyoma
             return "KW_TO";
         case TOK_KW_STEP:
             return "KW_STEP";
-        case TOK_KW_IF:
-            return "KW_IF";
-        case TOK_KW_ELSE:
-            return "KW_ELSE";
-        case TOK_KW_WHILE:
-            return "KW_WHILE";
-        case TOK_KW_FOR:
-            return "KW_FOR";
-        case TOK_KW_RETURN:
-            return "KW_RETURN";
-        case TOK_KW_BREAK:
-            return "KW_BREAK";
-        case TOK_KW_CONTINUE:
-            return "KW_CONTINUE";
         case TOK_KW_TRUE:
             return "KW_TRUE";
         case TOK_KW_FALSE:
             return "KW_FALSE";
 
+        // Types
         case TOK_KW_INT:
             return "KW_INT";
         case TOK_KW_DOUBLE:
@@ -147,8 +127,6 @@ namespace vyoma
             return "KW_BOOLEAN";
         case TOK_KW_STRING:
             return "KW_STRING";
-        case TOK_KW_VOID:
-            return "KW_VOID";
         case TOK_KW_ARRAY:
             return "KW_ARRAY";
         case TOK_KW_DISTANCE:
@@ -184,6 +162,7 @@ namespace vyoma
         case TOK_KW_GROUNDNETWORK:
             return "KW_GROUNDNETWORK";
 
+        // Operators & Punctuation
         case TOK_PLUS:
             return "PLUS";
         case TOK_MINUS:

@@ -1,2 +1,2 @@
-2:25: syntax error, unexpected }, expecting identifier
+1:21: syntax error, unexpected :, expecting identifier or }
 1 syntax error(s)

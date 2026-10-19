@@ -31,6 +31,7 @@ set(LEXER_SRC
 BISON_TARGET(VyomaParser ${PARSER_Y}
     ${CMAKE_CURRENT_BINARY_DIR}/vyoma.tab.cpp
     DEFINES_FILE ${CMAKE_CURRENT_BINARY_DIR}/vyoma.tab.h
+    COMPILE_FLAGS "-Wcounterexamples"
 )
 
 FLEX_TARGET(VyomaLexer ${LEXER_SRC}
@@ -48,6 +49,8 @@ add_executable(vyoma
 
 target_include_directories(vyoma PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/parser
     ${CMAKE_CURRENT_BINARY_DIR}
 )
 

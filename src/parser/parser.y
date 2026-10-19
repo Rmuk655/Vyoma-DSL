@@ -7,6 +7,7 @@
 }
 
 %{
+#include "ast.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,7 +17,7 @@
 
 using namespace std;
 
-int yylex(void);
+int flex_yylex(void) __asm__("yylex");
 void yyerror(const char* s);
 
 #define MAX_ERRORS 50
@@ -64,8 +65,13 @@ static ExprNode* clone_lvalue(ExprNode* node){
 }
 
 /* Tokens carrying semantic text values from Lexer */
-%token <str_val> TOK_IDENT TOK_INT_LIT TOK_DOUBLE_LIT TOK_STRING_LIT
-%token <str_val> TOK_DISTANCE_LIT TOK_ANGLE_LIT TOK_DURATION_LIT
+%token <str_val> TOK_IDENT "identifier"
+%token <str_val> TOK_INT_LIT "integer literal"
+%token <str_val> TOK_DOUBLE_LIT "double literal"
+%token <str_val> TOK_STRING_LIT "string literal"
+%token <str_val> TOK_DISTANCE_LIT "distance literal"
+%token <str_val> TOK_ANGLE_LIT "angle literal"
+%token <str_val> TOK_DURATION_LIT "duration literal"
 
 /* Control Keywords (Imperative loops & if/else removed) */
 %token TOK_KW_SWEEP "sweep"
@@ -160,6 +166,30 @@ static ExprNode* clone_lvalue(ExprNode* node){
 %type <axis_list> axis_list
 %type <str_val> arg_name
 
+%code {
+    #include "vyoma/lexer/token.h"
+    
+    extern char* yytext;
+    extern int yylex(void);
+    
+    static int (*real_yylex_ptr)(void) = yylex;
+    
+    static int vyoma_yylex_wrapper(void) {
+        int tok = real_yylex_ptr();
+        if (tok == TOK_IDENT || tok == TOK_STRING_LIT) {
+            yylval.str_val = vyoma_lval.str_val ? vyoma_lval.str_val : (yytext ? strdup(yytext) : strdup(""));
+        } else if (tok == TOK_INT_LIT || tok == TOK_DOUBLE_LIT || 
+                   tok == TOK_DISTANCE_LIT || tok == TOK_ANGLE_LIT || tok == TOK_DURATION_LIT) {
+            yylval.str_val = yytext ? strdup(yytext) : strdup("");
+        } else {
+            yylval.str_val = nullptr;
+        }
+        return tok;
+    }
+    
+    #define yylex vyoma_yylex_wrapper
+}
+
 %%
 
 program
@@ -172,7 +202,10 @@ program
 
 stmt_list
     : %empty { $$ = new std::vector<StmtNode*>(); }
-    | stmt_list stmt { $1->push_back($2); $$ = $1; }
+    | stmt_list stmt { 
+        $$ = $1 ? $1 : new std::vector<StmtNode*>(); 
+        if ($2) $$->push_back($2); 
+    }
     ;
 
 stmt
@@ -313,28 +346,38 @@ postfix_expr
     | postfix_expr TOK_LBRACKET expr TOK_RBRACKET {
         $$ = new ArrayIndexNode($1, $3, @1.first_line, @1.first_column);
     }
-    | postfix_expr TOK_LPAREN args_opt TOK_RPAREN {
-        $$ = new FunctionCallNode($1, *$3, @1.first_line, @1.first_column);
+    | TOK_IDENT TOK_LPAREN args_opt TOK_RPAREN {
+        IdentifierNode* func_id = new IdentifierNode($1 ? std::string($1) : "", @1.first_line, @1.first_column);
+        $$ = new FunctionCallNode(func_id, *$3, @1.first_line, @1.first_column);
+        if ($1) free($1);
         delete $3;
     }
     ;
 
 primary_expr
-    : TOK_INT_LIT       { $$ = new LiteralNode($1, "Int", @1.first_line, @1.first_column); free($1); }
-    | TOK_DOUBLE_LIT    { $$ = new LiteralNode($1, "Double", @1.first_line, @1.first_column); free($1); }
-    | TOK_STRING_LIT    { $$ = new LiteralNode($1, "String", @1.first_line, @1.first_column); free($1); }
-    | TOK_DISTANCE_LIT  { $$ = new LiteralNode($1, "Distance", @1.first_line, @1.first_column); free($1); }
-    | TOK_ANGLE_LIT     { $$ = new LiteralNode($1, "Angle", @1.first_line, @1.first_column); free($1); }
-    | TOK_DURATION_LIT  { $$ = new LiteralNode($1, "Duration", @1.first_line, @1.first_column); free($1); }
+    : TOK_INT_LIT       { $$ = new LiteralNode($1 ? std::string($1) : "", "Int", @1.first_line, @1.first_column); if ($1) free($1); }
+    | TOK_DOUBLE_LIT    { $$ = new LiteralNode($1 ? std::string($1) : "", "Double", @1.first_line, @1.first_column); if ($1) free($1); }
+    | TOK_STRING_LIT    { $$ = new LiteralNode($1 ? std::string($1) : "", "String", @1.first_line, @1.first_column); if ($1) free($1); }
+    | TOK_DISTANCE_LIT  { $$ = new LiteralNode($1 ? std::string($1) : "", "Distance", @1.first_line, @1.first_column); if ($1) free($1); }
+    | TOK_ANGLE_LIT     { $$ = new LiteralNode($1 ? std::string($1) : "", "Angle", @1.first_line, @1.first_column); if ($1) free($1); }
+    | TOK_DURATION_LIT  { $$ = new LiteralNode($1 ? std::string($1) : "", "Duration", @1.first_line, @1.first_column); if ($1) free($1); }
     | TOK_KW_TRUE       { $$ = new LiteralNode("true", "Bool", @1.first_line, @1.first_column); }
     | TOK_KW_FALSE      { $$ = new LiteralNode("false", "Bool", @1.first_line, @1.first_column); }
-    | TOK_IDENT         { $$ = new IdentifierNode($1, @1.first_line, @1.first_column); free($1); }
+    | TOK_IDENT         { $$ = new IdentifierNode($1 ? std::string($1) : "", @1.first_line, @1.first_column); if ($1) free($1); }
     | TOK_LPAREN expr TOK_RPAREN { $$ = $2; }
     | type TOK_DOUBLE_COLON TOK_IDENT { 
-        std::string qualified_name = $1->type_name + "::" + std::string($3);
+        std::string qualified_name = $1->type_name + "::" + ($3 ? std::string($3) : "");
         delete $1;
         $$ = new IdentifierNode(qualified_name, @1.first_line, @1.first_column); 
-        free($3);
+        if ($3) free($3);
+    }
+    | type TOK_DOUBLE_COLON TOK_IDENT TOK_LPAREN args_opt TOK_RPAREN {
+        std::string qualified_name = $1->type_name + "::" + ($3 ? std::string($3) : "");
+        delete $1;
+        IdentifierNode* func_id = new IdentifierNode(qualified_name, @1.first_line, @1.first_column);
+        if ($3) free($3);
+        $$ = new FunctionCallNode(func_id, *$5, @1.first_line, @1.first_column);
+        delete $5;
     }
     | type TOK_LPAREN args_opt TOK_RPAREN {
         $$ = new TypeConstructorNode($1, *$3, @1.first_line, @1.first_column);

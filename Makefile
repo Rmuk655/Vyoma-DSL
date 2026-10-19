@@ -1,7 +1,7 @@
 CXX := g++
 
 BUILD_DIR := build
-CXXFLAGS := -std=c++17 -Iinclude -I$(BUILD_DIR)
+CXXFLAGS := -std=c++17 -Iinclude -Isrc -Isrc/parser -I$(BUILD_DIR)
 LEXER_SRC := src/lexer/lexer.l
 LEXER_OUT := $(BUILD_DIR)/lexer.yy.cc
 
@@ -25,7 +25,7 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(PARSER_SRC) $(PARSER_HDR): $(PARSER_Y) | $(BUILD_DIR)
-	bison -d -o $(PARSER_SRC) --defines=$(PARSER_HDR) $<
+	bison -Wcounterexamples -d -o $(PARSER_SRC) --defines=$(PARSER_HDR) $<
 
 $(LEXER_OUT): $(LEXER_SRC) $(PARSER_HDR) | $(BUILD_DIR)
 	flex -o $@ $<

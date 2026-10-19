@@ -120,7 +120,6 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
 "Double"            { return TOK_KW_DOUBLE; }
 "Boolean"           { return TOK_KW_BOOLEAN; }
 "String"            { return TOK_KW_STRING; }
-"Void"              { return TOK_KW_VOID; }
 "Array"             { return TOK_KW_ARRAY; }
 "Distance"          { return TOK_KW_DISTANCE; }
 "Angle"             { return TOK_KW_ANGLE; }
