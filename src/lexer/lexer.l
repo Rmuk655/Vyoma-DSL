@@ -16,8 +16,6 @@ int vyoma_line = 1;
 int vyoma_col = 1;
 int vyoma_lex_errors = 0;
 
-static char* last_str = nullptr; /* text of the latest IDENT / STRING_LIT; lexer owns it */
-static char* keep_str(char* p) { free(last_str); last_str = p; return p; }
 static int yycol = 1;
 static int comment_line = 0, comment_col = 0;
 
@@ -202,13 +200,13 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
         if (ok) {
             char* p = (char*)malloc(out.size() + 1);
             memcpy(p, out.c_str(), out.size() + 1);
-            vyoma_lval.str_val = keep_str(p);
+            vyoma_lval.str_val = p;
             return TOK_STRING_LIT;
         }
     }
 \"([^\"\\\n]|\\.)*\\?  { lex_error(vyoma_line, vyoma_col, "unterminated string"); }
 
-{ID}                { vyoma_lval.str_val = keep_str(strdup(yytext)); return TOK_IDENT; }
+{ID}                { vyoma_lval.str_val = strdup(yytext); return TOK_IDENT; }
 
 "+="                { return TOK_PLUS_ASSIGN; }
 "-="                { return TOK_MINUS_ASSIGN; }
