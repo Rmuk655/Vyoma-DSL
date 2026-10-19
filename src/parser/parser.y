@@ -23,6 +23,20 @@ void yyerror(const char* s);
 int vyoma_parse_errors = 0;
 
 ProgramNode* vyoma_ast_root = nullptr;
+
+static ExprNode* clone_lvalue(ExprNode* node){
+    if (!node) return nullptr;
+    if (auto id = dynamic_cast<IdentifierNode*>(node)) {
+        return new IdentifierNode(id->name, id->line, id->col);
+    }
+    if (auto attr = dynamic_cast<AttributeAccessNode*>(node)) {
+        return new AttributeAccessNode(clone_lvalue(attr->object), attr->field, attr->line, attr->col);
+    }
+    if (auto idx = dynamic_cast<ArrayIndexNode*>(node)) {
+        return new ArrayIndexNode(clone_lvalue(idx->array_obj), clone_lvalue(idx->index), idx->line, idx->col);
+    }
+    return nullptr;
+}
 %}
 
 %expect 0
@@ -162,7 +176,7 @@ stmt_list
     ;
 
 stmt
-    : expr TOK_SEMI             { $$ = new ExprStmtNode($1); }
+    : expr TOK_SEMI             { $$ = new ExprStmtNode($1, @1.first_line, @1.first_column); }
     | var_decl TOK_SEMI         { $$ = $1; }
     | assign TOK_SEMI           { $$ = $1; }
     | block                     { $$ = $1; }
@@ -173,11 +187,11 @@ stmt
 
 var_decl
     : type TOK_IDENT { 
-        $$ = new VarDeclNode($1, std::string($2), nullptr); 
+        $$ = new VarDeclNode($1, std::string($2), nullptr, @1.first_line, @1.first_column); 
         free($2);
     }
     | type TOK_IDENT TOK_ASSIGN expr { 
-        $$ = new VarDeclNode($1, std::string($2), $4); 
+        $$ = new VarDeclNode($1, std::string($2), $4, @1.first_line, @1.first_column);
         free($2);
     }
     ;
@@ -196,19 +210,19 @@ block
 
 assign
     : lvalue TOK_ASSIGN expr { 
-        $$ = new AssignNode($1, $3); 
+        $$ = new AssignNode($1, $3, @1.first_line, @1.first_column); 
     }
     | lvalue TOK_PLUS_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Add, $1, $3)); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Add, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
     }
     | lvalue TOK_MINUS_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Sub, $1, $3)); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Sub, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
     }
     | lvalue TOK_STAR_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Mul, $1, $3)); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Mul, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
     }
     | lvalue TOK_SLASH_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Div, $1, $3)); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Div, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
     }
     ;
 
@@ -220,17 +234,17 @@ lvalue
 sweep_stmt
     : TOK_KW_SWEEP TOK_LPAREN axis_list TOK_RPAREN block {
         // 1D Spatial / Collection loop: sweep (x in collection) { ... }
-        $$ = new SweepStmtNode(*$3, nullptr, $5);
+        $$ = new SweepStmtNode(*$3, nullptr, $5, @1.first_line, @1.first_column);
         delete $3;
     }
     | TOK_KW_SWEEP TOK_KW_OVER TOK_LPAREN axis TOK_RPAREN block {
         // 1D Temporal loop: sweep over (t in window) { ... }
         std::vector<SweepAxis*> empty_axes;
-        $$ = new SweepStmtNode(empty_axes, $4, $6);
+        $$ = new SweepStmtNode(empty_axes, $4, $6, @1.first_line, @1.first_column);
     }
     | TOK_KW_SWEEP TOK_LPAREN axis_list TOK_RPAREN TOK_KW_OVER TOK_LPAREN axis TOK_RPAREN block {
         // Full N-Dimensional Cross-Product: sweep (s in fleet) over (t in window) { ... }
-        $$ = new SweepStmtNode(*$3, $7, $9);
+        $$ = new SweepStmtNode(*$3, $7, $9, @1.first_line, @1.first_column);
         delete $3;
     }
     | TOK_KW_SWEEP TOK_LPAREN error TOK_RPAREN block {
@@ -253,7 +267,7 @@ axis
 
 when_stmt
     : TOK_KW_WHEN TOK_LPAREN expr TOK_RPAREN block { 
-        $$ = new WhenStmtNode($3, $5); 
+        $$ = new WhenStmtNode($3, $5, @1.first_line, @1.first_column);
     }
     | TOK_KW_WHEN TOK_LPAREN error TOK_RPAREN block { 
         yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT;
@@ -263,20 +277,20 @@ when_stmt
 
 expr
     : unary_expr { $$ = $1; }
-    | expr TOK_PLUS expr    { $$ = new BinaryExprNode(BinOp::Add, $1, $3); }
-    | expr TOK_MINUS expr   { $$ = new BinaryExprNode(BinOp::Sub, $1, $3); }
-    | expr TOK_STAR expr    { $$ = new BinaryExprNode(BinOp::Mul, $1, $3); }
-    | expr TOK_SLASH expr   { $$ = new BinaryExprNode(BinOp::Div, $1, $3); }
-    | expr TOK_PERCENT expr { $$ = new BinaryExprNode(BinOp::Mod, $1, $3); }
-    | expr TOK_EQ expr      { $$ = new BinaryExprNode(BinOp::Eq, $1, $3);  }
-    | expr TOK_NEQ expr     { $$ = new BinaryExprNode(BinOp::Neq, $1, $3); }
-    | expr TOK_LT expr      { $$ = new BinaryExprNode(BinOp::Lt, $1, $3);  }
-    | expr TOK_LE expr      { $$ = new BinaryExprNode(BinOp::Le, $1, $3);  }
-    | expr TOK_GT expr      { $$ = new BinaryExprNode(BinOp::Gt, $1, $3);  }
-    | expr TOK_GE expr      { $$ = new BinaryExprNode(BinOp::Ge, $1, $3);  }
-    | expr TOK_AND expr     { $$ = new BinaryExprNode(BinOp::And, $1, $3); }
-    | expr TOK_OR expr      { $$ = new BinaryExprNode(BinOp::Or, $1, $3);  }
-    | expr TOK_KW_TO expr TOK_KW_STEP expr { $$ = new TimeGridNode($1, $3, $5); }
+    | expr TOK_PLUS expr    { $$ = new BinaryExprNode(BinOp::Add, $1, $3, @2.first_line, @2.first_column); }
+    | expr TOK_MINUS expr   { $$ = new BinaryExprNode(BinOp::Sub, $1, $3, @2.first_line, @2.first_column); }
+    | expr TOK_STAR expr    { $$ = new BinaryExprNode(BinOp::Mul, $1, $3, @2.first_line, @2.first_column); }
+    | expr TOK_SLASH expr   { $$ = new BinaryExprNode(BinOp::Div, $1, $3, @2.first_line, @2.first_column); }
+    | expr TOK_PERCENT expr { $$ = new BinaryExprNode(BinOp::Mod, $1, $3, @2.first_line, @2.first_column); }
+    | expr TOK_EQ expr      { $$ = new BinaryExprNode(BinOp::Eq, $1, $3, @2.first_line, @2.first_column);  }
+    | expr TOK_NEQ expr     { $$ = new BinaryExprNode(BinOp::Neq, $1, $3, @2.first_line, @2.first_column); }
+    | expr TOK_LT expr      { $$ = new BinaryExprNode(BinOp::Lt, $1, $3, @2.first_line, @2.first_column);  }
+    | expr TOK_LE expr      { $$ = new BinaryExprNode(BinOp::Le, $1, $3, @2.first_line, @2.first_column);  }
+    | expr TOK_GT expr      { $$ = new BinaryExprNode(BinOp::Gt, $1, $3, @2.first_line, @2.first_column);  }
+    | expr TOK_GE expr      { $$ = new BinaryExprNode(BinOp::Ge, $1, $3, @2.first_line, @2.first_column);  }
+    | expr TOK_AND expr     { $$ = new BinaryExprNode(BinOp::And, $1, $3, @2.first_line, @2.first_column); }
+    | expr TOK_OR expr      { $$ = new BinaryExprNode(BinOp::Or, $1, $3, @2.first_line, @2.first_column);  }
+    | expr TOK_KW_TO expr TOK_KW_STEP expr { $$ = new TimeGridNode($1, $3, $5, @1.first_line, @1.first_column); }
     ;
 
 unary_expr
@@ -287,49 +301,51 @@ unary_expr
 
 postfix_expr
     : primary_expr { $$ = $1; }
-    | postfix_expr TOK_DOT TOK_IDENT { 
-        $$ = new AttributeAccessNode($1, std::string($3)); 
+    | postfix_expr TOK_DOT TOK_IDENT {
+        $$ = new AttributeAccessNode($1, std::string($3), @1.first_line, @1.first_column);
         free($3);
     }
-    | postfix_expr TOK_DOT TOK_IDENT TOK_LPAREN args_opt TOK_RPAREN { 
-        $$ = new MethodCallNode($1, std::string($3), *$5); 
+    | postfix_expr TOK_DOT TOK_IDENT TOK_LPAREN args_opt TOK_RPAREN {
+        $$ = new MethodCallNode($1, std::string($3), *$5, @1.first_line, @1.first_column);
         free($3);
         delete $5;
     }
-    | postfix_expr TOK_LBRACKET expr TOK_RBRACKET { 
-        $$ = new ArrayIndexNode($1, $3); 
+    | postfix_expr TOK_LBRACKET expr TOK_RBRACKET {
+        $$ = new ArrayIndexNode($1, $3, @1.first_line, @1.first_column);
     }
-    | postfix_expr TOK_LPAREN args_opt TOK_RPAREN { 
-        $$ = new FunctionCallNode($1, *$3); 
+    | postfix_expr TOK_LPAREN args_opt TOK_RPAREN {
+        $$ = new FunctionCallNode($1, *$3, @1.first_line, @1.first_column);
         delete $3;
     }
     ;
 
 primary_expr
-    : TOK_INT_LIT       { $$ = new LiteralNode($1, "Int"); free($1); }
-    | TOK_DOUBLE_LIT    { $$ = new LiteralNode($1, "Double"); free($1); }
-    | TOK_STRING_LIT    { $$ = new LiteralNode($1, "String"); free($1); }
-    | TOK_DISTANCE_LIT  { $$ = new LiteralNode($1, "Distance"); free($1); }
-    | TOK_ANGLE_LIT     { $$ = new LiteralNode($1, "Angle"); free($1); }
-    | TOK_DURATION_LIT  { $$ = new LiteralNode($1, "Duration"); free($1); }
-    | TOK_KW_TRUE       { $$ = new LiteralNode("true", "Bool"); }
-    | TOK_KW_FALSE      { $$ = new LiteralNode("false", "Bool"); }
-    | TOK_IDENT         { $$ = new IdentifierNode($1); free($1); }
+    : TOK_INT_LIT       { $$ = new LiteralNode($1, "Int", @1.first_line, @1.first_column); free($1); }
+    | TOK_DOUBLE_LIT    { $$ = new LiteralNode($1, "Double", @1.first_line, @1.first_column); free($1); }
+    | TOK_STRING_LIT    { $$ = new LiteralNode($1, "String", @1.first_line, @1.first_column); free($1); }
+    | TOK_DISTANCE_LIT  { $$ = new LiteralNode($1, "Distance", @1.first_line, @1.first_column); free($1); }
+    | TOK_ANGLE_LIT     { $$ = new LiteralNode($1, "Angle", @1.first_line, @1.first_column); free($1); }
+    | TOK_DURATION_LIT  { $$ = new LiteralNode($1, "Duration", @1.first_line, @1.first_column); free($1); }
+    | TOK_KW_TRUE       { $$ = new LiteralNode("true", "Bool", @1.first_line, @1.first_column); }
+    | TOK_KW_FALSE      { $$ = new LiteralNode("false", "Bool", @1.first_line, @1.first_column); }
+    | TOK_IDENT         { $$ = new IdentifierNode($1, @1.first_line, @1.first_column); free($1); }
     | TOK_LPAREN expr TOK_RPAREN { $$ = $2; }
     | type TOK_DOUBLE_COLON TOK_IDENT { 
-        $$ = new AttributeAccessNode(new IdentifierNode($1->type_name), std::string($3)); 
+        std::string qualified_name = $1->type_name + "::" + std::string($3);
+        delete $1;
+        $$ = new IdentifierNode(qualified_name, @1.first_line, @1.first_column); 
         free($3);
     }
-    | type TOK_LPAREN args_opt TOK_RPAREN { 
-        $$ = new TypeConstructorNode($1, *$3); 
+    | type TOK_LPAREN args_opt TOK_RPAREN {
+        $$ = new TypeConstructorNode($1, *$3, @1.first_line, @1.first_column);
         delete $3;
     }
-    | type TOK_LBRACE field_list_opt TOK_RBRACE { 
-        $$ = new StructInitNode($1, *$3); 
+    | type TOK_LBRACE field_list_opt TOK_RBRACE {
+        $$ = new StructInitNode($1, *$3, @1.first_line, @1.first_column);
         delete $3;
     }
-    | TOK_LBRACKET expr_list_opt TOK_RBRACKET { 
-        $$ = new ArrayLiteralNode(*$2); 
+    | TOK_LBRACKET expr_list_opt TOK_RBRACKET {
+        $$ = new ArrayLiteralNode(*$2, @1.first_line, @1.first_column);
         delete $2;
     }
     ;
@@ -385,31 +401,34 @@ arg_name
     ;
 
 type
-    : TOK_KW_INT             { $$ = new TypeNode("Int"); }
-    | TOK_KW_DOUBLE          { $$ = new TypeNode("Double"); }
-    | TOK_KW_BOOLEAN         { $$ = new TypeNode("Boolean"); }
-    | TOK_KW_STRING          { $$ = new TypeNode("String"); }
-    | TOK_KW_DISTANCE        { $$ = new TypeNode("Distance"); }
-    | TOK_KW_ANGLE           { $$ = new TypeNode("Angle"); }
-    | TOK_KW_DURATION        { $$ = new TypeNode("Duration"); }
-    | TOK_KW_EPOCH           { $$ = new TypeNode("Epoch"); }
-    | TOK_KW_TIMEGRID        { $$ = new TypeNode("TimeGrid"); }
-    | TOK_KW_FRAME           { $$ = new TypeNode("Frame"); }
-    | TOK_KW_ORBIT           { $$ = new TypeNode("Orbit"); }
-    | TOK_KW_FOV             { $$ = new TypeNode("FOV"); }
-    | TOK_KW_SENSOR          { $$ = new TypeNode("Sensor"); }
-    | TOK_KW_ATTITUDELAW     { $$ = new TypeNode("AttitudeLaw"); }
-    | TOK_KW_SATELLITE       { $$ = new TypeNode("Satellite"); }
-    | TOK_KW_GROUNDSTATION   { $$ = new TypeNode("GroundStation"); }
-    | TOK_KW_TARGET          { $$ = new TypeNode("Target"); }
-    | TOK_KW_CONSTELLATION   { $$ = new TypeNode("Constellation"); }
-    | TOK_KW_GROUNDNETWORK   { $$ = new TypeNode("GroundNetwork"); }
-    | TOK_KW_ARRAY TOK_LT type TOK_GT { 
-        $$ = new TypeNode("Array", $3->type_name); 
+    : TOK_KW_INT             { $$ = new TypeNode("Int", @1.first_line, @1.first_column); }
+    | TOK_KW_DOUBLE          { $$ = new TypeNode("Double", @1.first_line, @1.first_column); }
+    | TOK_KW_BOOLEAN         { $$ = new TypeNode("Boolean", @1.first_line, @1.first_column); }
+    | TOK_KW_STRING          { $$ = new TypeNode("String", @1.first_line, @1.first_column); }
+    | TOK_KW_DISTANCE        { $$ = new TypeNode("Distance", @1.first_line, @1.first_column); }
+    | TOK_KW_ANGLE           { $$ = new TypeNode("Angle", @1.first_line, @1.first_column); }
+    | TOK_KW_DURATION        { $$ = new TypeNode("Duration", @1.first_line, @1.first_column); }
+    | TOK_KW_EPOCH           { $$ = new TypeNode("Epoch", @1.first_line, @1.first_column); }
+    | TOK_KW_TIMEGRID        { $$ = new TypeNode("TimeGrid", @1.first_line, @1.first_column); }
+    | TOK_KW_FRAME           { $$ = new TypeNode("Frame", @1.first_line, @1.first_column); }
+    | TOK_KW_ORBIT           { $$ = new TypeNode("Orbit", @1.first_line, @1.first_column); }
+    | TOK_KW_FOV             { $$ = new TypeNode("FOV", @1.first_line, @1.first_column); }
+    | TOK_KW_SENSOR          { $$ = new TypeNode("Sensor", @1.first_line, @1.first_column); }
+    | TOK_KW_ATTITUDELAW     { $$ = new TypeNode("AttitudeLaw", @1.first_line, @1.first_column); }
+    | TOK_KW_SATELLITE       { $$ = new TypeNode("Satellite", @1.first_line, @1.first_column); }
+    | TOK_KW_GROUNDSTATION   { $$ = new TypeNode("GroundStation", @1.first_line, @1.first_column); }
+    | TOK_KW_TARGET          { $$ = new TypeNode("Target", @1.first_line, @1.first_column); }
+    | TOK_KW_CONSTELLATION   { $$ = new TypeNode("Constellation", @1.first_line, @1.first_column); }
+    | TOK_KW_GROUNDNETWORK   { $$ = new TypeNode("GroundNetwork", @1.first_line, @1.first_column); }
+    | TOK_KW_ARRAY TOK_LT type TOK_GT {
+        std::vector<TypeNode*> params = { $3 };
+        $$ = new TypeNode("Array", params, @1.first_line, @1.first_column);
     }
-    | TOK_KW_SPATIALVECTOR TOK_LT TOK_KW_FRAME TOK_DOUBLE_COLON TOK_IDENT TOK_GT { 
-        $$ = new TypeNode("SpatialVector", "Frame::" + std::string($5)); 
+    | TOK_KW_SPATIALVECTOR TOK_LT TOK_KW_FRAME TOK_DOUBLE_COLON TOK_IDENT TOK_GT {
+        TypeNode* frame_param = new TypeNode("Frame::" + std::string($5), @3.first_line, @3.first_column);
         free($5);
+        std::vector<TypeNode*> params = { frame_param };
+        $$ = new TypeNode("SpatialVector", params, @1.first_line, @1.first_column);
     }
     ;
 
