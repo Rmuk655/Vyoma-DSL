@@ -1,0 +1,66 @@
+Program
+|   |-- VarDecl 'r_add' 3:1
+|   |   |-- Type 'Int' 3:1
+|   |   `-- BinaryExpr 0 3:15
+|   |       |-- Ident 'a' 3:13
+|   |       `-- Ident 'b' 3:17
+|   |-- VarDecl 'r_sub' 4:1
+|   |   |-- Type 'Int' 4:1
+|   |   `-- BinaryExpr 1 4:15
+|   |       |-- Ident 'a' 4:13
+|   |       `-- Ident 'b' 4:17
+|   |-- VarDecl 'r_mul' 5:1
+|   |   |-- Type 'Int' 5:1
+|   |   `-- BinaryExpr 2 5:15
+|   |       |-- Ident 'a' 5:13
+|   |       `-- Ident 'b' 5:17
+|   |-- VarDecl 'r_div' 6:1
+|   |   |-- Type 'Int' 6:1
+|   |   `-- BinaryExpr 3 6:15
+|   |       |-- Ident 'a' 6:13
+|   |       `-- Ident 'b' 6:17
+|   |-- VarDecl 'r_mod' 7:1
+|   |   |-- Type 'Int' 7:1
+|   |   `-- BinaryExpr 4 7:15
+|   |       |-- Ident 'a' 7:13
+|   |       `-- Ident 'b' 7:17
+|   |-- VarDecl 'r_eq' 8:1
+|   |   |-- Type 'Boolean' 8:1
+|   |   `-- BinaryExpr 5 8:19
+|   |       |-- Ident 'a' 8:17
+|   |       `-- Ident 'b' 8:22
+|   |-- VarDecl 'r_neq' 9:1
+|   |   |-- Type 'Boolean' 9:1
+|   |   `-- BinaryExpr 6 9:19
+|   |       |-- Ident 'a' 9:17
+|   |       `-- Ident 'b' 9:22
+|   |-- VarDecl 'r_lt' 10:1
+|   |   |-- Type 'Boolean' 10:1
+|   |   `-- BinaryExpr 7 10:19
+|   |       |-- Ident 'a' 10:17
+|   |       `-- Ident 'b' 10:21
+|   |-- VarDecl 'r_le' 11:1
+|   |   |-- Type 'Boolean' 11:1
+|   |   `-- BinaryExpr 8 11:19
+|   |       |-- Ident 'a' 11:17
+|   |       `-- Ident 'b' 11:22
+|   |-- VarDecl 'r_gt' 12:1
+|   |   |-- Type 'Boolean' 12:1
+|   |   `-- BinaryExpr 9 12:19
+|   |       |-- Ident 'a' 12:17
+|   |       `-- Ident 'b' 12:21
+|   |-- VarDecl 'r_ge' 13:1
+|   |   |-- Type 'Boolean' 13:1
+|   |   `-- BinaryExpr 10 13:19
+|   |       |-- Ident 'a' 13:17
+|   |       `-- Ident 'b' 13:22
+|   |-- VarDecl 'r_and' 14:1
+|   |   |-- Type 'Boolean' 14:1
+|   |   `-- BinaryExpr 11 14:19
+|   |       |-- Ident 'a' 14:17
+|   |       `-- Ident 'b' 14:22
+|   `-- VarDecl 'r_or' 15:1
+|       |-- Type 'Boolean' 15:1
+|       `-- BinaryExpr 12 15:19
+|           |-- Ident 'a' 15:17
+|           `-- Ident 'b' 15:22

@@ -1,0 +1,76 @@
+Program
+|   |-- VarDecl 'orb' 2:1
+|   |   |-- Type 'Orbit' 2:1
+|   |   `-- FunctionCall 2:13
+|   |       |-- Ident 'Keplerian' 2:13
+|   |       |-- Literal '7000.0km' <Distance> 2:26
+|   |       |-- Literal '0.001' <Double> 2:39
+|   |       `-- Literal '98.2deg' <Angle> 2:49
+|   |-- VarDecl 'sat' 3:1
+|   |   |-- Type 'Satellite' 3:1
+|   |   `-- StructInit 3:17
+|   |       |-- Type 'Satellite' 3:17
+|   |       |-- Field 'orbit'
+|   |       |   `-- Ident 'orb' 3:36
+|   |       `-- Field 'mass'
+|   |           `-- Literal '250.0' <Double> 3:47
+|   |-- VarDecl 'gs' 4:1
+|   |   |-- Type 'GroundStation' 4:1
+|   |   `-- StructInit 4:20
+|   |       |-- Type 'GroundStation' 4:20
+|   |       |-- Field 'latitude'
+|   |       |   `-- Literal '13.72deg' <Angle> 4:46
+|   |       |-- Field 'longitude'
+|   |       |   `-- Literal '80.23deg' <Angle> 4:67
+|   |       `-- Field 'min_elevation'
+|   |           `-- Literal '10.0deg' <Angle> 4:92
+|   |-- VarDecl 'fleet' 6:1
+|   |   |-- Type 'Constellation' 6:1
+|   |   `-- ArrayLiteral 6:23
+|   |       `-- Ident 'sat' 6:24
+|   |-- VarDecl 'net' 7:1
+|   |   |-- Type 'GroundNetwork' 7:1
+|   |   `-- ArrayLiteral 7:21
+|   |       `-- Ident 'gs' 7:22
+|   |-- VarDecl 'window' 8:1
+|   |   |-- Type 'TimeGrid' 8:1
+|   |   `-- TimeGrid 8:19
+|   |       |-- TypeConstructor 8:19
+|   |       |   |-- Type 'Epoch' 8:19
+|   |       |   `-- Literal '2026-01-01T00:00:00Z' <String> 8:25
+|   |       |-- TypeConstructor 8:52
+|   |       |   |-- Type 'Epoch' 8:52
+|   |       |   `-- Literal '2026-01-02T00:00:00Z' <String> 8:58
+|   |       `-- Literal '60s' <Duration> 8:87
+|   `-- Sweep 10:1
+|       |-- Axis 's'
+|       |   `-- Ident 'fleet' 10:13
+|       |-- Axis 'g'
+|       |   `-- Ident 'net' 10:25
+|       |-- TemporalAxis 't'
+|       |   `-- Ident 'window' 10:41
+|       `-- Block
+|           |-- VarDecl 'el' 11:5
+|           |   |-- Type 'Angle' 11:5
+|           |   `-- MethodCall 'elevation' 11:16
+|           |       |-- Ident 's' 11:16
+|           |       |-- Ident 'g' 11:28
+|           |       `-- Ident 't' 11:31
+|           `-- When 12:5
+|               |-- BinaryExpr 10 12:14
+|               |   |-- Ident 'el' 12:11
+|               |   `-- AttributeAccess 'min_elevation' 12:17
+|               |       `-- Ident 'g' 12:17
+|               `-- Block
+|                   |-- VarDecl 'range' 13:9
+|                   |   |-- Type 'Distance' 13:9
+|                   |   `-- MethodCall 'distance' 13:26
+|                   |       |-- Ident 's' 13:26
+|                   |       `-- Ident 'g' 13:37
+|                   `-- VarDecl 'snr' 14:9
+|                       |-- Type 'Double' 14:9
+|                       `-- BinaryExpr 3 14:28
+|                           |-- Ident 'power' 14:22
+|                           `-- BinaryExpr 2 14:37
+|                               |-- Ident 'range' 14:31
+|                               `-- Ident 'range' 14:39
