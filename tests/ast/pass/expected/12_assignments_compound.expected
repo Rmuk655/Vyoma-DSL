@@ -1,0 +1,27 @@
+Program
+|   |-- VarDecl 'x' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Literal '0' <Int> 2:9
+|   |-- Assign 3:1
+|   |   |-- Ident 'x' 3:1
+|   |   `-- Literal '10' <Int> 3:5
+|   |-- Assign 4:1
+|   |   |-- Ident 'x' 4:1
+|   |   `-- BinaryExpr 0 4:3
+|   |       |-- Ident 'x' 4:1
+|   |       `-- Literal '1' <Int> 4:6
+|   |-- Assign 5:1
+|   |   |-- Ident 'x' 5:1
+|   |   `-- BinaryExpr 1 5:3
+|   |       |-- Ident 'x' 5:1
+|   |       `-- Literal '2' <Int> 5:6
+|   |-- Assign 6:1
+|   |   |-- Ident 'x' 6:1
+|   |   `-- BinaryExpr 2 6:3
+|   |       |-- Ident 'x' 6:1
+|   |       `-- Literal '3' <Int> 6:6
+|   `-- Assign 7:1
+|       |-- Ident 'x' 7:1
+|       `-- BinaryExpr 3 7:3
+|           |-- Ident 'x' 7:1
+|           `-- Literal '4' <Int> 7:6

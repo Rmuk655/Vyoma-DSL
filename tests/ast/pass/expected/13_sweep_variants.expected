@@ -1,0 +1,31 @@
+Program
+|   |-- Sweep 3:1
+|   |   |-- Axis 'item'
+|   |   |   `-- Ident 'items' 3:16
+|   |   `-- Block
+|   |       `-- ExprStmt 4:5
+|   |           `-- FunctionCall 4:5
+|   |               |-- Ident 'inspect' 4:5
+|   |               `-- Ident 'item' 4:13
+|   |-- Sweep 8:1
+|   |   |-- TemporalAxis 't'
+|   |   |   `-- Ident 'window' 8:18
+|   |   `-- Block
+|   |       `-- ExprStmt 9:5
+|   |           `-- FunctionCall 9:5
+|   |               |-- Ident 'record' 9:5
+|   |               `-- Ident 't' 9:12
+|   `-- Sweep 13:1
+|       |-- Axis 's'
+|       |   `-- Ident 'fleet' 13:13
+|       |-- Axis 'g'
+|       |   `-- Ident 'network' 13:25
+|       |-- TemporalAxis 't'
+|       |   `-- Ident 'window' 13:45
+|       `-- Block
+|           `-- ExprStmt 14:5
+|               `-- FunctionCall 14:5
+|                   |-- Ident 'observe' 14:5
+|                   |-- Ident 's' 14:13
+|                   |-- Ident 'g' 14:16
+|                   `-- Ident 't' 14:19

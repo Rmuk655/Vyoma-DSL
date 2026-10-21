@@ -1,0 +1,29 @@
+Program
+|   |-- VarDecl 'ep' 2:1
+|   |   |-- Type 'Epoch' 2:1
+|   |   `-- TypeConstructor 2:12
+|   |       |-- Type 'Epoch' 2:12
+|   |       `-- Literal '2026-01-01T00:00:00Z' <String> 2:18
+|   |-- VarDecl 'vec' 3:1
+|   |   |-- Type 'SpatialVector' 3:1
+|   |   |   `-- Type 'Frame::ECI' 3:15
+|   |   `-- TypeConstructor 3:33
+|   |       |-- Type 'SpatialVector' 3:33
+|   |       |   `-- Type 'Frame::ECI' 3:47
+|   |       |-- Literal '1.0' <Double> 3:62
+|   |       |-- Literal '2.0' <Double> 3:70
+|   |       `-- Literal '3.0' <Double> 3:78
+|   |-- VarDecl 'sat' 4:1
+|   |   |-- Type 'Satellite' 4:1
+|   |   `-- StructInit 4:17
+|   |       |-- Type 'Satellite' 4:17
+|   |       |-- Field 'mass'
+|   |       |   `-- Literal '100.0' <Double> 4:35
+|   |       `-- Field 'name'
+|   |           `-- Literal 'sat-1' <String> 4:48
+|   `-- VarDecl 'tgt' 5:1
+|       |-- Type 'Target' 5:1
+|       `-- StructInit 5:14
+|           |-- Type 'Target' 5:14
+|           `-- Field 'active'
+|               `-- Literal 'true' <Bool> 5:31
