@@ -7,6 +7,7 @@
 #include "ast.hpp"
 #include "visitor.hpp"
 #include "ast_printer.hpp"
+#include "semantic/sema.hpp"
 
 using namespace vyoma;
 
@@ -167,7 +168,17 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    // 5. Mode: --check (Default mode; ready for SemanticAnalyzer)
+    // 5. Mode: --check (Default mode; runs SemanticAnalyzer)
+    vyoma::semantic::SemanticAnalyzer sema;
+    bool sema_ok = sema.analyze(vyoma_ast_root);
+    if (!sema_ok)
+    {
+        sema.diagnostics().print_all();
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 1;
+    }
+
     delete vyoma_ast_root;
     vyoma_ast_root = nullptr;
     return 0;
