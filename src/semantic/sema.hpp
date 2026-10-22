@@ -1,0 +1,808 @@
+#pragma once
+
+#include "../parser/ast.hpp"
+#include "../parser/visitor.hpp"
+#include "diag.hpp"
+#include "symtab.hpp"
+#include "types.hpp"
+#include <iostream>
+#include <string>
+#include <unordered_map>
+
+namespace vyoma {
+namespace semantic {
+
+class SemanticAnalyzer : public ASTVisitor {
+private:
+    TypeContext types_;
+    SymbolTable symtab_;
+    Diagnostics diag_;
+    std::unordered_map<const ExprNode*, const Type*> expr_types_;
+    bool in_sweep_ = false;
+
+    void set_type(const ExprNode* node, const Type* type) {
+        expr_types_[node] = type;
+    }
+
+    const Type* get_type(const ExprNode* node) const {
+        auto it = expr_types_.find(node);
+        if (it != expr_types_.end()) {
+            return it->second;
+        }
+        return types_.error_type();
+    }
+
+    const Type* resolve_type_node(const TypeNode* node) {
+        if (!node) return types_.error_type();
+        const std::string& name = node->type_name;
+
+        if (name == "Int") return types_.int_type();
+        if (name == "Double") return types_.double_type();
+        if (name == "Boolean") return types_.bool_type();
+        if (name == "String") return types_.string_type();
+        if (name == "Distance") return types_.distance_type();
+        if (name == "Angle") return types_.angle_type();
+        if (name == "Duration") return types_.duration_type();
+        if (name == "Epoch") return types_.epoch_type();
+        if (name == "TimeGrid") return types_.timegrid_type();
+        if (name == "Frame") return types_.frame_type();
+        if (name == "Orbit") return types_.orbit_type();
+        if (name == "FOV") return types_.fov_type();
+        if (name == "Sensor") return types_.sensor_type();
+        if (name == "AttitudeLaw") return types_.attitudelaw_type();
+        if (name == "Satellite") return types_.satellite_type();
+        if (name == "GroundStation") return types_.groundstation_type();
+        if (name == "Target") return types_.target_type();
+        if (name == "Constellation") return types_.constellation_type();
+        if (name == "GroundNetwork") return types_.groundnetwork_type();
+
+        if (name == "Array") {
+            if (node->type_params.empty()) {
+                diag_.error(node->line, node->col, "Array type requires an element type parameter (e.g. Array<T>)");
+                return types_.error_type();
+            }
+            const Type* elem = resolve_type_node(node->type_params[0]);
+            return types_.get_array(elem);
+        }
+
+        if (name == "SpatialVector") {
+            if (node->type_params.empty()) {
+                diag_.error(node->line, node->col, "SpatialVector requires a frame parameter (e.g. SpatialVector<Frame::ECI>)");
+                return types_.error_type();
+            }
+            std::string frame_str = node->type_params[0]->type_name;
+            if (frame_str.rfind("Frame::", 0) == 0) {
+                std::string sub = frame_str.substr(7);
+                FrameKind fk = frame_from_string(sub);
+                if (fk == FrameKind::Unknown) {
+                    diag_.error(node->line, node->col, "unknown frame '" + sub + "' (valid frames: ECI, ECEF, ENU, Body)");
+                    return types_.error_type();
+                }
+                return types_.get_spatial_vector(fk);
+            }
+            diag_.error(node->line, node->col, "invalid frame specification for SpatialVector");
+            return types_.error_type();
+        }
+
+        diag_.error(node->line, node->col, "unknown type '" + name + "'");
+        return types_.error_type();
+    }
+
+    void register_builtins() {
+        // Builtin functions and constructors
+        symtab_.declare("print", SymbolKind::Builtin, types_.void_type(), 0, 0);
+        symtab_.declare("Keplerian", SymbolKind::Builtin, types_.orbit_type(), 0, 0);
+        symtab_.declare("CartesianState", SymbolKind::Builtin, types_.orbit_type(), 0, 0);
+        symtab_.declare("LoadTLE", SymbolKind::Builtin, types_.constellation_type(), 0, 0);
+        symtab_.declare("LoadGroundStations", SymbolKind::Builtin, types_.groundnetwork_type(), 0, 0);
+        symtab_.declare("WalkerDelta", SymbolKind::Builtin, types_.constellation_type(), 0, 0);
+    }
+
+public:
+    SemanticAnalyzer() {
+        register_builtins();
+    }
+
+    Diagnostics& diagnostics() { return diag_; }
+    TypeContext& types() { return types_; }
+
+    bool analyze(ProgramNode* root) {
+        if (!root) return false;
+        root->accept(this);
+        return !diag_.has_errors();
+    }
+
+    // --- Statements ---
+
+    void visit(ProgramNode* node) override {
+        for (auto stmt : node->statements) {
+            if (stmt) {
+                stmt->accept(this);
+            }
+        }
+    }
+
+    void visit(BlockNode* node) override {
+        symtab_.push_scope();
+        for (auto stmt : node->statements) {
+            if (stmt) {
+                stmt->accept(this);
+            }
+        }
+        symtab_.pop_scope();
+    }
+
+    void visit(VarDeclNode* node) override {
+        const Type* decl_type = resolve_type_node(node->type);
+
+        if (node->initializer) {
+            node->initializer->accept(this);
+            const Type* init_type = get_type(node->initializer);
+
+            if (!types_.is_assignable(decl_type, init_type)) {
+                diag_.error(node->line, node->col,
+                            "cannot initialize variable '" + node->var_name + "' of type '" +
+                            decl_type->to_string() + "' with value of type '" +
+                            init_type->to_string() + "'");
+            }
+        }
+
+        Symbol* sym = symtab_.declare(node->var_name, SymbolKind::Variable, decl_type, node->line, node->col);
+        if (!sym) {
+            diag_.error(node->line, node->col, "redeclaration of variable '" + node->var_name + "'");
+        }
+    }
+
+    void visit(AssignNode* node) override {
+        if (!node->lvalue) return;
+
+        // Check lvalue validity (S-A1)
+        bool valid_lvalue = false;
+        std::string var_name = "";
+
+        if (auto id = dynamic_cast<IdentifierNode*>(node->lvalue)) {
+            valid_lvalue = true;
+            var_name = id->name;
+        } else if (dynamic_cast<AttributeAccessNode*>(node->lvalue) ||
+                   dynamic_cast<ArrayIndexNode*>(node->lvalue)) {
+            valid_lvalue = true;
+        }
+
+        if (!valid_lvalue) {
+            diag_.error(node->line, node->col,
+                        "invalid assignment target; target must be a variable, member access, or array element");
+            return;
+        }
+
+        // Check if assigned variable is read-only (e.g. sweep axis var)
+        if (!var_name.empty()) {
+            Symbol* sym = symtab_.lookup(var_name);
+            if (sym && sym->is_readonly) {
+                diag_.error(node->line, node->col, "cannot assign to read-only variable '" + var_name + "'");
+            } else if (sym) {
+                sym->is_mutated = true;
+            }
+        }
+
+        node->lvalue->accept(this);
+        const Type* target_type = get_type(node->lvalue);
+
+        if (node->rvalue) {
+            node->rvalue->accept(this);
+            const Type* val_type = get_type(node->rvalue);
+
+            if (!types_.is_assignable(target_type, val_type)) {
+                diag_.error(node->line, node->col,
+                            "cannot assign value of type '" + val_type->to_string() +
+                            "' to target of type '" + target_type->to_string() + "'");
+            }
+        }
+    }
+
+    void visit(ExprStmtNode* node) override {
+        if (node->expr) {
+            node->expr->accept(this);
+        }
+    }
+
+    void visit(SweepStmtNode* node) override {
+        bool prev_in_sweep = in_sweep_;
+        in_sweep_ = true;
+
+        symtab_.push_scope(true /* is_sweep */);
+
+        for (auto axis : node->iteration_axes) {
+            if (!axis) continue;
+            const Type* coll_type = types_.error_type();
+            if (axis->collection) {
+                axis->collection->accept(this);
+                coll_type = get_type(axis->collection);
+            }
+
+            const Type* elem_type = types_.error_type();
+            if (coll_type->kind == TypeKind::Constellation) {
+                elem_type = types_.satellite_type();
+            } else if (coll_type->kind == TypeKind::GroundNetwork) {
+                elem_type = types_.groundasset_type();
+            } else if (coll_type->kind == TypeKind::Array) {
+                elem_type = coll_type->elem_type ? coll_type->elem_type : types_.error_type();
+            } else if (!coll_type->is_error()) {
+                diag_.error(node->line, node->col,
+                            "sweep iteration axis requires Constellation, GroundNetwork, or Array, got '" +
+                            coll_type->to_string() + "'");
+            }
+
+            Symbol* sym = symtab_.declare(axis->var_name, SymbolKind::AxisVar, elem_type, node->line, node->col, true /* is_readonly */);
+            if (!sym) {
+                diag_.error(node->line, node->col, "redeclaration of sweep axis variable '" + axis->var_name + "'");
+            }
+        }
+
+        if (node->temporal_axis) {
+            auto t_axis = node->temporal_axis;
+            const Type* time_coll_type = types_.error_type();
+            if (t_axis->collection) {
+                t_axis->collection->accept(this);
+                time_coll_type = get_type(t_axis->collection);
+            }
+
+            if (time_coll_type->kind != TypeKind::TimeGrid && !time_coll_type->is_error()) {
+                diag_.error(node->line, node->col,
+                            "sweep temporal axis requires TimeGrid, got '" + time_coll_type->to_string() + "'");
+            }
+
+            Symbol* sym = symtab_.declare(t_axis->var_name, SymbolKind::AxisVar, types_.epoch_type(),
+                                          node->line, node->col, true /* is_readonly */);
+            if (!sym) {
+                diag_.error(node->line, node->col, "redeclaration of temporal sweep variable '" + t_axis->var_name + "'");
+            }
+        }
+
+        if (node->body) {
+            // body statements
+            for (auto stmt : node->body->statements) {
+                if (stmt) stmt->accept(this);
+            }
+        }
+
+        symtab_.pop_scope();
+        in_sweep_ = prev_in_sweep;
+    }
+
+    void visit(WhenStmtNode* node) override {
+        if (!in_sweep_) {
+            diag_.error(node->line, node->col, "when statement must be inside a sweep block");
+        }
+
+        if (node->condition) {
+            node->condition->accept(this);
+            const Type* cond_type = get_type(node->condition);
+            if (cond_type->kind != TypeKind::Boolean && !cond_type->is_error()) {
+                diag_.error(node->line, node->col,
+                            "condition in when statement must be Boolean, got '" + cond_type->to_string() + "'");
+            }
+        }
+
+        if (node->body) {
+            node->body->accept(this);
+        }
+    }
+
+    // --- Expressions ---
+
+    void visit(LiteralNode* node) override {
+        const std::string& lt = node->literal_type;
+        if (lt == "Int") set_type(node, types_.int_type());
+        else if (lt == "Double") set_type(node, types_.double_type());
+        else if (lt == "String") set_type(node, types_.string_type());
+        else if (lt == "Bool") set_type(node, types_.bool_type());
+        else if (lt == "Distance") set_type(node, types_.distance_type());
+        else if (lt == "Angle") set_type(node, types_.angle_type());
+        else if (lt == "Duration") set_type(node, types_.duration_type());
+        else set_type(node, types_.error_type());
+    }
+
+    void visit(IdentifierNode* node) override {
+        // Handle qualified names like Frame::ECI, AttitudeLaw::NadirPointing, etc.
+        if (node->name.find("::") != std::string::npos) {
+            if (node->name == "Frame::ECI" || node->name == "Frame::ECEF" ||
+                node->name == "Frame::ENU" || node->name == "Frame::Body") {
+                set_type(node, types_.frame_type());
+                return;
+            }
+            if (node->name.rfind("AttitudeLaw::", 0) == 0) {
+                set_type(node, types_.attitudelaw_type());
+                return;
+            }
+            if (node->name == "Sensor::None") {
+                set_type(node, types_.sensor_type());
+                return;
+            }
+        }
+
+        Symbol* sym = symtab_.lookup(node->name);
+        if (!sym) {
+            diag_.error(node->line, node->col, "use of undeclared identifier '" + node->name + "'");
+            set_type(node, types_.error_type());
+        } else {
+            set_type(node, sym->type);
+        }
+    }
+
+    void visit(BinaryExprNode* node) override {
+        node->left->accept(this);
+        node->right->accept(this);
+
+        const Type* lt = get_type(node->left);
+        const Type* rt = get_type(node->right);
+
+        if (lt->is_error() || rt->is_error()) {
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        switch (node->op) {
+        case BinOp::Add:
+        case BinOp::Sub: {
+            // Int and Double arithmetic
+            if (lt->kind == TypeKind::Int && rt->kind == TypeKind::Int) {
+                set_type(node, types_.int_type());
+                return;
+            }
+            if (lt->is_numeric() && rt->is_numeric()) {
+                set_type(node, types_.double_type());
+                return;
+            }
+            // Quantity ± Quantity (must be same quantity)
+            if (lt->is_quantity() && rt->is_quantity()) {
+                if (lt == rt) {
+                    set_type(node, lt);
+                    return;
+                }
+                diag_.error(node->line, node->col,
+                            "cannot apply operator to mismatched units '" + lt->to_string() +
+                            "' and '" + rt->to_string() + "'");
+                set_type(node, types_.error_type());
+                return;
+            }
+            // Epoch & Duration
+            if (node->op == BinOp::Sub && lt->kind == TypeKind::Epoch && rt->kind == TypeKind::Epoch) {
+                set_type(node, types_.duration_type());
+                return;
+            }
+            if (node->op == BinOp::Add && lt->kind == TypeKind::Epoch && rt->kind == TypeKind::Epoch) {
+                diag_.error(node->line, node->col, "cannot add two Epochs");
+                set_type(node, types_.error_type());
+                return;
+            }
+            if (lt->kind == TypeKind::Epoch && rt->kind == TypeKind::Duration) {
+                set_type(node, types_.epoch_type());
+                return;
+            }
+            if (node->op == BinOp::Add && lt->kind == TypeKind::Duration && rt->kind == TypeKind::Epoch) {
+                set_type(node, types_.epoch_type());
+                return;
+            }
+            if (lt->kind == TypeKind::Duration && rt->kind == TypeKind::Duration) {
+                set_type(node, types_.duration_type());
+                return;
+            }
+            // SpatialVector ± SpatialVector
+            if (lt->kind == TypeKind::SpatialVector && rt->kind == TypeKind::SpatialVector) {
+                if (lt->frame == rt->frame) {
+                    set_type(node, lt);
+                    return;
+                }
+                diag_.error(node->line, node->col,
+                            "frame mismatch in vector operation: " + frame_to_string(lt->frame) +
+                            " vs " + frame_to_string(rt->frame));
+                set_type(node, types_.error_type());
+                return;
+            }
+            break;
+        }
+
+        case BinOp::Mul: {
+            if (lt->kind == TypeKind::Int && rt->kind == TypeKind::Int) {
+                set_type(node, types_.int_type());
+                return;
+            }
+            if (lt->is_numeric() && rt->is_numeric()) {
+                set_type(node, types_.double_type());
+                return;
+            }
+            // Scaling quantities: Quantity * Number or Number * Quantity -> Quantity
+            if (lt->is_quantity() && rt->is_numeric()) {
+                set_type(node, lt);
+                return;
+            }
+            if (lt->is_numeric() && rt->is_quantity()) {
+                set_type(node, rt);
+                return;
+            }
+            // Duration * Number or Number * Duration -> Duration
+            if (lt->kind == TypeKind::Duration && rt->is_numeric()) {
+                set_type(node, types_.duration_type());
+                return;
+            }
+            if (lt->is_numeric() && rt->kind == TypeKind::Duration) {
+                set_type(node, types_.duration_type());
+                return;
+            }
+            // SpatialVector * Number or Number * SpatialVector -> SpatialVector
+            if (lt->kind == TypeKind::SpatialVector && rt->is_numeric()) {
+                set_type(node, lt);
+                return;
+            }
+            if (lt->is_numeric() && rt->kind == TypeKind::SpatialVector) {
+                set_type(node, rt);
+                return;
+            }
+            break;
+        }
+
+        case BinOp::Div: {
+            if (lt->is_numeric() && rt->is_numeric()) {
+                set_type(node, (lt->kind == TypeKind::Int && rt->kind == TypeKind::Int) ? types_.int_type() : types_.double_type());
+                return;
+            }
+            // Quantity / Number -> Quantity
+            if (lt->is_quantity() && rt->is_numeric()) {
+                set_type(node, lt);
+                return;
+            }
+            // Quantity / Quantity (same) -> Double
+            if (lt->is_quantity() && rt->is_quantity() && lt == rt) {
+                set_type(node, types_.double_type());
+                return;
+            }
+            // Duration / Number -> Duration
+            if (lt->kind == TypeKind::Duration && rt->is_numeric()) {
+                set_type(node, types_.duration_type());
+                return;
+            }
+            // Duration / Duration -> Double
+            if (lt->kind == TypeKind::Duration && rt->kind == TypeKind::Duration) {
+                set_type(node, types_.double_type());
+                return;
+            }
+            // SpatialVector / Number -> SpatialVector
+            if (lt->kind == TypeKind::SpatialVector && rt->is_numeric()) {
+                set_type(node, lt);
+                return;
+            }
+            break;
+        }
+
+        case BinOp::Mod: {
+            if (lt->kind == TypeKind::Int && rt->kind == TypeKind::Int) {
+                set_type(node, types_.int_type());
+                return;
+            }
+            diag_.error(node->line, node->col, "modulo operator '%' requires Int operands");
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        case BinOp::Eq:
+        case BinOp::Neq: {
+            if (lt == rt || (lt->is_numeric() && rt->is_numeric())) {
+                set_type(node, types_.bool_type());
+                return;
+            }
+            break;
+        }
+
+        case BinOp::Lt:
+        case BinOp::Le:
+        case BinOp::Gt:
+        case BinOp::Ge: {
+            if ((lt->is_numeric() && rt->is_numeric()) ||
+                (lt->is_quantity() && rt->is_quantity() && lt == rt) ||
+                (lt->kind == TypeKind::Epoch && rt->kind == TypeKind::Epoch) ||
+                (lt->kind == TypeKind::Duration && rt->kind == TypeKind::Duration)) {
+                set_type(node, types_.bool_type());
+                return;
+            }
+            break;
+        }
+
+        case BinOp::And:
+        case BinOp::Or: {
+            if (lt->kind == TypeKind::Boolean && rt->kind == TypeKind::Boolean) {
+                set_type(node, types_.bool_type());
+                return;
+            }
+            diag_.error(node->line, node->col, "logical operators require Boolean operands");
+            set_type(node, types_.error_type());
+            return;
+        }
+        }
+
+        diag_.error(node->line, node->col,
+                    "invalid binary operation between '" + lt->to_string() + "' and '" + rt->to_string() + "'");
+        set_type(node, types_.error_type());
+    }
+
+    void visit(UnaryExprNode* node) override {
+        node->operand->accept(this);
+        const Type* ot = get_type(node->operand);
+
+        if (ot->is_error()) {
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        if (node->op == UnOp::Neg) {
+            if (ot->is_numeric() || ot->is_quantity() || ot->kind == TypeKind::SpatialVector) {
+                set_type(node, ot);
+                return;
+            }
+            diag_.error(node->line, node->col, "cannot apply unary negation to type '" + ot->to_string() + "'");
+            set_type(node, types_.error_type());
+        } else if (node->op == UnOp::Not) {
+            if (ot->kind == TypeKind::Boolean) {
+                set_type(node, types_.bool_type());
+                return;
+            }
+            diag_.error(node->line, node->col, "operand of '!' must be Boolean, got '" + ot->to_string() + "'");
+            set_type(node, types_.error_type());
+        }
+    }
+
+    void visit(ArrayLiteralNode* node) override {
+        if (node->elements.empty()) {
+            // Empty array literal: type will be inferred from context if available, else default to Error or Any
+            set_type(node, types_.get_array(types_.error_type()));
+            return;
+        }
+
+        const Type* common_type = nullptr;
+        for (auto elem : node->elements) {
+            if (!elem) continue;
+            elem->accept(this);
+            const Type* et = get_type(elem);
+            if (!common_type) {
+                common_type = et;
+            } else if (common_type != et) {
+                if (common_type->is_numeric() && et->is_numeric()) {
+                    common_type = types_.double_type();
+                } else if (!common_type->is_error() && !et->is_error()) {
+                    diag_.error(node->line, node->col,
+                                "array elements must have consistent types: " +
+                                common_type->to_string() + " vs " + et->to_string());
+                }
+            }
+        }
+        set_type(node, types_.get_array(common_type ? common_type : types_.error_type()));
+    }
+
+    void visit(ArrayIndexNode* node) override {
+        node->array_obj->accept(this);
+        node->index->accept(this);
+
+        const Type* at = get_type(node->array_obj);
+        const Type* it = get_type(node->index);
+
+        if (it->kind != TypeKind::Int && !it->is_error()) {
+            diag_.error(node->line, node->col, "array index must be Int, got '" + it->to_string() + "'");
+        }
+
+        if (at->kind == TypeKind::Array) {
+            set_type(node, at->elem_type ? at->elem_type : types_.error_type());
+        } else if (at->kind == TypeKind::Constellation) {
+            set_type(node, types_.satellite_type());
+        } else if (at->kind == TypeKind::GroundNetwork) {
+            set_type(node, types_.groundasset_type());
+        } else if (!at->is_error()) {
+            diag_.error(node->line, node->col, "cannot index into non-indexable type '" + at->to_string() + "'");
+            set_type(node, types_.error_type());
+        } else {
+            set_type(node, types_.error_type());
+        }
+    }
+
+    void visit(AttributeAccessNode* node) override {
+        node->object->accept(this);
+        const Type* ot = get_type(node->object);
+
+        if (ot->is_error()) {
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        const std::string& field = node->field;
+
+        // SpatialVector
+        if (ot->kind == TypeKind::SpatialVector) {
+            if (field == "x" || field == "y" || field == "z") {
+                set_type(node, types_.double_type());
+                return;
+            }
+            if (field == "frame") {
+                set_type(node, types_.frame_type());
+                return;
+            }
+        }
+
+        // Satellite
+        if (ot->kind == TypeKind::Satellite) {
+            if (field == "orbit") { set_type(node, types_.orbit_type()); return; }
+            if (field == "mass" || field == "drag_coefficient") { set_type(node, types_.double_type()); return; }
+            if (field == "primary_sensor") { set_type(node, types_.sensor_type()); return; }
+            if (field == "attitude") { set_type(node, types_.attitudelaw_type()); return; }
+            if (field == "label") { set_type(node, types_.string_type()); return; }
+        }
+
+        // GroundStation
+        if (ot->kind == TypeKind::GroundStation || ot->kind == TypeKind::GroundAsset) {
+            if (field == "latitude" || field == "longitude" || field == "min_elevation") {
+                set_type(node, types_.angle_type());
+                return;
+            }
+            if (field == "altitude") { set_type(node, types_.distance_type()); return; }
+            if (field == "label") { set_type(node, types_.string_type()); return; }
+        }
+
+        // Target
+        if (ot->kind == TypeKind::Target) {
+            if (field == "latitude" || field == "longitude") { set_type(node, types_.angle_type()); return; }
+            if (field == "altitude") { set_type(node, types_.distance_type()); return; }
+            if (field == "label") { set_type(node, types_.string_type()); return; }
+        }
+
+        // Collections size
+        if (ot->kind == TypeKind::Constellation || ot->kind == TypeKind::GroundNetwork) {
+            if (field == "size") { set_type(node, types_.int_type()); return; }
+        }
+
+        // Orbit
+        if (ot->kind == TypeKind::Orbit) {
+            if (field == "a") { set_type(node, types_.distance_type()); return; }
+            if (field == "e") { set_type(node, types_.double_type()); return; }
+            if (field == "i" || field == "raan" || field == "argp" || field == "nu") {
+                set_type(node, types_.angle_type());
+                return;
+            }
+        }
+
+        diag_.error(node->line, node->col, "type '" + ot->to_string() + "' has no attribute '" + field + "'");
+        set_type(node, types_.error_type());
+    }
+
+    void visit(MethodCallNode* node) override {
+        node->object->accept(this);
+        const Type* ot = get_type(node->object);
+
+        for (auto arg : node->args) {
+            if (arg && arg->value) arg->value->accept(this);
+        }
+
+        if (ot->is_error()) {
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        const std::string& method = node->method_name;
+
+        // SpatialVector methods
+        if (ot->kind == TypeKind::SpatialVector) {
+            if (method == "dot") { set_type(node, types_.double_type()); return; }
+            if (method == "cross") { set_type(node, ot); return; }
+            if (method == "magnitude") { set_type(node, types_.double_type()); return; }
+            if (method == "unit") { set_type(node, ot); return; }
+            if (method == "distance") { set_type(node, types_.distance_type()); return; }
+            if (method == "elevation") { set_type(node, types_.angle_type()); return; }
+            if (method == "has_line_of_sight") { set_type(node, types_.bool_type()); return; }
+            if (method == "in_frame") {
+                // target frame is first argument
+                set_type(node, ot); // default to same or resolved frame
+                return;
+            }
+        }
+
+        // Satellite methods
+        if (ot->kind == TypeKind::Satellite) {
+            if (method == "elevation") { set_type(node, types_.angle_type()); return; }
+            if (method == "distance") { set_type(node, types_.distance_type()); return; }
+            if (method == "position") {
+                set_type(node, types_.get_spatial_vector(FrameKind::ECI));
+                return;
+            }
+        }
+
+        // Matrix methods on Array<Array<Double>>
+        if (ot->kind == TypeKind::Array && ot->elem_type && ot->elem_type->kind == TypeKind::Array) {
+            if (method == "transpose" || method == "inverse") { set_type(node, ot); return; }
+            if (method == "det") { set_type(node, types_.double_type()); return; }
+            if (method == "mult") { set_type(node, ot); return; }
+        }
+
+        // Fallback for general method call
+        set_type(node, types_.double_type());
+    }
+
+    void visit(FunctionCallNode* node) override {
+        std::string func_name = "";
+        if (auto id = dynamic_cast<IdentifierNode*>(node->function)) {
+            func_name = id->name;
+        }
+
+        for (auto arg : node->args) {
+            if (arg && arg->value) arg->value->accept(this);
+        }
+
+        if (func_name == "print") {
+            set_type(node, types_.void_type());
+            return;
+        }
+        if (func_name == "Keplerian" || func_name == "CartesianState") {
+            set_type(node, types_.orbit_type());
+            return;
+        }
+        if (func_name == "LoadTLE" || func_name == "WalkerDelta") {
+            set_type(node, types_.constellation_type());
+            return;
+        }
+        if (func_name == "LoadGroundStations") {
+            set_type(node, types_.groundnetwork_type());
+            return;
+        }
+
+        // User or builtin function lookup
+        Symbol* sym = symtab_.lookup(func_name);
+        if (!sym && !func_name.empty()) {
+            diag_.error(node->line, node->col, "call to undeclared function '" + func_name + "'");
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        set_type(node, sym ? sym->type : types_.double_type());
+    }
+
+    void visit(TypeConstructorNode* node) override {
+        const Type* t = resolve_type_node(node->construct_type);
+        for (auto arg : node->args) {
+            if (arg && arg->value) arg->value->accept(this);
+        }
+        set_type(node, t);
+    }
+
+    void visit(StructInitNode* node) override {
+        const Type* t = resolve_type_node(node->struct_type);
+        for (auto field : node->fields) {
+            if (field && field->value) field->value->accept(this);
+        }
+        set_type(node, t);
+    }
+
+    void visit(TimeGridNode* node) override {
+        node->start_epoch->accept(this);
+        node->end_epoch->accept(this);
+        node->step_duration->accept(this);
+
+        const Type* st = get_type(node->start_epoch);
+        const Type* et = get_type(node->end_epoch);
+        const Type* dt = get_type(node->step_duration);
+
+        if (st->kind != TypeKind::Epoch && !st->is_error()) {
+            diag_.error(node->line, node->col, "TimeGrid start must be Epoch, got '" + st->to_string() + "'");
+        }
+        if (et->kind != TypeKind::Epoch && !et->is_error()) {
+            diag_.error(node->line, node->col, "TimeGrid end must be Epoch, got '" + et->to_string() + "'");
+        }
+        if (dt->kind != TypeKind::Duration && !dt->is_error()) {
+            diag_.error(node->line, node->col, "TimeGrid step must be Duration, got '" + dt->to_string() + "'");
+        }
+
+        set_type(node, types_.timegrid_type());
+    }
+
+    void visit(TypeNode* node) override {
+        // TypeNodes do not evaluate to expression values directly
+    }
+};
+
+} // namespace semantic
+} // namespace vyoma
+
