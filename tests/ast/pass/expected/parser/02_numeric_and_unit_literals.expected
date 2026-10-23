@@ -1,0 +1,44 @@
+Program
+|   |-- VarDecl 'whole' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Literal '0' <Int> 2:13
+|   |-- VarDecl 'positive' 3:1
+|   |   |-- Type 'Int' 3:1
+|   |   `-- Literal '42' <Int> 3:16
+|   |-- VarDecl 'fraction' 4:1
+|   |   |-- Type 'Double' 4:1
+|   |   `-- Literal '0.125' <Double> 4:19
+|   |-- VarDecl 'scientific_lower' 5:1
+|   |   |-- Type 'Double' 5:1
+|   |   `-- Literal '1.25e3' <Double> 5:27
+|   |-- VarDecl 'scientific_upper' 6:1
+|   |   |-- Type 'Double' 6:1
+|   |   `-- Literal '2.5E-2' <Double> 6:27
+|   |-- VarDecl 'scientific_plus' 7:1
+|   |   |-- Type 'Double' 7:1
+|   |   `-- Literal '3.0e+4' <Double> 7:26
+|   |-- VarDecl 'metres' 8:1
+|   |   |-- Type 'Distance' 8:1
+|   |   `-- Literal '1500.0m' <Distance> 8:19
+|   |-- VarDecl 'kilometres' 9:1
+|   |   |-- Type 'Distance' 9:1
+|   |   `-- Literal '2.5km' <Distance> 9:23
+|   |-- VarDecl 'degrees' 10:1
+|   |   |-- Type 'Angle' 10:1
+|   |   `-- UnaryExpr 0 0:0
+|   |       `-- Literal '122.41deg' <Angle> 10:18
+|   |-- VarDecl 'radians' 11:1
+|   |   |-- Type 'Angle' 11:1
+|   |   `-- Literal '1.570rad' <Angle> 11:17
+|   |-- VarDecl 'seconds' 12:1
+|   |   |-- Type 'Duration' 12:1
+|   |   `-- Literal '5s' <Duration> 12:20
+|   |-- VarDecl 'minutes' 13:1
+|   |   |-- Type 'Duration' 13:1
+|   |   `-- Literal '2min' <Duration> 13:20
+|   |-- VarDecl 'hours_value' 14:1
+|   |   |-- Type 'Duration' 14:1
+|   |   `-- Literal '1hours' <Duration> 14:24
+|   `-- VarDecl 'days_value' 15:1
+|       |-- Type 'Duration' 15:1
+|       `-- Literal '0.5days' <Duration> 15:23

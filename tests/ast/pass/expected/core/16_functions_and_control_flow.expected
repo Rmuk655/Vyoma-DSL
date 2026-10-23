@@ -1,0 +1,56 @@
+Program
+|   |-- FuncDef 'log_value' 1:1
+|   |   |-- Type 'Void' 1:1
+|   |   |-- Param 'value' 1:16
+|   |   |   `-- Type 'Double' 1:16
+|   |   `-- Block
+|   |       `-- If 2:5
+|   |           |-- BinaryExpr 9 2:15
+|   |           |   |-- Ident 'value' 2:9
+|   |           |   `-- Literal '0.0' <Double> 2:17
+|   |           |-- Block
+|   |           |   `-- ExprStmt 3:9
+|   |           |       `-- FunctionCall 3:9
+|   |           |           |-- Ident 'print' 3:9
+|   |           |           `-- Ident 'value' 3:15
+|   |           `-- Block
+|   |               `-- Return 5:9
+|   |-- VarDecl 'total' 9:1
+|   |   |-- Type 'Int' 9:1
+|   |   `-- Literal '0' <Int> 9:13
+|   |-- For 10:1
+|   |   |-- VarDecl 'index' 10:6
+|   |   |   |-- Type 'Int' 10:6
+|   |   |   `-- Literal '0' <Int> 10:18
+|   |   |-- BinaryExpr 7 10:27
+|   |   |   |-- Ident 'index' 10:21
+|   |   |   `-- Literal '3' <Int> 10:29
+|   |   |-- Assign '+=' 10:32
+|   |   |   |-- Ident 'index' 10:32
+|   |   |   `-- BinaryExpr 0 10:38
+|   |   |       |-- Ident 'index' 10:32
+|   |   |       `-- Literal '1' <Int> 10:41
+|   |   `-- Block
+|   |       `-- Assign '+=' 11:5
+|   |           |-- Ident 'total' 11:5
+|   |           `-- BinaryExpr 0 11:11
+|   |               |-- Ident 'total' 11:5
+|   |               `-- Ident 'index' 11:14
+|   |-- While 13:1
+|   |   |-- BinaryExpr 7 13:14
+|   |   |   |-- Ident 'total' 13:8
+|   |   |   `-- Literal '10' <Int> 13:16
+|   |   `-- Block
+|   |       |-- Assign '+=' 14:5
+|   |       |   |-- Ident 'total' 14:5
+|   |       |   `-- BinaryExpr 0 14:11
+|   |       |       |-- Ident 'total' 14:5
+|   |       |       `-- Literal '1' <Int> 14:14
+|   |       `-- If 15:5
+|   |           |-- BinaryExpr 5 15:15
+|   |           |   |-- Ident 'total' 15:9
+|   |           |   `-- Literal '5' <Int> 15:18
+|   |           `-- Block
+|   |               `-- Continue 16:9
+|   `-- Return 19:1
+|       `-- Ident 'total' 19:8

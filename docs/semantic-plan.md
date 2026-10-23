@@ -12,10 +12,10 @@
 
 | Finding | Evidence | Consequence |
 |---|---|---|
-| The parser **builds no tree** | `parser.y` has no `%union`, no `%destructor`, no `$$` anywhere; actions exist only on `error` productions | The AST is **new work**, and it comes first (Part 1) |
+| The parser builds the planned AST | `parser.y` has typed AST-building actions and `--dump-ast` has 35 golden fixtures | Part 1 AST construction is complete for the current frontend; ownership and later semantic work remain |
 | Lexer already exposes values | `vyoma_lval` (`int_val`, `double_val`, `str_val`, `unit_val`) and `yylloc` (`first_line`, `first_column`) are set per token | Positions and literal values are available for node constructors |
 | Identifier/string text is lexer-owned | `str_val` points to `last_str`, freed on the next IDENT/STRING token (known issue K1) | Bison reads one lookahead token before an action runs, so the **lexer must hand each IDENT/STRING to the parser as its own copy** (`yylval.str = strdup(...)`), and the parser takes ownership |
-| Core `--dump-ast` flag was anticipated | `tests/run_parser_tests.sh`: "compare STDOUT (empty until --dump-ast exists)" | `--dump-ast` becomes the parser's golden-test mechanism |
+| Core `--dump-ast` flag is implemented | `tests/run_ast_tests.sh` compares 35 deterministic AST goldens | `--dump-ast` is the AST golden-test mechanism; `--dump-typed-ast` exposes available semantic annotations |
 | 102 tests must stay green | `make test`: 20 lexer, 17 parser smoke, 65 parser requirement | AST construction must not change any accept/reject decision. Many of these tests use undeclared names on purpose (for example `sweep (item in items)`), so **semantic analysis must not run in `--parse` mode** |
 | Grammar is conflict-free | `%expect 0` | Building the AST needs no grammar changes except two small ones noted in §2.2 |
 

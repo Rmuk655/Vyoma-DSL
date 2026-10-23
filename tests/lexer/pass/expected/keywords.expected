@@ -10,13 +10,6 @@
 6:7    IDENT          IF
 6:10   IDENT          True
 6:15   IDENT          FALSE
-6:21   IDENT          if
-6:24   IDENT          else
-6:29   IDENT          while
-6:35   IDENT          for
-6:39   IDENT          return
-6:46   IDENT          break
-6:52   IDENT          continue
 9:1    IDENT          sweeper
 9:9    IDENT          iffy
 9:14   IDENT          format

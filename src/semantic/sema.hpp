@@ -23,8 +23,9 @@ private:
     bool in_sweep_ = false;
     std::string current_decl_var_name_ = "";
 
-    void set_type(const ExprNode* node, const Type* type) {
+    void set_type(ExprNode* node, const Type* type) {
         expr_types_[node] = type;
+        node->semantic_type = type;
     }
 
     const Type* get_type(const ExprNode* node) const {
@@ -41,6 +42,7 @@ private:
 
         if (name == "Int") return types_.int_type();
         if (name == "Double") return types_.double_type();
+        if (name == "Void") return types_.void_type();
         if (name == "Boolean") return types_.bool_type();
         if (name == "String") return types_.string_type();
         if (name == "Distance") return types_.distance_type();
@@ -123,6 +125,14 @@ public:
                 stmt->accept(this);
             }
         }
+    }
+
+    void visit(FuncDefNode* node) override {
+        if (node->body) node->body->accept(this);
+    }
+
+    void visit(ParamNode* node) override {
+        (void)node;
     }
 
     void visit(BlockNode* node) override {
@@ -227,6 +237,36 @@ public:
         if (node->expr) {
             node->expr->accept(this);
         }
+    }
+
+    void visit(IfStmtNode* node) override {
+        if (node->condition) node->condition->accept(this);
+        if (node->then_body) node->then_body->accept(this);
+        if (node->else_body) node->else_body->accept(this);
+    }
+
+    void visit(WhileStmtNode* node) override {
+        if (node->condition) node->condition->accept(this);
+        if (node->body) node->body->accept(this);
+    }
+
+    void visit(ForStmtNode* node) override {
+        if (node->initializer) node->initializer->accept(this);
+        if (node->condition) node->condition->accept(this);
+        if (node->increment) node->increment->accept(this);
+        if (node->body) node->body->accept(this);
+    }
+
+    void visit(ReturnStmtNode* node) override {
+        if (node->value) node->value->accept(this);
+    }
+
+    void visit(BreakStmtNode* node) override {
+        (void)node;
+    }
+
+    void visit(ContinueStmtNode* node) override {
+        (void)node;
     }
 
     void visit(SweepStmtNode* node) override {
@@ -1157,6 +1197,18 @@ public:
 
     void visit(TypeNode* node) override {
         // TypeNodes do not evaluate to expression values directly
+    }
+
+    void visit(Argument* node) override {
+        if (node && node->value) node->value->accept(this);
+    }
+
+    void visit(FieldInit* node) override {
+        if (node && node->value) node->value->accept(this);
+    }
+
+    void visit(SweepAxis* node) override {
+        if (node && node->collection) node->collection->accept(this);
     }
 };
 

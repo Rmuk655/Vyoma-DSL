@@ -1,0 +1,13 @@
+Program
+|   |-- VarDecl 'times' 2:1
+|   |   |-- Type 'TimeGrid' 2:1
+|   |   `-- TimeGrid 2:18
+|   |       |-- Ident 'start' 2:18
+|   |       |-- Ident 'finish' 2:27
+|   |       `-- Literal '5s' <Duration> 2:39
+|   `-- VarDecl 'other_times' 3:1
+|       |-- Type 'TimeGrid' 3:1
+|       `-- TimeGrid 3:24
+|           |-- Ident 'begin_epoch' 3:24
+|           |-- Ident 'end_epoch' 3:39
+|           `-- Literal '0.5min' <Duration> 3:54

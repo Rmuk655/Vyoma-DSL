@@ -1,0 +1,23 @@
+Program
+|   |-- VarDecl 'plain' 2:1
+|   |   |-- Type 'String' 2:1
+|   |   `-- Literal 'hello Vyoma' <String> 2:16
+|   |-- VarDecl 'quoted' 3:1
+|   |   |-- Type 'String' 3:1
+|   |   `-- Literal 'a quote: "ok"' <String> 3:17
+|   |-- VarDecl 'slash' 4:1
+|   |   |-- Type 'String' 4:1
+|   |   `-- Literal 'a backslash: \' <String> 4:16
+|   |-- VarDecl 'newline' 5:1
+|   |   |-- Type 'String' 5:1
+|   |   `-- Literal 'first
+second' <String> 5:18
+|   |-- VarDecl 'tabbed' 6:1
+|   |   |-- Type 'String' 6:1
+|   |   `-- Literal 'left	right' <String> 6:17
+|   |-- VarDecl 'yes' 7:1
+|   |   |-- Type 'Boolean' 7:1
+|   |   `-- Literal 'true' <Bool> 7:15
+|   `-- VarDecl 'no' 8:1
+|       |-- Type 'Boolean' 8:1
+|       `-- Literal 'false' <Bool> 8:14

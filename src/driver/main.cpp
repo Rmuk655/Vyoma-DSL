@@ -60,6 +60,7 @@ enum class DriverMode {
     DumpTokens,
     ParseOnly,
     DumpAST,
+    DumpTypedAST,
     Check
 };
 
@@ -67,7 +68,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --check] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --check] <file.vy>\n", argv[0]);
         return 2;
     }
 
@@ -83,11 +84,13 @@ int main(int argc, char **argv)
             mode = DriverMode::ParseOnly;
         } else if (arg == "--dump-ast") {
             mode = DriverMode::DumpAST;
+        } else if (arg == "--dump-typed-ast") {
+            mode = DriverMode::DumpTypedAST;
         } else if (arg == "--check") {
             mode = DriverMode::Check;
         } else if (arg[0] == '-') {
             std::fprintf(stderr, "error: unknown flag '%s'\n", argv[i]);
-            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --check] <file.vy>\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --check] <file.vy>\n", argv[0]);
             return 2;
         } else {
             filepath = argv[i];
@@ -168,7 +171,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    // 5. Mode: --check (Default mode; runs SemanticAnalyzer)
+    // 5. Type-check before typed output or default checking.
     vyoma::semantic::SemanticAnalyzer sema;
     bool sema_ok = sema.analyze(vyoma_ast_root);
     if (!sema_ok)
@@ -177,6 +180,15 @@ int main(int argc, char **argv)
         delete vyoma_ast_root;
         vyoma_ast_root = nullptr;
         return 1;
+    }
+
+    if (mode == DriverMode::DumpTypedAST)
+    {
+        ASTPrinter printer(true);
+        vyoma_ast_root->accept(&printer);
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
     }
 
     delete vyoma_ast_root;

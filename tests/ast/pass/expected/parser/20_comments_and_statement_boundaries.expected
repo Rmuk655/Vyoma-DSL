@@ -1,0 +1,14 @@
+Program
+|   |-- VarDecl 'first' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Literal '1' <Int> 2:13
+|   |-- VarDecl 'second' 5:1
+|   |   |-- Type 'Int' 5:1
+|   |   `-- BinaryExpr 0 5:20
+|   |       |-- Ident 'first' 5:14
+|   |       `-- Literal '1' <Int> 5:22
+|   `-- Assign '=' 6:1
+|       |-- Ident 'second' 6:1
+|       `-- BinaryExpr 2 6:17
+|           |-- Ident 'second' 6:10
+|           `-- Literal '2' <Int> 6:19

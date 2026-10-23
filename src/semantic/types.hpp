@@ -140,9 +140,9 @@ public:
     }
 
     const Type* error_type() const { return get_basic(TypeKind::Error); }
-    const Type* void_type() const { return get_basic(TypeKind::Void); }
     const Type* int_type() const { return get_basic(TypeKind::Int); }
     const Type* double_type() const { return get_basic(TypeKind::Double); }
+    const Type* void_type() const { return get_basic(TypeKind::Void); }
     const Type* bool_type() const { return get_basic(TypeKind::Boolean); }
     const Type* string_type() const { return get_basic(TypeKind::String); }
     const Type* distance_type() const { return get_basic(TypeKind::Distance); }

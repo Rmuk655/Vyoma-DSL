@@ -1,0 +1,65 @@
+Program
+|   |-- Sweep 2:1
+|   |   |-- Axis 'item'
+|   |   |   `-- Ident 'items' 2:16
+|   |   |-- TemporalAxis 't'
+|   |   |   `-- Ident 'time_window' 2:34
+|   |   `-- Block
+|   |       `-- When 3:5
+|   |           |-- AttributeAccess 'enabled' 3:11
+|   |           |   `-- Ident 'item' 3:11
+|   |           `-- Block
+|   |               `-- ExprStmt 4:9
+|   |                   `-- FunctionCall 4:9
+|   |                       |-- Ident 'inspect' 4:9
+|   |                       |-- Ident 'item' 4:17
+|   |                       `-- Ident 't' 4:23
+|   |-- Sweep 7:1
+|   |   |-- Axis 'left'
+|   |   |   `-- Ident 'left_items' 7:16
+|   |   |-- Axis 'right'
+|   |   |   `-- Ident 'right_items' 7:37
+|   |   |-- TemporalAxis 't'
+|   |   |   `-- Ident 'time_window' 7:61
+|   |   `-- Block
+|   |       `-- When 8:5
+|   |           |-- BinaryExpr 10 8:22
+|   |           |   |-- AttributeAccess 'score' 8:11
+|   |           |   |   `-- Ident 'left' 8:11
+|   |           |   `-- AttributeAccess 'score' 8:25
+|   |           |       `-- Ident 'right' 8:25
+|   |           `-- Block
+|   |               `-- ExprStmt 9:9
+|   |                   `-- FunctionCall 9:9
+|   |                       |-- Ident 'record' 9:9
+|   |                       |-- Ident 'left' 9:16
+|   |                       |-- Ident 'right' 9:22
+|   |                       `-- Ident 't' 9:29
+|   `-- Sweep 12:1
+|       |-- Axis 'a'
+|       |   `-- Ident 'first' 12:13
+|       |-- Axis 'b'
+|       |   `-- Ident 'second' 12:25
+|       |-- Axis 'c'
+|       |   `-- Ident 'third' 12:38
+|       |-- TemporalAxis 't'
+|       |   `-- Ident 'window' 12:56
+|       `-- Block
+|           `-- When 13:5
+|               |-- BinaryExpr 11 13:16
+|               |   |-- AttributeAccess 'ok' 13:11
+|               |   |   `-- Ident 'a' 13:11
+|               |   `-- AttributeAccess 'ok' 13:19
+|               |       `-- Ident 'b' 13:19
+|               `-- Block
+|                   `-- When 14:9
+|                       |-- AttributeAccess 'ok' 14:15
+|                       |   `-- Ident 'c' 14:15
+|                       `-- Block
+|                           `-- ExprStmt 15:13
+|                               `-- FunctionCall 15:13
+|                                   |-- Ident 'record' 15:13
+|                                   |-- Ident 'a' 15:20
+|                                   |-- Ident 'b' 15:23
+|                                   |-- Ident 'c' 15:26
+|                                   `-- Ident 't' 15:29

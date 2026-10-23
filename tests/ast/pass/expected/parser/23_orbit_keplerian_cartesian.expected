@@ -1,0 +1,35 @@
+Program
+|   |-- VarDecl 'orb1' 2:1
+|   |   |-- Type 'Orbit' 2:1
+|   |   `-- FunctionCall 2:14
+|   |       |-- Ident 'Keplerian' 2:14
+|   |       |-- Literal '7000.0km' <Distance> 2:27
+|   |       |-- Literal '0.001' <Double> 2:40
+|   |       |-- Literal '98.2deg' <Angle> 2:50
+|   |       |-- Literal '0.0deg' <Angle> 2:65
+|   |       |-- Literal '0.0deg' <Angle> 2:79
+|   |       `-- Literal '0.0deg' <Angle> 2:91
+|   |-- VarDecl 'orb2' 3:1
+|   |   |-- Type 'Orbit' 3:1
+|   |   `-- FunctionCall 3:14
+|   |       |-- Ident 'CartesianState' 3:14
+|   |       |-- TypeConstructor 4:10
+|   |       |   |-- Type 'SpatialVector' 4:10
+|   |       |   |   `-- Type 'Frame::ECI' 4:24
+|   |       |   |-- Literal '7000000.0' <Double> 4:39
+|   |       |   |-- Literal '0.0' <Double> 4:53
+|   |       |   `-- Literal '0.0' <Double> 4:61
+|   |       `-- TypeConstructor 5:10
+|   |           |-- Type 'SpatialVector' 5:10
+|   |           |   `-- Type 'Frame::ECI' 5:24
+|   |           |-- Literal '0.0' <Double> 5:39
+|   |           |-- Literal '7500.0' <Double> 5:47
+|   |           `-- Literal '0.0' <Double> 5:58
+|   |-- VarDecl 'semi_major_axis' 7:1
+|   |   |-- Type 'Distance' 7:1
+|   |   `-- AttributeAccess 'a' 7:28
+|   |       `-- Ident 'orb1' 7:28
+|   `-- VarDecl 'inclination' 8:1
+|       |-- Type 'Angle' 8:1
+|       `-- AttributeAccess 'i' 8:21
+|           `-- Ident 'orb1' 8:21

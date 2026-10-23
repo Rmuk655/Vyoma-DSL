@@ -1,0 +1,10 @@
+Program
+|   |-- VarDecl 'origin' 1:1
+|   |   `-- Type 'SpatialVector' 1:1
+|   |       `-- Type 'Frame::ECI' 1:15
+|   |-- VarDecl 'result' 2:1
+|   |   `-- Type 'SpatialVector' 2:1
+|   |       `-- Type 'Frame::ECEF' 2:15
+|   `-- VarDecl 'copy' 3:1
+|       `-- Type 'SpatialVector' 3:1
+|           `-- Type 'Frame::ECI' 3:15

@@ -3,10 +3,20 @@
 #include <string>
 #include <vector>
 #include <utility>
+#include <cstdint>
 #include "visitor.hpp"
+
+namespace vyoma {
+namespace semantic {
+struct Type;
+struct Symbol;
+struct ConstVal;
+}
+}
 
 enum class BinOp { Add, Sub, Mul, Div, Mod, Eq, Neq, Lt, Le, Gt, Ge, And, Or };
 enum class UnOp { Neg, Not };
+enum class AssignOp { Set, Add, Sub, Mul, Div };
 
 
 class ASTNode {
@@ -39,6 +49,11 @@ public:
 class ExprNode : public ASTNode {
 public:
     TypeNode* inferred_type = nullptr;
+    const vyoma::semantic::Type* semantic_type = nullptr;
+    vyoma::semantic::Symbol* resolved_symbol = nullptr;
+    vyoma::semantic::ConstVal* constant_value = nullptr;
+    std::uint32_t flags = 0;
+    std::uint32_t dependencies = 0;
     ExprNode(int l = 0, int c = 0) : ASTNode(l, c) {}
     ~ExprNode() override { delete inferred_type; }
 };
@@ -48,12 +63,100 @@ public:
     StmtNode(int l = 0, int c = 0) : ASTNode(l, c) {}
 };
 
+class BlockNode;
+class AssignNode;
+
+class ParamNode : public ASTNode {
+public:
+    TypeNode* type = nullptr;
+    std::string name;
+
+    ParamNode(TypeNode* t, const std::string& n, int l = 0, int c = 0)
+        : ASTNode(l, c), type(t), name(n) {}
+    ~ParamNode() override { delete type; }
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
+class FuncDefNode : public StmtNode {
+public:
+    TypeNode* return_type = nullptr;
+    std::string name;
+    std::vector<ParamNode*> params;
+    BlockNode* body = nullptr;
+
+    FuncDefNode(TypeNode* ret, const std::string& n, const std::vector<ParamNode*>& p,
+                BlockNode* b, int l = 0, int c = 0)
+        : StmtNode(l, c), return_type(ret), name(n), params(p), body(b) {}
+    ~FuncDefNode() override;
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
+class IfStmtNode : public StmtNode {
+public:
+    ExprNode* condition = nullptr;
+    BlockNode* then_body = nullptr;
+    StmtNode* else_body = nullptr;
+
+    IfStmtNode(ExprNode* cond, BlockNode* then_block, StmtNode* else_block = nullptr,
+               int l = 0, int c = 0)
+        : StmtNode(l, c), condition(cond), then_body(then_block), else_body(else_block) {}
+    ~IfStmtNode() override;
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
+class WhileStmtNode : public StmtNode {
+public:
+    ExprNode* condition = nullptr;
+    BlockNode* body = nullptr;
+
+    WhileStmtNode(ExprNode* cond, BlockNode* b, int l = 0, int c = 0)
+        : StmtNode(l, c), condition(cond), body(b) {}
+    ~WhileStmtNode() override;
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
+class ForStmtNode : public StmtNode {
+public:
+    StmtNode* initializer = nullptr;
+    ExprNode* condition = nullptr;
+    AssignNode* increment = nullptr;
+    BlockNode* body = nullptr;
+
+    ForStmtNode(StmtNode* init, ExprNode* cond, AssignNode* step, BlockNode* b,
+                int l = 0, int c = 0)
+        : StmtNode(l, c), initializer(init), condition(cond), increment(step), body(b) {}
+    ~ForStmtNode() override;
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
+class ReturnStmtNode : public StmtNode {
+public:
+    ExprNode* value = nullptr;
+    ReturnStmtNode(ExprNode* v, int l = 0, int c = 0)
+        : StmtNode(l, c), value(v) {}
+    ~ReturnStmtNode() override { delete value; }
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
+class BreakStmtNode : public StmtNode {
+public:
+    BreakStmtNode(int l = 0, int c = 0) : StmtNode(l, c) {}
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
+class ContinueStmtNode : public StmtNode {
+public:
+    ContinueStmtNode(int l = 0, int c = 0) : StmtNode(l, c) {}
+    void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+};
+
 
 struct Argument {
     std::string name;
     ExprNode* value = nullptr;
     Argument(const std::string& n, ExprNode* v) : name(n), value(v) {}
     ~Argument() { delete value; }
+    void accept(ASTVisitor* visitor) { visitor->visit(this); }
 };
 
 struct FieldInit {
@@ -61,6 +164,7 @@ struct FieldInit {
     ExprNode* value = nullptr;
     FieldInit(const std::string& n, ExprNode* v) : name(n), value(v) {}
     ~FieldInit() { delete value; }
+    void accept(ASTVisitor* visitor) { visitor->visit(this); }
 };
 
 struct SweepAxis {
@@ -68,6 +172,7 @@ struct SweepAxis {
     ExprNode* collection = nullptr;
     SweepAxis(const std::string& v, ExprNode* c) : var_name(v), collection(c) {}
     ~SweepAxis() { delete collection; }
+    void accept(ASTVisitor* visitor) { visitor->visit(this); }
 };
 
 class LiteralNode : public ExprNode {
@@ -237,8 +342,8 @@ public:
 class BlockNode : public StmtNode {
 public:
     std::vector<StmtNode*> statements;
-    BlockNode(const std::vector<StmtNode*>& stmts)
-        : StmtNode(), statements(stmts) {}
+    BlockNode(const std::vector<StmtNode*>& stmts, int l = 0, int c = 0)
+        : StmtNode(l, c), statements(stmts) {}
     ~BlockNode() override {
         for (auto s : statements) delete s;
     }
@@ -275,10 +380,12 @@ public:
 
 class AssignNode : public StmtNode {
 public:
+    AssignOp op = AssignOp::Set;
     ExprNode* lvalue = nullptr;
     ExprNode* rvalue = nullptr;
-    AssignNode(ExprNode* l_val, ExprNode* r_val, int l = 0, int c = 0)
-        : StmtNode(l, c), lvalue(l_val), rvalue(r_val) {}
+    AssignNode(ExprNode* l_val, ExprNode* r_val, AssignOp assignment_op = AssignOp::Set,
+               int l = 0, int c = 0)
+        : StmtNode(l, c), op(assignment_op), lvalue(l_val), rvalue(r_val) {}
     ~AssignNode() override {
         delete lvalue;
         delete rvalue;
@@ -322,11 +429,35 @@ public:
 class ProgramNode : public ASTNode {
 public:
     std::vector<StmtNode*> statements;
-    ProgramNode(const std::vector<StmtNode*>& stmts)
-        : ASTNode(), statements(stmts) {}
+    ProgramNode(const std::vector<StmtNode*>& stmts, int l = 0, int c = 0)
+        : ASTNode(l, c), statements(stmts) {}
     ~ProgramNode() override {
         for (auto s : statements) delete s;
     }
 
     void accept(ASTVisitor* visitor) override { visitor->visit(this); }
 };
+
+inline FuncDefNode::~FuncDefNode() {
+    delete return_type;
+    for (auto param : params) delete param;
+    delete body;
+}
+
+inline IfStmtNode::~IfStmtNode() {
+    delete condition;
+    delete then_body;
+    delete else_body;
+}
+
+inline WhileStmtNode::~WhileStmtNode() {
+    delete condition;
+    delete body;
+}
+
+inline ForStmtNode::~ForStmtNode() {
+    delete initializer;
+    delete condition;
+    delete increment;
+    delete body;
+}

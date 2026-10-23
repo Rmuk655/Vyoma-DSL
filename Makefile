@@ -40,8 +40,9 @@ LEXER_TESTS := tests/run_lexer_tests.sh
 PARSER_TESTS := tests/run_parser_tests.sh
 VYOMA_PARSER_TESTS := tests/run_vyoma_parser_tests.sh
 AST_TESTS := tests/run_ast_tests.sh
+SEMANTIC_TESTS := tests/run_semantic_tests.sh
 
-# make test             -> lexer + parser + ast suites
+# make test             -> lexer + parser + ast + semantic suites
 # make test TEST=units  -> only tests whose name contains "units"
 test: $(TARGET)
 	@rc=0; \
@@ -49,6 +50,7 @@ test: $(TARGET)
 	$(PARSER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	$(VYOMA_PARSER_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	$(AST_TESTS) -b $(TARGET) $(TEST) || rc=1; \
+	$(SEMANTIC_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	exit $$rc
 
 # make check-tools          -> are the build tools installed?  (make check-tools BACKEND=1 also checks MLIR 21)

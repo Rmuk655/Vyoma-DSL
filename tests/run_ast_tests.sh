@@ -6,7 +6,8 @@
 # not just parse success/failure.
 #
 # Layout (relative to this script's directory, i.e. tests/):
-#   ast/pass/vy/X.vy   ast/pass/expected/X.expected  -> compare STDOUT, exit 0
+#   ast/pass/vy/{core,parser}/X.vy
+#   ast/pass/expected/{core,parser}/X.expected       -> compare STDOUT, exit 0
 #
 # Usage:
 #   tests/run_ast_tests.sh [-b path/to/vyoma] [-q] [name-filter]
@@ -52,15 +53,15 @@ show_diff() {  # expected-file actual-file
   [ "$n" -gt 60 ] && echo "${Y}... diff truncated${N}"
 }
 
-run_one() {  # name
-  local name="$1"
-  local vy="$HERE/ast/pass/vy/$name.vy"
-  local exp="$HERE/ast/pass/expected/$name.expected"
-  local out="$TMP/$name.out" err="$TMP/$name.err"
+run_one() {  # group name
+  local group="$1" name="$2"
+  local vy="$HERE/ast/pass/vy/$group/$name.vy"
+  local exp="$HERE/ast/pass/expected/$group/$name.expected"
+  local out="$TMP/$group.$name.out" err="$TMP/$group.$name.err"
   local ok=1 why=""
 
   if [ ! -f "$exp" ]; then
-    echo "${R}FAIL${N} $name  (missing $exp)"
+    echo "${R}FAIL${N} $group/$name  (missing $exp)"
     failed=$((failed+1)); failed_names+=("$name"); return
   fi
 
@@ -75,10 +76,10 @@ run_one() {  # name
 
   if [ $ok -eq 1 ]; then
     passed=$((passed+1))
-    [ $QUIET -eq 0 ] && echo "${G}PASS${N} $name"
+    [ $QUIET -eq 0 ] && echo "${G}PASS${N} $group/$name"
   else
     failed=$((failed+1)); failed_names+=("$name")
-    echo "${R}FAIL${N} $name  ($why)"
+    echo "${R}FAIL${N} $group/$name  ($why)"
     if [ $QUIET -eq 0 ]; then
       echo "  --- AST diff (expected vs actual) ---"
       if cmp -s "$exp" "$out"; then echo "  (AST output identical; only the exit code is wrong)"
@@ -91,10 +92,12 @@ run_one() {  # name
   fi
 }
 
-for vy in "$HERE"/ast/pass/vy/*.vy; do
-  [ -e "$vy" ] || continue
-  name="$(basename "$vy" .vy)"
-  case "$name" in *"$FILTER"*) run_one "$name" ;; esac
+for group in core parser; do
+  for vy in "$HERE"/ast/pass/vy/"$group"/*.vy; do
+    [ -e "$vy" ] || continue
+    name="$(basename "$vy" .vy)"
+    case "$name" in *"$FILTER"*) run_one "$group" "$name" ;; esac
+  done
 done
 
 total=$((passed+failed))
@@ -107,4 +110,3 @@ if [ $failed -gt 0 ]; then
 fi
 echo "${G}all tests passed${N}"
 exit 0
-

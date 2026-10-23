@@ -1,0 +1,19 @@
+Program
+|   |-- VarDecl 'empty_values' 2:1
+|   |   |-- Type 'Array' 2:1
+|   |   |   `-- Type 'Int' 2:7
+|   |   `-- ArrayLiteral 2:27
+|   |-- VarDecl 'names' 3:1
+|   |   |-- Type 'Array' 3:1
+|   |   |   `-- Type 'String' 3:7
+|   |   `-- ArrayLiteral 3:23
+|   |       |-- Literal 'alpha' <String> 3:24
+|   |       |-- Literal 'beta' <String> 3:33
+|   |       `-- Literal 'gamma' <String> 3:41
+|   `-- VarDecl 'flags' 4:1
+|       |-- Type 'Array' 4:1
+|       |   `-- Type 'Boolean' 4:7
+|       `-- ArrayLiteral 4:24
+|           |-- Literal 'true' <Bool> 4:25
+|           |-- Literal 'false' <Bool> 4:31
+|           `-- Literal 'true' <Bool> 4:38

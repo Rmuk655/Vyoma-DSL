@@ -54,12 +54,14 @@ static ExprNode* clone_lvalue(ExprNode* node){
     ProgramNode* program;
     
     Argument* arg;
+    ParamNode* param;
     FieldInit* field;
     SweepAxis* sweep_axis;
     
     std::vector<StmtNode*>* stmt_list;
     std::vector<ExprNode*>* expr_list;
     std::vector<Argument*>* arg_list;
+    std::vector<ParamNode*>* param_list;
     std::vector<FieldInit*>* field_list;
     std::vector<SweepAxis*>* axis_list;
 }
@@ -73,7 +75,14 @@ static ExprNode* clone_lvalue(ExprNode* node){
 %token <str_val> TOK_ANGLE_LIT "angle literal"
 %token <str_val> TOK_DURATION_LIT "duration literal"
 
-/* Control Keywords (Imperative loops & if/else removed) */
+/* Control and declaration keywords */
+%token TOK_KW_IF "if"
+%token TOK_KW_ELSE "else"
+%token TOK_KW_WHILE "while"
+%token TOK_KW_FOR "for"
+%token TOK_KW_RETURN "return"
+%token TOK_KW_BREAK "break"
+%token TOK_KW_CONTINUE "continue"
 %token TOK_KW_SWEEP "sweep"
 %token TOK_KW_OVER "over"
 %token TOK_KW_WHEN "when"
@@ -86,6 +95,7 @@ static ExprNode* clone_lvalue(ExprNode* node){
 /* Type Keywords */
 %token TOK_KW_INT "Int"
 %token TOK_KW_DOUBLE "Double"
+%token TOK_KW_VOID "Void"
 %token TOK_KW_BOOLEAN "Boolean"
 %token TOK_KW_STRING "String"
 %token TOK_KW_ARRAY "Array"
@@ -153,7 +163,8 @@ static ExprNode* clone_lvalue(ExprNode* node){
 /* AST Type Mappings */
 %type <program> program
 %type <stmt_list> stmt_list
-%type <stmt> stmt var_decl assign sweep_stmt when_stmt
+%type <stmt> stmt var_decl assign func_def if_stmt while_stmt for_stmt return_stmt sweep_stmt when_stmt
+%type <stmt> else_stmt for_init
 %type <block> block
 %type <expr> expr unary_expr postfix_expr primary_expr lvalue
 %type <expr_list> expr_list expr_list_opt
@@ -165,6 +176,8 @@ static ExprNode* clone_lvalue(ExprNode* node){
 %type <sweep_axis> axis
 %type <axis_list> axis_list
 %type <str_val> arg_name
+%type <param_list> params_opt params
+%type <param> param
 
 %code {
     #include "vyoma/lexer/token.h"
@@ -213,9 +226,85 @@ stmt
     | var_decl TOK_SEMI         { $$ = $1; }
     | assign TOK_SEMI           { $$ = $1; }
     | block                     { $$ = $1; }
+    | func_def                  { $$ = $1; }
+    | if_stmt                   { $$ = $1; }
+    | while_stmt                { $$ = $1; }
+    | for_stmt                  { $$ = $1; }
+    | return_stmt TOK_SEMI      { $$ = $1; }
+    | TOK_KW_BREAK TOK_SEMI     { $$ = new BreakStmtNode(@1.first_line, @1.first_column); }
+    | TOK_KW_CONTINUE TOK_SEMI  { $$ = new ContinueStmtNode(@1.first_line, @1.first_column); }
     | sweep_stmt                { $$ = $1; }
     | when_stmt                 { $$ = $1; }
     | error TOK_SEMI            { yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT; $$ = nullptr; }
+    ;
+
+func_def
+    : type TOK_IDENT TOK_LPAREN params_opt TOK_RPAREN block {
+        $$ = new FuncDefNode($1, std::string($2), *$4, $6, @1.first_line, @1.first_column);
+        free($2);
+        delete $4;
+    }
+    ;
+
+params_opt
+    : %empty { $$ = new std::vector<ParamNode*>(); }
+    | params { $$ = $1; }
+    ;
+
+params
+    : param { $$ = new std::vector<ParamNode*>(); $$->push_back($1); }
+    | params TOK_COMMA param { $1->push_back($3); $$ = $1; }
+    ;
+
+param
+    : type TOK_IDENT {
+        $$ = new ParamNode($1, std::string($2), @1.first_line, @1.first_column);
+        free($2);
+    }
+    ;
+
+if_stmt
+    : TOK_KW_IF TOK_LPAREN expr TOK_RPAREN block else_stmt {
+        $$ = new IfStmtNode($3, $5, $6, @1.first_line, @1.first_column);
+    }
+    ;
+
+else_stmt
+    : %empty { $$ = nullptr; }
+    | TOK_KW_ELSE block { $$ = $2; }
+    | TOK_KW_ELSE if_stmt { $$ = $2; }
+    ;
+
+while_stmt
+    : TOK_KW_WHILE TOK_LPAREN expr TOK_RPAREN block {
+        $$ = new WhileStmtNode($3, $5, @1.first_line, @1.first_column);
+    }
+    ;
+
+for_stmt
+    : TOK_KW_FOR TOK_LPAREN for_init TOK_SEMI expr TOK_SEMI assign TOK_RPAREN block {
+        $$ = new ForStmtNode($3, $5, dynamic_cast<AssignNode*>($7), $9, @1.first_line, @1.first_column);
+    }
+    | TOK_KW_FOR TOK_LPAREN for_init TOK_SEMI expr TOK_SEMI TOK_RPAREN block {
+        $$ = new ForStmtNode($3, $5, nullptr, $8, @1.first_line, @1.first_column);
+    }
+    | TOK_KW_FOR TOK_LPAREN for_init TOK_SEMI TOK_SEMI assign TOK_RPAREN block {
+        $$ = new ForStmtNode($3, nullptr, dynamic_cast<AssignNode*>($6), $8, @1.first_line, @1.first_column);
+    }
+    | TOK_KW_FOR TOK_LPAREN for_init TOK_SEMI TOK_SEMI TOK_RPAREN block {
+        $$ = new ForStmtNode($3, nullptr, nullptr, $7, @1.first_line, @1.first_column);
+    }
+    ;
+
+for_init
+    : %empty { $$ = nullptr; }
+    | var_decl { $$ = $1; }
+    | assign { $$ = $1; }
+    ;
+
+return_stmt
+    : TOK_KW_RETURN { $$ = new ReturnStmtNode(nullptr, @1.first_line, @1.first_column); }
+    | TOK_KW_RETURN expr { $$ = new ReturnStmtNode($2, @1.first_line, @1.first_column); }
     ;
 
 var_decl
@@ -243,19 +332,19 @@ block
 
 assign
     : lvalue TOK_ASSIGN expr { 
-        $$ = new AssignNode($1, $3, @1.first_line, @1.first_column); 
+        $$ = new AssignNode($1, $3, AssignOp::Set, @1.first_line, @1.first_column);
     }
     | lvalue TOK_PLUS_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Add, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Add, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Add, @1.first_line, @1.first_column);
     }
     | lvalue TOK_MINUS_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Sub, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Sub, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Sub, @1.first_line, @1.first_column);
     }
     | lvalue TOK_STAR_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Mul, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Mul, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Mul, @1.first_line, @1.first_column);
     }
     | lvalue TOK_SLASH_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Div, clone_lvalue($1), $3, @2.first_line, @2.first_column), @1.first_line, @1.first_column); 
+        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Div, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Div, @1.first_line, @1.first_column);
     }
     ;
 
@@ -448,6 +537,7 @@ type
     | TOK_KW_DOUBLE          { $$ = new TypeNode("Double", @1.first_line, @1.first_column); }
     | TOK_KW_BOOLEAN         { $$ = new TypeNode("Boolean", @1.first_line, @1.first_column); }
     | TOK_KW_STRING          { $$ = new TypeNode("String", @1.first_line, @1.first_column); }
+    | TOK_KW_VOID            { $$ = new TypeNode("Void", @1.first_line, @1.first_column); }
     | TOK_KW_DISTANCE        { $$ = new TypeNode("Distance", @1.first_line, @1.first_column); }
     | TOK_KW_ANGLE           { $$ = new TypeNode("Angle", @1.first_line, @1.first_column); }
     | TOK_KW_DURATION        { $$ = new TypeNode("Duration", @1.first_line, @1.first_column); }

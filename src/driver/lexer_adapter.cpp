@@ -101,6 +101,20 @@ namespace vyoma
             return "IDENT";
 
         // Active control keywords
+        case TOK_KW_IF:
+            return "KW_IF";
+        case TOK_KW_ELSE:
+            return "KW_ELSE";
+        case TOK_KW_WHILE:
+            return "KW_WHILE";
+        case TOK_KW_FOR:
+            return "KW_FOR";
+        case TOK_KW_RETURN:
+            return "KW_RETURN";
+        case TOK_KW_BREAK:
+            return "KW_BREAK";
+        case TOK_KW_CONTINUE:
+            return "KW_CONTINUE";
         case TOK_KW_SWEEP:
             return "KW_SWEEP";
         case TOK_KW_OVER:
@@ -123,6 +137,8 @@ namespace vyoma
             return "KW_INT";
         case TOK_KW_DOUBLE:
             return "KW_DOUBLE";
+        case TOK_KW_VOID:
+            return "KW_VOID";
         case TOK_KW_BOOLEAN:
             return "KW_BOOLEAN";
         case TOK_KW_STRING:

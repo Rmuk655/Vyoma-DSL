@@ -75,16 +75,16 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 | **S2 Parser (validating)** | `src/parser/parser.y` (367 lines), `%expect 0`, `bison -Wall` silent, error recovery with 50-error cap; `make test` 102/102 (20 lexer + 17 smoke + 65 requirement) |
 | Driver (lex, parse) | `src/driver/main.cpp`: `--dump-tokens`, `--parse` |
 | Build | `CMakeLists.txt` and fallback `Makefile` for flex/bison; `make test` and CMake `test` target; `Makefile.tests` |
-| Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, expected files |
-| Decision log | `docs/language-evolution.md` (L1 to L19, W1 to W6, I1 to I9) |
-| Phase docs | `docs/lexer-plan.md`, `docs/parser-plan.md`, `CHANGELOG.md` (lexer and parser entries, LOC per member), `.mailmap` |
+| Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, `run_ast_tests.sh`, `run_semantic_tests.sh`, expected files |
+| Decision log | `docs/language-evolution.md` (L1 to L19, W1 to W6, I1 to I10) |
+| Phase docs | `docs/lexer-plan.md`, `docs/parser-plan.md`, `docs/semantic-plan.md`, `CHANGELOG.md` (lexer, parser, AST, and semantic entries, LOC per member), `.mailmap` |
 
 ### 2.2 Partly done / needs a check
 
 | Item | State | Action |
 |---|---|---|
 | Parser deliverables (slides PDF, 2-min and 5-min videos) | The slides PDF `docs/Vyoma Parser Phase Slides.pdf` is untracked in git; a commit message from Oct 14 says "report, video pending"; the deadline (Oct 15) has passed | PM confirms what was submitted; commit the slides PDF if it should live in the repo |
-| `language-evolution.md` | Section 3 uses id `I7` twice | Fix the ids (Core, Oct 18) |
+| `language-evolution.md` | Historical I7 and current I10 decisions are recorded | Keep historical decisions marked as superseded |
 | Whitepaper §2.8 snippets | do not parse verbatim (`Bool`, `...`, `Quaternion`) | Known (K3); tests use substituted forms |
 | Plans for the remaining stages | written today: `semantic-plan.md`, `codegen-plan.md`, `optimization-plan.md`, this file. `semantic-plan.md` (first version) is pushed as commit `cbc06a7`; **this revision and the other three are not committed** | Review, then commit |
 
@@ -116,7 +116,7 @@ Marks: language design 20% (done), lexer 15% (done), parser 10% (done), semantic
 |---|---|---|---|---|---|
 | S1 | Lexer | text to tokens | `lexer-plan.md` | Oct 7 | ✅ |
 | S2 | Parser (validate) | tokens to accept/reject + `line:col` errors | `parser-plan.md` | Oct 15 | ✅ |
-| S3 | AST construction | tokens to AST; `--dump-ast` | `semantic-plan.md` Part 1 (§2) | Oct 19 | ❌ |
+| S3 | AST construction | tokens to AST; `--dump-ast`; 35 golden fixtures | `semantic-plan.md` Part 1 (§2) | Oct 19 | ✅ |
 | S4 | Semantic analysis | AST to typed AST + diagnostics | `semantic-plan.md` Part 2 (§3, §4) | Oct 27 | ❌ |
 | S5 | **Optimization 1** (AST) | typed AST to optimized typed AST | `semantic-plan.md` Part 3 (§5) | v0 Oct 27, full Nov 1 | ❌ |
 | S6 | MLIR generation | optimized AST to MLIR module (`vyoma` dialect + standard) | `codegen-plan.md` §3, §6 | Nov 1 | ❌ |
@@ -167,8 +167,8 @@ Vyoma-DSL/
 ├── scripts/          build-backend.sh                                              ❌  [Toolchain]
 ├── tests/
 │   ├── lexer/  parser/  vyoma_parser_tests/  run_*_tests.sh                        ✅
-│   ├── ast/            --dump-ast goldens                                          ❌  [Testing]
-│   ├── semantic/       pass/ fail/ expected/  run_semantic_tests.sh                ❌  [Testing]
+│   ├── ast/          --dump-ast goldens (35)                                      ✅  [Testing]
+│   ├── semantic/     pass/ fail/ expected/ run_semantic_tests.sh (14 initial)    🟡  [Testing]
 │   ├── backend/        hand-written .mlir + expected                               ❌  [Dialect, Kernels]
 │   ├── codegen/        pass/ mlir/ opt/ expected  run_codegen_tests.sh             ❌  [Testing, Toolchain]
 │   └── reference/      vyoma_ref.py  (independent numeric reference)               ❌  [Testing]

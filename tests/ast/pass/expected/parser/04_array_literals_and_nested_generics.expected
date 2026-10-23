@@ -1,0 +1,41 @@
+Program
+|   |-- VarDecl 'values' 2:1
+|   |   |-- Type 'Array' 2:1
+|   |   |   `-- Type 'Int' 2:7
+|   |   `-- ArrayLiteral 2:21
+|   |       |-- Literal '1' <Int> 2:22
+|   |       |-- Literal '2' <Int> 2:25
+|   |       `-- Literal '3' <Int> 2:28
+|   |-- VarDecl 'samples' 3:1
+|   |   |-- Type 'Array' 3:1
+|   |   |   `-- Type 'Double' 3:7
+|   |   `-- TypeConstructor 3:25
+|   |       |-- Type 'Array' 3:25
+|   |       |   `-- Type 'Double' 3:31
+|   |       |-- Literal '4' <Int> 3:39
+|   |       `-- Literal '0.0' <Double> 3:42
+|   |-- VarDecl 'matrix' 4:1
+|   |   |-- Type 'Array' 4:1
+|   |   |   `-- Type 'Array' 4:7
+|   |   |       `-- Type 'Double' 4:13
+|   |   `-- TypeConstructor 4:31
+|   |       |-- Type 'Array' 4:31
+|   |       |   `-- Type 'Array' 4:37
+|   |       |       `-- Type 'Double' 4:43
+|   |       |-- Literal '3' <Int> 4:52
+|   |       `-- TypeConstructor 4:55
+|   |           |-- Type 'Array' 4:55
+|   |           |   `-- Type 'Double' 4:61
+|   |           |-- Literal '2' <Int> 4:69
+|   |           `-- Literal '0.0' <Double> 4:72
+|   `-- VarDecl 'nested' 5:1
+|       |-- Type 'Array' 5:1
+|       |   `-- Type 'Array' 5:7
+|       |       `-- Type 'Int' 5:13
+|       `-- ArrayLiteral 5:28
+|           |-- ArrayLiteral 5:29
+|           |   |-- Literal '1' <Int> 5:30
+|           |   `-- Literal '2' <Int> 5:33
+|           `-- ArrayLiteral 5:37
+|               |-- Literal '3' <Int> 5:38
+|               `-- Literal '4' <Int> 5:41
