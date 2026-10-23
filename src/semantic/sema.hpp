@@ -3,8 +3,10 @@
 #include "../parser/ast.hpp"
 #include "../parser/visitor.hpp"
 #include "diag.hpp"
+#include "domain_schema.hpp"
 #include "symtab.hpp"
 #include "types.hpp"
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <unordered_map>
@@ -19,6 +21,7 @@ private:
     Diagnostics diag_;
     std::unordered_map<const ExprNode*, const Type*> expr_types_;
     bool in_sweep_ = false;
+    std::string current_decl_var_name_ = "";
 
     void set_type(const ExprNode* node, const Type* type) {
         expr_types_[node] = type;
@@ -136,7 +139,9 @@ public:
         const Type* decl_type = resolve_type_node(node->type);
 
         if (node->initializer) {
+            current_decl_var_name_ = node->var_name;
             node->initializer->accept(this);
+            current_decl_var_name_ = "";
             const Type* init_type = get_type(node->initializer);
 
             if (!types_.is_assignable(decl_type, init_type)) {
@@ -181,6 +186,25 @@ public:
                 diag_.error(node->line, node->col, "cannot assign to read-only variable '" + var_name + "'");
             } else if (sym) {
                 sym->is_mutated = true;
+            }
+        }
+
+        // Check read-only attribute mutation
+        if (auto attr = dynamic_cast<AttributeAccessNode*>(node->lvalue)) {
+            if (attr->object) {
+                attr->object->accept(this);
+                const Type* obj_t = get_type(attr->object);
+
+                if (obj_t->kind == TypeKind::Orbit) {
+                    diag_.error(node->line, node->col, "cannot assign to read-only attribute '" + attr->field + "' of Orbit");
+                } else if (obj_t->kind == TypeKind::SpatialVector) {
+                    diag_.error(node->line, node->col, "cannot assign to read-only attribute '" + attr->field + "' of SpatialVector");
+                } else if (obj_t->kind == TypeKind::FOV) {
+                    diag_.error(node->line, node->col, "cannot assign to read-only attribute '" + attr->field + "' of FOV");
+                } else if ((obj_t->kind == TypeKind::Constellation || obj_t->kind == TypeKind::GroundNetwork) &&
+                           attr->field == "size") {
+                    diag_.error(node->line, node->col, "cannot assign to read-only collection attribute 'size'");
+                }
             }
         }
 
@@ -684,42 +708,117 @@ public:
         }
 
         const std::string& method = node->method_name;
+        size_t argc = node->args.size();
 
-        // SpatialVector methods
+        // 1. SpatialVector methods
         if (ot->kind == TypeKind::SpatialVector) {
-            if (method == "dot") { set_type(node, types_.double_type()); return; }
-            if (method == "cross") { set_type(node, ot); return; }
-            if (method == "magnitude") { set_type(node, types_.double_type()); return; }
-            if (method == "unit") { set_type(node, ot); return; }
-            if (method == "distance") { set_type(node, types_.distance_type()); return; }
-            if (method == "elevation") { set_type(node, types_.angle_type()); return; }
-            if (method == "has_line_of_sight") { set_type(node, types_.bool_type()); return; }
+            if (method == "magnitude") {
+                if (argc != 0) diag_.error(node->line, node->col, "magnitude() takes 0 arguments");
+                set_type(node, types_.double_type());
+                return;
+            }
+            if (method == "unit") {
+                if (argc != 0) diag_.error(node->line, node->col, "unit() takes 0 arguments");
+                set_type(node, ot);
+                return;
+            }
+            if (method == "dot" || method == "cross" || method == "distance") {
+                if (argc != 1) {
+                    diag_.error(node->line, node->col, method + "() takes exactly 1 SpatialVector argument");
+                    set_type(node, types_.error_type());
+                    return;
+                }
+                const Type* arg_t = get_type(node->args[0]->value);
+                if (arg_t->kind != TypeKind::SpatialVector && !arg_t->is_error()) {
+                    diag_.error(node->line, node->col, method + "() expects a SpatialVector argument");
+                } else if (arg_t->kind == TypeKind::SpatialVector && arg_t->frame != ot->frame) {
+                    diag_.error(node->line, node->col,
+                                "frame mismatch in " + method + "(): " + frame_to_string(ot->frame) +
+                                " vs " + frame_to_string(arg_t->frame));
+                }
+
+                if (method == "dot") set_type(node, types_.double_type());
+                else if (method == "cross") set_type(node, ot);
+                else set_type(node, types_.distance_type());
+                return;
+            }
+            if (method == "elevation" || method == "has_line_of_sight") {
+                // receiver must be ECEF
+                if (ot->frame != FrameKind::ECEF) {
+                    diag_.error(node->line, node->col, method + "() requires receiver to be SpatialVector<Frame::ECEF>");
+                }
+                if (argc != 2) {
+                    diag_.error(node->line, node->col, method + "() takes 2 arguments: (GroundStation/Target, Epoch)");
+                } else {
+                    const Type* t0 = get_type(node->args[0]->value);
+                    const Type* t1 = get_type(node->args[1]->value);
+                    if (t0->kind != TypeKind::GroundStation && t0->kind != TypeKind::Target && t0->kind != TypeKind::GroundAsset && !t0->is_error()) {
+                        diag_.error(node->line, node->col, "first argument to " + method + "() must be GroundStation or Target");
+                    }
+                    if (t1->kind != TypeKind::Epoch && !t1->is_error()) {
+                        diag_.error(node->line, node->col, "second argument to " + method + "() must be Epoch");
+                    }
+                }
+                set_type(node, method == "elevation" ? types_.angle_type() : types_.bool_type());
+                return;
+            }
             if (method == "in_frame") {
-                // target frame is first argument
-                set_type(node, ot); // default to same or resolved frame
+                if (argc < 1) {
+                    diag_.error(node->line, node->col, "in_frame() requires at least target frame argument");
+                }
+                set_type(node, ot);
                 return;
             }
         }
 
-        // Satellite methods
+        // 2. Satellite methods
         if (ot->kind == TypeKind::Satellite) {
-            if (method == "elevation") { set_type(node, types_.angle_type()); return; }
-            if (method == "distance") { set_type(node, types_.distance_type()); return; }
             if (method == "position") {
+                if (argc != 1) {
+                    diag_.error(node->line, node->col, "Satellite.position() requires 1 Epoch argument");
+                } else {
+                    const Type* epoch_t = get_type(node->args[0]->value);
+                    if (epoch_t->kind != TypeKind::Epoch && !epoch_t->is_error()) {
+                        diag_.error(node->line, node->col, "Satellite.position() argument must be Epoch");
+                    }
+                }
                 set_type(node, types_.get_spatial_vector(FrameKind::ECI));
                 return;
             }
         }
 
-        // Matrix methods on Array<Array<Double>>
-        if (ot->kind == TypeKind::Array && ot->elem_type && ot->elem_type->kind == TypeKind::Array) {
-            if (method == "transpose" || method == "inverse") { set_type(node, ot); return; }
-            if (method == "det") { set_type(node, types_.double_type()); return; }
-            if (method == "mult") { set_type(node, ot); return; }
+        // 3. GroundStation & Target position() methods
+        if (ot->kind == TypeKind::GroundStation || ot->kind == TypeKind::Target || ot->kind == TypeKind::GroundAsset) {
+            if (method == "position") {
+                if (argc != 0) {
+                    diag_.error(node->line, node->col, ot->to_string() + ".position() takes 0 arguments");
+                }
+                set_type(node, types_.get_spatial_vector(FrameKind::ECEF));
+                return;
+            }
         }
 
-        // Fallback for general method call
-        set_type(node, types_.double_type());
+        // 4. Matrix methods on Array<Array<Double>>
+        if (ot->kind == TypeKind::Array && ot->elem_type && ot->elem_type->kind == TypeKind::Array) {
+            if (method == "transpose" || method == "inverse") {
+                if (argc != 0) diag_.error(node->line, node->col, method + "() takes 0 arguments");
+                set_type(node, ot);
+                return;
+            }
+            if (method == "det") {
+                if (argc != 0) diag_.error(node->line, node->col, "det() takes 0 arguments");
+                set_type(node, types_.double_type());
+                return;
+            }
+            if (method == "mult") {
+                if (argc != 1) diag_.error(node->line, node->col, "mult() requires 1 argument");
+                set_type(node, ot);
+                return;
+            }
+        }
+
+        diag_.error(node->line, node->col, "type '" + ot->to_string() + "' has no method named '" + method + "'");
+        set_type(node, types_.error_type());
     }
 
     void visit(FunctionCallNode* node) override {
@@ -736,16 +835,162 @@ public:
             set_type(node, types_.void_type());
             return;
         }
-        if (func_name == "Keplerian" || func_name == "CartesianState") {
+        if (func_name == "Keplerian") {
             set_type(node, types_.orbit_type());
+            if (node->args.size() != 6) {
+                diag_.error(node->line, node->col, "Keplerian requires 6 parameters (a, e, i, raan, argp, nu)");
+            } else {
+                std::unordered_map<std::string, const ExprNode*> named_map;
+                for (size_t idx = 0; idx < node->args.size(); ++idx) {
+                    auto a = node->args[idx];
+                    if (!a) continue;
+                    if (!a->name.empty()) {
+                        named_map[a->name] = a->value;
+                    } else {
+                        static const char* kPosNames[] = {"a", "e", "i", "raan", "argp", "nu"};
+                        named_map[kPosNames[idx]] = a->value;
+                    }
+                }
+
+                auto check_param = [&](const std::string& p_name, TypeKind expected_kind, const std::string& exp_str) {
+                    auto it = named_map.find(p_name);
+                    if (it == named_map.end() || !it->second) {
+                        diag_.error(node->line, node->col, "missing parameter '" + p_name + "' in Keplerian");
+                        return;
+                    }
+                    const Type* pt = get_type(it->second);
+                    if (expected_kind == TypeKind::Double) {
+                        if (!pt->is_numeric() && !pt->is_error()) {
+                            diag_.error(node->line, node->col, "parameter '" + p_name + "' in Keplerian must be " + exp_str);
+                        }
+                    } else if (pt->kind != expected_kind && !pt->is_error()) {
+                        diag_.error(node->line, node->col, "parameter '" + p_name + "' in Keplerian must be " + exp_str);
+                    }
+                };
+
+                check_param("a", TypeKind::Distance, "Distance");
+                check_param("e", TypeKind::Double, "Double");
+                check_param("i", TypeKind::Angle, "Angle");
+                check_param("raan", TypeKind::Angle, "Angle");
+                check_param("argp", TypeKind::Angle, "Angle");
+                check_param("nu", TypeKind::Angle, "Angle");
+            }
             return;
         }
-        if (func_name == "LoadTLE" || func_name == "WalkerDelta") {
+        if (func_name == "CartesianState") {
+            set_type(node, types_.orbit_type());
+            if (node->args.size() != 2) {
+                diag_.error(node->line, node->col, "CartesianState requires 2 arguments (pos, vel)");
+                return;
+            }
+
+            const ExprNode* pos_expr = nullptr;
+            const ExprNode* vel_expr = nullptr;
+
+            for (size_t idx = 0; idx < node->args.size(); ++idx) {
+                auto a = node->args[idx];
+                if (!a) continue;
+                if (a->name == "pos" || (a->name.empty() && idx == 0)) pos_expr = a->value;
+                else if (a->name == "vel" || (a->name.empty() && idx == 1)) vel_expr = a->value;
+                else diag_.error(node->line, node->col, "unknown argument '" + a->name + "' in CartesianState");
+            }
+
+            if (!pos_expr) {
+                diag_.error(node->line, node->col, "missing 'pos' argument in CartesianState");
+            } else {
+                const Type* pos_t = get_type(pos_expr);
+                if (pos_t->kind != TypeKind::SpatialVector || pos_t->frame != FrameKind::ECI) {
+                    diag_.error(node->line, node->col, "pos argument of CartesianState must be SpatialVector<Frame::ECI>");
+                }
+            }
+
+            if (!vel_expr) {
+                diag_.error(node->line, node->col, "missing 'vel' argument in CartesianState");
+            } else {
+                const Type* vel_t = get_type(vel_expr);
+                if (vel_t->kind != TypeKind::SpatialVector || vel_t->frame != FrameKind::ECI) {
+                    diag_.error(node->line, node->col, "vel argument of CartesianState must be SpatialVector<Frame::ECI>");
+                }
+            }
+            return;
+        }
+        if (func_name == "AttitudeLaw::TargetTracking") {
+            set_type(node, types_.attitudelaw_type());
+            if (node->args.size() != 1) {
+                diag_.error(node->line, node->col, "AttitudeLaw::TargetTracking requires exactly 1 argument (target)");
+                return;
+            }
+            auto arg = node->args[0];
+            if (arg && !arg->name.empty() && arg->name != "target") {
+                diag_.error(node->line, node->col, "unknown argument '" + arg->name + "' in AttitudeLaw::TargetTracking (expected 'target')");
+            }
+            const Type* target_t = get_type(arg->value);
+            if (!target_t->is_error() &&
+                target_t->kind != TypeKind::GroundStation &&
+                target_t->kind != TypeKind::Target &&
+                target_t->kind != TypeKind::GroundAsset) {
+                diag_.error(node->line, node->col, "AttitudeLaw::TargetTracking expects GroundStation or Target");
+            }
+            return;
+        }
+        if (func_name == "LoadTLE") {
             set_type(node, types_.constellation_type());
+            if (node->args.size() != 1) {
+                diag_.error(node->line, node->col, "LoadTLE requires 1 String argument");
+            } else {
+                const Type* arg_t = get_type(node->args[0]->value);
+                if (arg_t->kind != TypeKind::String && !arg_t->is_error()) {
+                    diag_.error(node->line, node->col, "LoadTLE argument must be String, got '" + arg_t->to_string() + "'");
+                }
+            }
+            return;
+        }
+        if (func_name == "WalkerDelta") {
+            set_type(node, types_.constellation_type());
+            if (node->args.size() != 4) {
+                diag_.error(node->line, node->col, "WalkerDelta requires 4 arguments (sats, planes, inc, alt)");
+            } else {
+                std::unordered_map<std::string, const ExprNode*> named_map;
+                for (size_t idx = 0; idx < node->args.size(); ++idx) {
+                    auto a = node->args[idx];
+                    if (!a) continue;
+                    if (!a->name.empty()) {
+                        named_map[a->name] = a->value;
+                    } else {
+                        static const char* kPosNames[] = {"sats", "planes", "inc", "alt"};
+                        named_map[kPosNames[idx]] = a->value;
+                    }
+                }
+
+                auto check_param = [&](const std::string& p_name, TypeKind expected_kind, const std::string& exp_str) {
+                    auto it = named_map.find(p_name);
+                    if (it == named_map.end() || !it->second) {
+                        diag_.error(node->line, node->col, "missing parameter '" + p_name + "' in WalkerDelta");
+                        return;
+                    }
+                    const Type* pt = get_type(it->second);
+                    if (pt->kind != expected_kind && !pt->is_error()) {
+                        diag_.error(node->line, node->col, "parameter '" + p_name + "' in WalkerDelta must be " + exp_str);
+                    }
+                };
+
+                check_param("sats", TypeKind::Int, "Int");
+                check_param("planes", TypeKind::Int, "Int");
+                check_param("inc", TypeKind::Angle, "Angle");
+                check_param("alt", TypeKind::Distance, "Distance");
+            }
             return;
         }
         if (func_name == "LoadGroundStations") {
             set_type(node, types_.groundnetwork_type());
+            if (node->args.size() != 1) {
+                diag_.error(node->line, node->col, "LoadGroundStations requires 1 String argument");
+            } else {
+                const Type* arg_t = get_type(node->args[0]->value);
+                if (arg_t->kind != TypeKind::String && !arg_t->is_error()) {
+                    diag_.error(node->line, node->col, "LoadGroundStations argument must be String, got '" + arg_t->to_string() + "'");
+                }
+            }
             return;
         }
 
@@ -762,18 +1007,130 @@ public:
 
     void visit(TypeConstructorNode* node) override {
         const Type* t = resolve_type_node(node->construct_type);
+        set_type(node, t);
+
         for (auto arg : node->args) {
             if (arg && arg->value) arg->value->accept(this);
         }
-        set_type(node, t);
+
+        if (t->is_error()) return;
+
+        // Array<T>(size, fill_value)
+        if (t->kind == TypeKind::Array) {
+            if (node->args.size() != 2) {
+                diag_.error(node->line, node->col,
+                            "Array constructor requires 2 arguments: (size: Int, fill: " +
+                            (t->elem_type ? t->elem_type->to_string() : "T") + "), got " +
+                            std::to_string(node->args.size()));
+                return;
+            }
+            const Type* size_type = get_type(node->args[0]->value);
+            const Type* fill_type = get_type(node->args[1]->value);
+
+            if (size_type->kind != TypeKind::Int && !size_type->is_error()) {
+                diag_.error(node->line, node->col,
+                            "first argument to Array constructor (size) must be Int, got '" + size_type->to_string() + "'");
+            }
+            if (t->elem_type && !types_.is_assignable(t->elem_type, fill_type)) {
+                diag_.error(node->line, node->col,
+                            "second argument to Array constructor must match element type '" +
+                            t->elem_type->to_string() + "', got '" + fill_type->to_string() + "'");
+            }
+            return;
+        }
+
+        // SpatialVector<Frame::X>(x, y, z)
+        if (t->kind == TypeKind::SpatialVector) {
+            if (node->args.size() != 3) {
+                diag_.error(node->line, node->col,
+                            "SpatialVector constructor requires 3 components (x, y, z), got " +
+                            std::to_string(node->args.size()));
+                return;
+            }
+            for (size_t i = 0; i < node->args.size(); ++i) {
+                auto arg = node->args[i];
+                if (!arg || !arg->value) continue;
+                if (!arg->name.empty()) {
+                    if ((i == 0 && arg->name != "x") ||
+                        (i == 1 && arg->name != "y") ||
+                        (i == 2 && arg->name != "z")) {
+                        diag_.error(node->line, node->col, "invalid component name '" + arg->name + "' in SpatialVector constructor");
+                    }
+                }
+                const Type* comp_type = get_type(arg->value);
+                if (!comp_type->is_numeric() && !comp_type->is_error()) {
+                    diag_.error(node->line, node->col,
+                                "SpatialVector component must be numeric (Double/Int), got '" + comp_type->to_string() + "'");
+                }
+            }
+            return;
+        }
     }
 
     void visit(StructInitNode* node) override {
         const Type* t = resolve_type_node(node->struct_type);
-        for (auto field : node->fields) {
-            if (field && field->value) field->value->accept(this);
-        }
         set_type(node, t);
+
+        if (t->is_error()) return;
+
+        std::string type_name = node->struct_type->type_name;
+        const StructSchema* schema = DomainSchemaContext::find_schema(type_name);
+
+        if (!schema) {
+            diag_.error(node->line, node->col,
+                        "cannot use block initializer on non-domain type '" + type_name + "'");
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        std::unordered_map<std::string, bool> provided_fields;
+
+        // 1. Validate fields supplied by user
+        for (auto field : node->fields) {
+            if (!field) continue;
+
+            if (provided_fields.find(field->name) != provided_fields.end()) {
+                diag_.error(node->line, node->col,
+                            "duplicate field '" + field->name + "' in initialization of " + type_name);
+                continue;
+            }
+            provided_fields[field->name] = true;
+
+            auto it = std::find_if(schema->fields.begin(), schema->fields.end(),
+                [&](const FieldSchema& fs) { return fs.name == field->name; });
+
+            if (it == schema->fields.end()) {
+                diag_.error(node->line, node->col,
+                            "type '" + type_name + "' has no field named '" + field->name + "'");
+                continue;
+            }
+
+            if (field->value) {
+                field->value->accept(this);
+                const Type* val_type = get_type(field->value);
+
+                if (!val_type->is_error() && val_type->kind != it->expected_kind) {
+                    diag_.error(node->line, node->col,
+                                "field '" + field->name + "' in " + type_name +
+                                " expects type with kind " + std::to_string(static_cast<int>(it->expected_kind)) +
+                                ", but got '" + val_type->to_string() + "'");
+                }
+            }
+        }
+
+        // 2. Check missing mandatory fields & desugar defaults
+        for (const auto& fs : schema->fields) {
+            if (provided_fields.find(fs.name) == provided_fields.end()) {
+                if (fs.is_mandatory) {
+                    diag_.error(node->line, node->col,
+                                "missing mandatory field '" + fs.name + "' in " + type_name + " initialization");
+                } else if (fs.default_fn) {
+                    ExprNode* default_node = fs.default_fn(current_decl_var_name_, node->line, node->col);
+                    default_node->accept(this);
+                    node->fields.push_back(new FieldInit(fs.name, default_node));
+                }
+            }
+        }
     }
 
     void visit(TimeGridNode* node) override {
@@ -805,4 +1162,3 @@ public:
 
 } // namespace semantic
 } // namespace vyoma
-
