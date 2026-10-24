@@ -108,13 +108,6 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
 }
 
 "sweep"             { return TOK_KW_SWEEP; }
-"if"                { return TOK_KW_IF; }
-"else"              { return TOK_KW_ELSE; }
-"while"             { return TOK_KW_WHILE; }
-"for"               { return TOK_KW_FOR; }
-"return"            { return TOK_KW_RETURN; }
-"break"             { return TOK_KW_BREAK; }
-"continue"          { return TOK_KW_CONTINUE; }
 "over"              { return TOK_KW_OVER; }
 "when"              { return TOK_KW_WHEN; }
 "in"                { return TOK_KW_IN; }

@@ -72,30 +72,6 @@ public:
         print_children(children);
     }
 
-    void visit(FuncDefNode* node) override {
-        print_header("FuncDef '" + node->name + "' " +
-                     std::to_string(node->line) + ":" + std::to_string(node->col));
-        std::vector<std::function<void()>> children;
-        if (node->return_type) {
-            children.push_back([this, node]() { node->return_type->accept(this); });
-        }
-        for (auto param : node->params) {
-            if (param) children.push_back([this, param]() { param->accept(this); });
-        }
-        if (node->body) children.push_back([this, node]() { node->body->accept(this); });
-        print_children(children);
-    }
-
-    void visit(ParamNode* node) override {
-        print_header("Param '" + node->name + "' " +
-                     std::to_string(node->line) + ":" + std::to_string(node->col));
-        if (node->type) {
-            std::vector<std::function<void()>> children;
-            children.push_back([this, node]() { node->type->accept(this); });
-            print_children(children);
-        }
-    }
-
     void visit(BlockNode* node) override {
         print_header("Block");
         std::vector<std::function<void()>> children;
@@ -150,50 +126,6 @@ public:
             children.push_back([this, node]() { node->expr->accept(this); });
         }
         print_children(children);
-    }
-
-    void visit(IfStmtNode* node) override {
-        print_header("If " + std::to_string(node->line) + ":" + std::to_string(node->col));
-        std::vector<std::function<void()>> children;
-        if (node->condition) children.push_back([this, node]() { node->condition->accept(this); });
-        if (node->then_body) children.push_back([this, node]() { node->then_body->accept(this); });
-        if (node->else_body) children.push_back([this, node]() { node->else_body->accept(this); });
-        print_children(children);
-    }
-
-    void visit(WhileStmtNode* node) override {
-        print_header("While " + std::to_string(node->line) + ":" + std::to_string(node->col));
-        std::vector<std::function<void()>> children;
-        if (node->condition) children.push_back([this, node]() { node->condition->accept(this); });
-        if (node->body) children.push_back([this, node]() { node->body->accept(this); });
-        print_children(children);
-    }
-
-    void visit(ForStmtNode* node) override {
-        print_header("For " + std::to_string(node->line) + ":" + std::to_string(node->col));
-        std::vector<std::function<void()>> children;
-        if (node->initializer) children.push_back([this, node]() { node->initializer->accept(this); });
-        if (node->condition) children.push_back([this, node]() { node->condition->accept(this); });
-        if (node->increment) children.push_back([this, node]() { node->increment->accept(this); });
-        if (node->body) children.push_back([this, node]() { node->body->accept(this); });
-        print_children(children);
-    }
-
-    void visit(ReturnStmtNode* node) override {
-        print_header("Return " + std::to_string(node->line) + ":" + std::to_string(node->col));
-        if (node->value) {
-            std::vector<std::function<void()>> children;
-            children.push_back([this, node]() { node->value->accept(this); });
-            print_children(children);
-        }
-    }
-
-    void visit(BreakStmtNode* node) override {
-        print_header("Break " + std::to_string(node->line) + ":" + std::to_string(node->col));
-    }
-
-    void visit(ContinueStmtNode* node) override {
-        print_header("Continue " + std::to_string(node->line) + ":" + std::to_string(node->col));
     }
 
     void visit(SweepStmtNode* node) override {

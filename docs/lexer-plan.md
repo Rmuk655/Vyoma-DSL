@@ -28,7 +28,6 @@ The lexer reports lexical errors with `line:col` and keeps going after each one.
 
 ```
 sweep  over  when  in  to  step
-if  else  while  for  return  break  continue
 true  false
 ```
 

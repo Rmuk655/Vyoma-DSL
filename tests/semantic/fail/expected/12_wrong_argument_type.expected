@@ -1,2 +1,0 @@
-5:14: error: argument 'value' of function 'identity' expects 'Int', got 'Boolean'
-1 semantic error(s)

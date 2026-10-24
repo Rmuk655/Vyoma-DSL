@@ -1,4 +1,4 @@
 3:1: syntax error, unexpected Distance
 4:37: syntax error, unexpected ;
-5:12: syntax error, unexpected identifier, expecting {
+5:12: syntax error, unexpected identifier
 3 syntax error(s)

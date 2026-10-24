@@ -33,6 +33,7 @@ should confirm), `open` (undecided, needs a decision), `superseded` (replaced by
 | L17 | 2026-10-14 | Argument names | `step` is allowed as a named-argument name (`arg_name := IDENT \| 'step'`), so `propagate(start: t0, duration: 1.0days, step: 10.0s)` parses. Supersedes L12 | §2.8 uses `step:` as an argument name | Follows the whitepaper | confirmed | parser.y `arg_name` |
 | L18 | 2026-10-14 | Type syntax | `Array` and `SpatialVector` are types only with their arguments: `Array<T>` and `SpatialVector<Frame::X>`. A bare `Array x;` is a syntax error | §2.2 and §2.5 always write the arguments | Matches the whitepaper; the bare forms were never used | default | parser testing |
 | L19 | 2026-10-14 | `Quaternion` | Not a type. The `in_frame(Frame::Body, quaternion)` overload is not supported; Body-frame conversion uses `in_frame(Frame::Body, attitude_law, epoch)` only | §2.8 mentions it without defining it | No constructor or attributes exist, so it cannot be used | default | W1 |
+| L20 | 2026-10-24 | Statements | Function definitions and `if`/`else`, `while`, `for`, `return`, `break`, and `continue` are removed | Added by earlier implementation decisions | Out of scope for the current frontend; `sweep` and `when` remain the supported block statements | confirmed | language-scope decision |
 
 ## 2. Whitepaper inconsistencies (do not block the parser)
 

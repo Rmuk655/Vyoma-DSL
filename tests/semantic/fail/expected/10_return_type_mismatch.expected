@@ -1,2 +1,0 @@
-2:5: error: function 'wrong' must return 'Int', got 'Double'
-1 semantic error(s)

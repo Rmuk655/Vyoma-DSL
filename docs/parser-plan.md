@@ -39,8 +39,9 @@ the existing `--dump-tokens`.
 | 2.9 | `when (el >= g.min_elevation) { ... }` (nested allowed) | `when_stmt` |
 | 3.1 to 3.5 | Top-level programs: declarations, then a `sweep`, with no `main` | `program` is a list of items |
 
-Not in the whitepaper but added by decision (§9): functions, `if/else`, `while`, `for`,
-`return`, `break`, `continue`, compound assignment.
+Compound assignment remains supported. Function definitions and the `if`/`else`, `while`,
+`for`, `return`, `break`, and `continue` constructs are out of scope and are not part of the
+current grammar.
 
 ---
 
@@ -49,18 +50,12 @@ Not in the whitepaper but added by decision (§9): functions, `if/else`, `while`
 ### 3.1 Program and statements
 
 ```
-program     := item* EOF
-item        := func_def | stmt
-
-func_def    := type IDENT '(' [param (',' param)*] ')' block
-param       := type IDENT
+program     := stmt* EOF
 
 stmt        := var_decl ';'
              | assign ';'
              | expr ';'
              | block
-             | if_stmt | while_stmt | for_stmt
-             | return_stmt ';' | 'break' ';' | 'continue' ';'
              | sweep_stmt
              | when_stmt
 
@@ -69,10 +64,7 @@ var_decl    := type IDENT ['=' expr]
 assign      := lvalue ('=' | '+=' | '-=' | '*=' | '/=') expr
 lvalue      := IDENT | lvalue '.' IDENT | lvalue '[' expr ']'
 
-if_stmt     := 'if' '(' expr ')' block ['else' (block | if_stmt)]
-while_stmt  := 'while' '(' expr ')' block
-for_stmt    := 'for' '(' [var_decl | assign] ';' [expr] ';' [assign] ')' block
-return_stmt := 'return' [expr]
+
 
 sweep_stmt  := 'sweep' '(' axis (',' axis)* ')' 'over' '(' axis ')' block
 axis        := IDENT 'in' expr
