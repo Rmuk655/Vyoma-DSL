@@ -22,6 +22,60 @@ private:
     std::unordered_map<const ExprNode*, const Type*> expr_types_;
     bool in_sweep_ = false;
     std::string current_decl_var_name_ = "";
+    const Type* current_return_type_ = nullptr;
+    std::string current_function_name_;
+
+    bool always_returns(const StmtNode* stmt) const {
+        if (dynamic_cast<const ReturnStmtNode*>(stmt)) {
+            return true;
+        }
+        if (auto block = dynamic_cast<const BlockNode*>(stmt)) {
+            if (block->statements.empty()) return false;
+            return always_returns(block->statements.back());
+        }
+        if (auto conditional = dynamic_cast<const IfStmtNode*>(stmt)) {
+            return conditional->else_body &&
+                   always_returns(conditional->then_body) &&
+                   always_returns(conditional->else_body);
+        }
+        return false;
+    }
+
+    bool register_function_signatures(ProgramNode* node) {
+        bool valid = true;
+        for (auto stmt : node->statements) {
+            auto function = dynamic_cast<FuncDefNode*>(stmt);
+            if (!function) continue;
+
+            auto symbol = symtab_.lookup_local(function->name);
+            if (symbol) {
+                diag_.error(function->line, function->col,
+                            "redeclaration of function '" + function->name + "'");
+                valid = false;
+                continue;
+            }
+
+            const Type* return_type = resolve_type_node(function->return_type);
+            std::vector<std::string> parameter_names;
+            std::vector<const Type*> parameter_types;
+            for (auto parameter : function->params) {
+                if (!parameter) continue;
+                const Type* parameter_type = resolve_type_node(parameter->type);
+                parameter_names.push_back(parameter->name);
+                parameter_types.push_back(parameter_type);
+            }
+
+            Symbol* function_symbol = symtab_.declare(
+                function->name, SymbolKind::Function, return_type, function->line, function->col);
+            if (!function_symbol) {
+                valid = false;
+                continue;
+            }
+            function_symbol->parameter_names = std::move(parameter_names);
+            function_symbol->parameter_types = std::move(parameter_types);
+        }
+        return valid;
+    }
 
     void set_type(ExprNode* node, const Type* type) {
         expr_types_[node] = type;
@@ -113,6 +167,7 @@ public:
 
     bool analyze(ProgramNode* root) {
         if (!root) return false;
+        register_function_signatures(root);
         root->accept(this);
         return !diag_.has_errors();
     }
@@ -128,7 +183,42 @@ public:
     }
 
     void visit(FuncDefNode* node) override {
-        if (node->body) node->body->accept(this);
+        Symbol* function = symtab_.lookup_local(node->name);
+        const Type* previous_return_type = current_return_type_;
+        std::string previous_function_name = current_function_name_;
+        current_return_type_ = function ? function->type : types_.error_type();
+        current_function_name_ = node->name;
+
+        if (node->body) {
+            symtab_.push_scope();
+            if (function) {
+                for (size_t i = 0; i < node->params.size(); ++i) {
+                    auto parameter = node->params[i];
+                    if (!parameter) continue;
+                    const Type* parameter_type =
+                        i < function->parameter_types.size() ? function->parameter_types[i] : types_.error_type();
+                    Symbol* parameter_symbol = symtab_.declare(
+                        parameter->name, SymbolKind::Parameter, parameter_type, parameter->line, parameter->col);
+                    if (!parameter_symbol) {
+                        diag_.error(parameter->line, parameter->col,
+                                    "redeclaration of parameter '" + parameter->name + "'");
+                    }
+                }
+            }
+            for (auto statement : node->body->statements) {
+                if (statement) statement->accept(this);
+            }
+            symtab_.pop_scope();
+
+            if (current_return_type_->kind != TypeKind::Void &&
+                !always_returns(node->body)) {
+                diag_.error(node->line, node->col,
+                            "function '" + node->name + "' may not return a value on every path");
+            }
+        }
+
+        current_return_type_ = previous_return_type;
+        current_function_name_ = previous_function_name;
     }
 
     void visit(ParamNode* node) override {
@@ -258,7 +348,27 @@ public:
     }
 
     void visit(ReturnStmtNode* node) override {
-        if (node->value) node->value->accept(this);
+        if (!current_return_type_) {
+            diag_.error(node->line, node->col, "return statement is only allowed inside a function");
+            return;
+        }
+
+        if (node->value) {
+            node->value->accept(this);
+            const Type* value_type = get_type(node->value);
+            if (current_return_type_->kind == TypeKind::Void) {
+                diag_.error(node->line, node->col,
+                            "void function '" + current_function_name_ + "' cannot return a value");
+            } else if (!types_.is_assignable(current_return_type_, value_type)) {
+                diag_.error(node->line, node->col,
+                            "function '" + current_function_name_ + "' must return '" +
+                            current_return_type_->to_string() + "', got '" + value_type->to_string() + "'");
+            }
+        } else if (current_return_type_->kind != TypeKind::Void) {
+            diag_.error(node->line, node->col,
+                        "function '" + current_function_name_ + "' must return a value of type '" +
+                        current_return_type_->to_string() + "'");
+        }
     }
 
     void visit(BreakStmtNode* node) override {
@@ -1034,7 +1144,7 @@ public:
             return;
         }
 
-        // User or builtin function lookup
+        // User-defined function lookup and signature validation.
         Symbol* sym = symtab_.lookup(func_name);
         if (!sym && !func_name.empty()) {
             diag_.error(node->line, node->col, "call to undeclared function '" + func_name + "'");
@@ -1042,7 +1152,84 @@ public:
             return;
         }
 
-        set_type(node, sym ? sym->type : types_.double_type());
+        if (!sym) {
+            diag_.error(node->line, node->col, "call target must be a function name");
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        if (sym->kind != SymbolKind::Function) {
+            diag_.error(node->line, node->col, "'" + func_name + "' is not a function");
+            set_type(node, types_.error_type());
+            return;
+        }
+
+        if (node->args.size() != sym->parameter_types.size()) {
+            diag_.error(node->line, node->col,
+                        "function '" + func_name + "' expects " +
+                        std::to_string(sym->parameter_types.size()) + " argument(s), got " +
+                        std::to_string(node->args.size()));
+        }
+
+        std::vector<bool> assigned(sym->parameter_types.size(), false);
+        size_t next_positional = 0;
+        bool saw_named = false;
+        for (auto argument : node->args) {
+            if (!argument || !argument->value) continue;
+
+            size_t parameter_index = sym->parameter_types.size();
+            if (!argument->name.empty()) {
+                saw_named = true;
+                for (size_t i = 0; i < sym->parameter_names.size(); ++i) {
+                    if (sym->parameter_names[i] == argument->name) {
+                        parameter_index = i;
+                        break;
+                    }
+                }
+                if (parameter_index == sym->parameter_types.size()) {
+                    diag_.error(node->line, node->col,
+                                "unknown argument '" + argument->name + "' in function '" + func_name + "'");
+                    continue;
+                }
+            } else {
+                if (saw_named) {
+                    diag_.error(node->line, node->col,
+                                "positional argument cannot follow named argument in function '" + func_name + "'");
+                }
+                while (next_positional < assigned.size() && assigned[next_positional]) {
+                    ++next_positional;
+                }
+                parameter_index = next_positional++;
+                if (parameter_index >= sym->parameter_types.size()) continue;
+            }
+
+            if (assigned[parameter_index]) {
+                diag_.error(node->line, node->col,
+                            "duplicate argument for parameter '" +
+                            sym->parameter_names[parameter_index] + "' in function '" + func_name + "'");
+                continue;
+            }
+            assigned[parameter_index] = true;
+
+            const Type* argument_type = get_type(argument->value);
+            const Type* parameter_type = sym->parameter_types[parameter_index];
+            if (!types_.is_assignable(parameter_type, argument_type)) {
+                diag_.error(node->line, node->col,
+                            "argument '" + sym->parameter_names[parameter_index] + "' of function '" +
+                            func_name + "' expects '" + parameter_type->to_string() +
+                            "', got '" + argument_type->to_string() + "'");
+            }
+        }
+
+        for (size_t i = 0; i < assigned.size(); ++i) {
+            if (!assigned[i]) {
+                diag_.error(node->line, node->col,
+                            "missing argument '" + sym->parameter_names[i] +
+                            "' in function '" + func_name + "'");
+            }
+        }
+
+        set_type(node, sym->type);
     }
 
     void visit(TypeConstructorNode* node) override {

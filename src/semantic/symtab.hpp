@@ -13,6 +13,7 @@ enum class SymbolKind {
     Variable,
     Parameter,
     AxisVar,
+    Function,
     Builtin
 };
 
@@ -24,6 +25,8 @@ struct Symbol {
     int col = 0;
     bool is_readonly = false;
     bool is_mutated = false;
+    std::vector<std::string> parameter_names;
+    std::vector<const Type*> parameter_types;
 };
 
 class Scope {
@@ -124,4 +127,3 @@ public:
 
 } // namespace semantic
 } // namespace vyoma
-
