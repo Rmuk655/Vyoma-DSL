@@ -21,9 +21,11 @@ tests/run_semantic_tests.sh -b build/vyoma
 | Time-grid validation | `pass/05_sweep_when.vy` | `fail/08_invalid_timegrid.vy` |
 | Arrays and indexing | `pass/06_collections.vy`, `pass/07_arrays_and_operators.vy` | `fail/12_bad_index.vy`, `fail/13_array_type_mismatch.vy` |
 | Domain constructors and initializers | `pass/03_domain_constructors.vy` | `fail/04_missing_domain_field.vy` |
-| Spatial-vector frames and operations | `pass/04_spatial_vectors.vy`, `pass/08_domain_methods.vy` | `fail/05_frame_mismatch.vy` |
-| Domain methods | `pass/08_domain_methods.vy` | covered by frame and type failures |
+| Spatial-vector frames and operations | `pass/04_spatial_vectors.vy`, `pass/08_domain_methods.vy`, `pass/09_remaining_domain_rules.vy` | `fail/05_frame_mismatch.vy` |
+| Domain methods and constructors | `pass/08_domain_methods.vy`, `pass/09_remaining_domain_rules.vy` | covered by frame and type failures |
 | Read-only domain attributes | `pass/03_domain_constructors.vy` | `fail/14_readonly_attribute.vy`, `fail/15_readonly_collection.vy` |
+| Domain constant constraints and epoch validation | `pass/09_remaining_domain_rules.vy` | `fail/18_invalid_constant_domain_values.vy`, `fail/19_invalid_epoch.vy` |
+| Printable values | `pass/05_sweep_when.vy` | `fail/20_invalid_print.vy` |
 | `sweep` and `when` | `pass/05_sweep_when.vy` | `fail/06_when_outside_sweep.vy`, `fail/16_sweep_axis_write.vy`, `fail/17_sweep_outer_write.vy` |
 | Assignment target validation | — | `fail/07_invalid_assignment.vy` |
 
@@ -44,7 +46,10 @@ The following planned rules are intentionally not represented by fixtures yet:
 - return-path analysis;
 - `break`/`continue` placement;
 - function purity and global-write analysis;
-- matrix dimension checking, orbit variant tracking, and constant bounds checks.
+- matrix dimension checking for non-literal/runtime-shaped matrices;
+- orbit variant tracking when an `Orbit` value is not tied to a visible constructor;
+- normalized unit conversion and compile-time Epoch-to-J2000 folding;
+- independent typed-AST differential tests.
 
-These require AST nodes or runtime/type information that are not present in the
-current frontend scope.
+These require additional shape/variant metadata or a typed-AST comparison
+harness that is not present in the current frontend scope.

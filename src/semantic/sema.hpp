@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <regex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -35,6 +36,84 @@ private:
         if (auto attr = dynamic_cast<AttributeAccessNode*>(node)) return root_symbol(attr->object);
         if (auto index = dynamic_cast<ArrayIndexNode*>(node)) return root_symbol(index->array_obj);
         return nullptr;
+    }
+
+    static bool frame_argument(const ExprNode* node, FrameKind& frame) {
+        auto id = dynamic_cast<const IdentifierNode*>(node);
+        if (!id || id->name.rfind("Frame::", 0) != 0) return false;
+        frame = frame_from_string(id->name.substr(7));
+        return frame != FrameKind::Unknown;
+    }
+
+    static bool constant_value(const ExprNode* node, double& value) {
+        if (!node) return false;
+        if (auto literal = dynamic_cast<const LiteralNode*>(node)) {
+            if (literal->literal_type == "Int" || literal->literal_type == "Double" ||
+                literal->literal_type == "Distance" || literal->literal_type == "Angle" ||
+                literal->literal_type == "Duration") {
+                try {
+                    value = std::stod(literal->value);
+                    return true;
+                } catch (...) {
+                    return false;
+                }
+
+            }
+        }
+        if (auto unary = dynamic_cast<const UnaryExprNode*>(node)) {
+            if (unary->op == UnOp::Neg && constant_value(unary->operand, value)) {
+                value = -value;
+                return true;
+            }
+        }
+        if (node->constant_value &&
+            (node->constant_value->kind == ConstVal::Kind::Integer ||
+             node->constant_value->kind == ConstVal::Kind::Real ||
+             node->constant_value->kind == ConstVal::Kind::Quantity ||
+             node->constant_value->kind == ConstVal::Kind::Epoch)) {
+            value = node->constant_value->value;
+            return true;
+        }
+        return false;
+    }
+
+    static bool literal_matrix_shape(const ExprNode* node, std::size_t& rows, std::size_t& cols) {
+        auto matrix = dynamic_cast<const ArrayLiteralNode*>(node);
+        if (!matrix || matrix->elements.empty()) return false;
+        rows = matrix->elements.size();
+        cols = 0;
+        for (const auto* row_expr : matrix->elements) {
+            auto row = dynamic_cast<const ArrayLiteralNode*>(row_expr);
+            if (!row) return false;
+            if (cols == 0) cols = row->elements.size();
+            if (row->elements.size() != cols) return false;
+        }
+        return cols != 0;
+    }
+
+    static bool epoch_literal(const ExprNode* node, std::string& value) {
+        auto constructor = dynamic_cast<const TypeConstructorNode*>(node);
+        if (!constructor || !constructor->construct_type ||
+            constructor->construct_type->type_name != "Epoch" ||
+            constructor->args.size() != 1) return false;
+        auto literal = dynamic_cast<const LiteralNode*>(constructor->args[0]->value);
+        if (!literal || literal->literal_type != "String") return false;
+        value = literal->value;
+        return true;
+    }
+
+    static bool valid_epoch_string(const std::string& value) {
+        static const std::regex format(
+            R"(^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z$)");
+        std::smatch match;
+        if (!std::regex_match(value, match, format)) return false;
+        const int month = std::stoi(match[2]);
+        const int day = std::stoi(match[3]);
+        const int hour = std::stoi(match[4]);
+        const int minute = std::stoi(match[5]);
+        const int second = std::stoi(match[6]);
+        return month >= 1 && month <= 12 && day >= 1 && day <= 31 &&
+               hour <= 23 && minute <= 59 && second <= 59;
     }
 
     void declare_top_level(ProgramNode* node) {
@@ -716,6 +795,15 @@ public:
         if (it->kind != TypeKind::Int && !it->is_error()) {
             diag_.error(node->line, node->col, "array index must be Int, got '" + it->to_string() + "'");
         }
+        double index = 0.0;
+        auto literal_array = dynamic_cast<ArrayLiteralNode*>(node->array_obj);
+        if (literal_array && constant_value(node->index, index) &&
+            index >= 0.0 && index >= literal_array->elements.size()) {
+            diag_.error(node->line, node->col, "array index is out of bounds for this literal");
+        }
+        if (literal_array && constant_value(node->index, index) && index < 0.0) {
+            diag_.error(node->line, node->col, "array index is out of bounds for this literal");
+        }
 
         if (at->kind == TypeKind::Array) {
             set_type(node, at->elem_type ? at->elem_type : types_.error_type());
@@ -790,6 +878,17 @@ public:
             if (field == "a") { set_type(node, types_.distance_type()); return; }
             if (field == "e") { set_type(node, types_.double_type()); return; }
             if (field == "i" || field == "raan" || field == "argp" || field == "nu") {
+                set_type(node, types_.angle_type());
+                return;
+            }
+            if (field == "pos" || field == "vel") {
+                set_type(node, types_.get_spatial_vector(FrameKind::ECI));
+                return;
+            }
+        }
+
+        if (ot->kind == TypeKind::FOV) {
+            if (field == "half_angle" || field == "azimuth" || field == "elevation") {
                 set_type(node, types_.angle_type());
                 return;
             }
@@ -868,10 +967,35 @@ public:
                 return;
             }
             if (method == "in_frame") {
-                if (argc < 1) {
-                    diag_.error(node->line, node->col, "in_frame() requires at least target frame argument");
+                if (argc < 1 || argc > 3) {
+                    diag_.error(node->line, node->col,
+                                "in_frame() expects a target Frame, optional AttitudeLaw and optional Epoch");
+                    set_type(node, types_.error_type());
+                    return;
                 }
-                set_type(node, ot);
+                FrameKind target = FrameKind::Unknown;
+                if (!frame_argument(node->args[0]->value, target)) {
+                    diag_.error(node->line, node->col,
+                                "first argument to in_frame() must be Frame::ECI, Frame::ECEF, Frame::ENU, or Frame::Body");
+                    set_type(node, types_.error_type());
+                    return;
+                }
+                if (argc == 2 && get_type(node->args[1]->value)->kind != TypeKind::Epoch &&
+                    get_type(node->args[1]->value)->kind != TypeKind::AttitudeLaw) {
+                    diag_.error(node->line, node->col,
+                                "second argument to in_frame() must be AttitudeLaw or Epoch");
+                }
+                if (argc == 3) {
+                    if (get_type(node->args[1]->value)->kind != TypeKind::AttitudeLaw) {
+                        diag_.error(node->line, node->col,
+                                    "second argument to in_frame() must be AttitudeLaw");
+                    }
+                    if (get_type(node->args[2]->value)->kind != TypeKind::Epoch) {
+                        diag_.error(node->line, node->col,
+                                    "third argument to in_frame() must be Epoch");
+                    }
+                }
+                set_type(node, types_.get_spatial_vector(target));
                 return;
             }
         }
@@ -905,21 +1029,72 @@ public:
 
         // 4. Matrix methods on Array<Array<Double>>
         if (ot->kind == TypeKind::Array && ot->elem_type && ot->elem_type->kind == TypeKind::Array) {
+            std::size_t rows = 0, cols = 0;
+            const bool known_shape = literal_matrix_shape(node->object, rows, cols);
             if (method == "transpose" || method == "inverse") {
                 if (argc != 0) diag_.error(node->line, node->col, method + "() takes 0 arguments");
+                if (method == "inverse" && known_shape && rows != cols)
+                    diag_.error(node->line, node->col, "inverse() requires a square matrix");
                 set_type(node, ot);
                 return;
             }
             if (method == "det") {
                 if (argc != 0) diag_.error(node->line, node->col, "det() takes 0 arguments");
+                if (known_shape && rows != cols)
+                    diag_.error(node->line, node->col, "det() requires a square matrix");
                 set_type(node, types_.double_type());
                 return;
             }
             if (method == "mult") {
-                if (argc != 1) diag_.error(node->line, node->col, "mult() requires 1 argument");
+                if (argc != 1) {
+                    diag_.error(node->line, node->col, "mult() requires 1 argument");
+                    set_type(node, types_.error_type());
+                    return;
+                }
+                const Type* arg = get_type(node->args[0]->value);
+                if (arg->kind == TypeKind::SpatialVector) {
+                    set_type(node, arg);
+                    return;
+                }
+                if (arg->kind != TypeKind::Array ||
+                    !arg->elem_type || arg->elem_type->kind != TypeKind::Array ||
+                    !arg->elem_type->elem_type ||
+                    arg->elem_type->elem_type->kind != TypeKind::Double) {
+                    diag_.error(node->line, node->col,
+                                "mult() expects Array<Array<Double>> or SpatialVector");
+                    set_type(node, types_.error_type());
+                    return;
+                }
+                std::size_t arg_rows = 0, arg_cols = 0;
+                if (known_shape && literal_matrix_shape(node->args[0]->value, arg_rows, arg_cols) &&
+                    cols != arg_rows) {
+                    diag_.error(node->line, node->col,
+                                "matrix dimensions are incompatible for mult()");
+                    set_type(node, types_.error_type());
+                    return;
+                }
                 set_type(node, ot);
                 return;
             }
+        }
+
+        if (ot->kind == TypeKind::Orbit && method == "propagate") {
+            if (argc != 3) {
+                diag_.error(node->line, node->col,
+                            "propagate() requires start, duration, and step");
+            } else {
+                const Type* start = get_type(node->args[0]->value);
+                const Type* duration = get_type(node->args[1]->value);
+                const Type* step = get_type(node->args[2]->value);
+                if (start->kind != TypeKind::Epoch && !start->is_error())
+                    diag_.error(node->line, node->col, "propagate start must be Epoch");
+                if (duration->kind != TypeKind::Duration && !duration->is_error())
+                    diag_.error(node->line, node->col, "propagate duration must be Duration");
+                if (step->kind != TypeKind::Duration && !step->is_error())
+                    diag_.error(node->line, node->col, "propagate step must be Duration");
+            }
+            set_type(node, types_.get_array(types_.orbit_type()));
+            return;
         }
 
         diag_.error(node->line, node->col, "type '" + ot->to_string() + "' has no method named '" + method + "'");
@@ -937,7 +1112,78 @@ public:
         }
 
         if (func_name == "print") {
+            static const TypeKind printable[] = {
+                TypeKind::Int, TypeKind::Double, TypeKind::Boolean, TypeKind::String,
+                TypeKind::Distance, TypeKind::Angle, TypeKind::Duration, TypeKind::Epoch
+            };
+            for (auto arg : node->args) {
+                const Type* arg_type = get_type(arg->value);
+                bool allowed = std::find(std::begin(printable), std::end(printable), arg_type->kind)
+                               != std::end(printable);
+                if (!allowed && !arg_type->is_error()) {
+                    diag_.error(node->line, node->col,
+                                "print() does not support values of type '" + arg_type->to_string() + "'");
+                }
+            }
             set_type(node, types_.void_type());
+            return;
+        }
+        if (func_name == "Epoch") {
+            set_type(node, types_.epoch_type());
+            if (node->args.size() != 1) {
+                diag_.error(node->line, node->col, "Epoch requires 1 String argument");
+                return;
+            }
+            const Type* arg_type = get_type(node->args[0]->value);
+            if (arg_type->kind != TypeKind::String && !arg_type->is_error()) {
+                diag_.error(node->line, node->col, "Epoch argument must be String");
+                return;
+            }
+            auto literal = dynamic_cast<LiteralNode*>(node->args[0]->value);
+            if (literal && literal->literal_type == "String") {
+                static const std::regex format(
+                    R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$)");
+                if (!std::regex_match(literal->value, format) || !valid_epoch_string(literal->value)) {
+                    diag_.error(node->line, node->col,
+                                "Epoch string must match YYYY-MM-DDTHH:MM:SSZ");
+                }
+            }
+            return;
+        }
+        if (func_name == "FOV::Circular" || func_name == "FOV::Rectangular") {
+            set_type(node, types_.fov_type());
+            const bool circular = func_name == "FOV::Circular";
+            const std::vector<std::string> expected = circular
+                ? std::vector<std::string>{"half_angle"}
+                : std::vector<std::string>{"azimuth", "elevation"};
+            if (node->args.size() != expected.size()) {
+                diag_.error(node->line, node->col,
+                            func_name + " requires " + std::to_string(expected.size()) + " named argument(s)");
+                return;
+            }
+            std::unordered_set<std::string> seen;
+            for (auto arg : node->args) {
+                if (!arg || arg->name.empty() ||
+                    std::find(expected.begin(), expected.end(), arg->name) == expected.end()) {
+                    diag_.error(node->line, node->col,
+                                "unknown or unnamed argument in " + func_name);
+                    continue;
+                }
+                if (!seen.insert(arg->name).second) {
+                    diag_.error(node->line, node->col,
+                                "duplicate argument '" + arg->name + "' in " + func_name);
+                }
+                const Type* arg_type = get_type(arg->value);
+                if (arg_type->kind != TypeKind::Angle && !arg_type->is_error()) {
+                    diag_.error(node->line, node->col,
+                                "argument '" + arg->name + "' in " + func_name + " must be Angle");
+                }
+            }
+            for (const auto& name : expected) {
+                if (!seen.count(name))
+                    diag_.error(node->line, node->col,
+                                "missing argument '" + name + "' in " + func_name);
+            }
             return;
         }
         if (func_name == "Keplerian") {
@@ -979,6 +1225,11 @@ public:
                 check_param("raan", TypeKind::Angle, "Angle");
                 check_param("argp", TypeKind::Angle, "Angle");
                 check_param("nu", TypeKind::Angle, "Angle");
+                double value = 0.0;
+                if (constant_value(named_map["e"], value) && (value < 0.0 || value >= 1.0))
+                    diag_.error(node->line, node->col, "Keplerian eccentricity e must satisfy 0 <= e < 1");
+                if (constant_value(named_map["a"], value) && value <= 0.0)
+                    diag_.error(node->line, node->col, "Keplerian semi-major axis a must be greater than zero");
             }
             return;
         }
@@ -1083,6 +1334,13 @@ public:
                 check_param("planes", TypeKind::Int, "Int");
                 check_param("inc", TypeKind::Angle, "Angle");
                 check_param("alt", TypeKind::Distance, "Distance");
+                double sats = 0.0, planes = 0.0;
+                if (constant_value(named_map["sats"], sats) &&
+                    constant_value(named_map["planes"], planes) &&
+                    planes != 0.0 && std::fmod(sats, planes) != 0.0) {
+                    diag_.error(node->line, node->col,
+                                "WalkerDelta sats must be a multiple of planes");
+                }
             }
             return;
         }
@@ -1197,6 +1455,28 @@ public:
 
         if (t->is_error()) return;
 
+        if (t->kind == TypeKind::Epoch) {
+            if (node->args.size() != 1) {
+                diag_.error(node->line, node->col, "Epoch requires 1 String argument");
+                return;
+            }
+            const Type* arg_type = get_type(node->args[0]->value);
+            if (arg_type->kind != TypeKind::String && !arg_type->is_error()) {
+                diag_.error(node->line, node->col, "Epoch argument must be String");
+                return;
+            }
+            auto literal = dynamic_cast<LiteralNode*>(node->args[0]->value);
+            if (literal && literal->literal_type == "String") {
+                static const std::regex format(
+                    R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$)");
+                if (!std::regex_match(literal->value, format) || !valid_epoch_string(literal->value)) {
+                    diag_.error(node->line, node->col,
+                                "Epoch string must match YYYY-MM-DDTHH:MM:SSZ");
+                }
+            }
+            return;
+        }
+
         // Array<T>(size, fill_value)
         if (t->kind == TypeKind::Array) {
             if (node->args.size() != 2) {
@@ -1229,15 +1509,17 @@ public:
                             std::to_string(node->args.size()));
                 return;
             }
+            std::unordered_set<std::string> component_names;
             for (size_t i = 0; i < node->args.size(); ++i) {
                 auto arg = node->args[i];
                 if (!arg || !arg->value) continue;
-                if (!arg->name.empty()) {
-                    if ((i == 0 && arg->name != "x") ||
-                        (i == 1 && arg->name != "y") ||
-                        (i == 2 && arg->name != "z")) {
-                        diag_.error(node->line, node->col, "invalid component name '" + arg->name + "' in SpatialVector constructor");
-                    }
+                if (arg->name.empty() ||
+                    (arg->name != "x" && arg->name != "y" && arg->name != "z")) {
+                    diag_.error(node->line, node->col,
+                                "SpatialVector components must be named x, y, and z");
+                } else if (!component_names.insert(arg->name).second) {
+                    diag_.error(node->line, node->col,
+                                "duplicate SpatialVector component '" + arg->name + "'");
                 }
                 const Type* comp_type = get_type(arg->value);
                 if (!comp_type->is_numeric() && !comp_type->is_error()) {
@@ -1332,6 +1614,15 @@ public:
         }
         if (dt->kind != TypeKind::Duration && !dt->is_error()) {
             diag_.error(node->line, node->col, "TimeGrid step must be Duration, got '" + dt->to_string() + "'");
+        }
+        double step = 0.0;
+        if (dt->kind == TypeKind::Duration && constant_value(node->step_duration, step) && step <= 0.0) {
+            diag_.error(node->line, node->col, "TimeGrid step must be greater than zero");
+        }
+        std::string start, end;
+        if (epoch_literal(node->start_epoch, start) && epoch_literal(node->end_epoch, end) &&
+            valid_epoch_string(start) && valid_epoch_string(end) && start >= end) {
+            diag_.error(node->line, node->col, "TimeGrid start must be earlier than end");
         }
 
         set_type(node, types_.timegrid_type());

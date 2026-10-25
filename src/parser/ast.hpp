@@ -11,7 +11,7 @@ namespace semantic {
 struct Type;
 struct Symbol;
 struct ConstVal {
-    enum class Kind { Integer, Real, Boolean, Quantity };
+    enum class Kind { Integer, Real, Boolean, Quantity, Epoch };
     Kind kind = Kind::Real;
     double value = 0.0;
     std::string unit;
