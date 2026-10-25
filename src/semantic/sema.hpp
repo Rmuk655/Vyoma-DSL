@@ -559,7 +559,7 @@ public:
             set_type(node, types_.error_type());
             return;
         }
-        if (node->op == BinOp::Div) {
+        if (node->op == BinOp::Div || node->op == BinOp::Mod) {
             double divisor = 0.0;
             if (constant_value(node->right, divisor) && divisor == 0.0) {
                 diag_.error(node->line, node->col,
