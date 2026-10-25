@@ -1,0 +1,2 @@
+1:1: error: cannot initialize variable 'invalid' of type 'Array<Int>' with value of type 'Array<Double>'
+1 semantic error(s)

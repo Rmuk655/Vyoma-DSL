@@ -25,6 +25,9 @@ struct Symbol {
     int col = 0;
     bool is_readonly = false;
     bool is_mutated = false;
+    bool is_pure = true;
+    bool is_global = false;
+    bool is_reduction = false;
     std::vector<std::string> parameter_names;
     std::vector<const Type*> parameter_types;
 };
@@ -104,6 +107,7 @@ public:
         sym->line = line;
         sym->col = col;
         sym->is_readonly = is_readonly;
+        sym->is_global = current_scope_ == global_scope_;
 
         Symbol* ptr = sym.get();
         symbols_.push_back(std::move(sym));

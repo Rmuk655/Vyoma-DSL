@@ -7,21 +7,54 @@
 #include "symtab.hpp"
 #include "types.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace vyoma {
 namespace semantic {
 
 class SemanticAnalyzer : public ASTVisitor {
 private:
+    enum class Phase { Declare, Type, Flow };
+    Phase phase_ = Phase::Type;
     TypeContext types_;
     SymbolTable symtab_;
     Diagnostics diag_;
     std::unordered_map<const ExprNode*, const Type*> expr_types_;
     bool in_sweep_ = false;
     std::string current_decl_var_name_ = "";
+    std::unordered_map<VarDeclNode*, Symbol*> declared_vars_;
+    std::unordered_set<VarDeclNode*> top_level_declarations_;
+    std::unordered_set<std::string> flow_axis_names_;
+
+    Symbol* root_symbol(ExprNode* node) const {
+        if (auto id = dynamic_cast<IdentifierNode*>(node)) return id->resolved_symbol;
+        if (auto attr = dynamic_cast<AttributeAccessNode*>(node)) return root_symbol(attr->object);
+        if (auto index = dynamic_cast<ArrayIndexNode*>(node)) return root_symbol(index->array_obj);
+        return nullptr;
+    }
+
+    void declare_top_level(ProgramNode* node) {
+        for (auto stmt : node->statements) {
+            auto decl = dynamic_cast<VarDeclNode*>(stmt);
+            if (!decl) continue;
+            top_level_declarations_.insert(decl);
+            const Type* type = resolve_type_node(decl->type);
+            Symbol* sym = symtab_.declare(decl->var_name, SymbolKind::Variable, type,
+                                          decl->line, decl->col);
+            if (!sym) {
+                diag_.error(decl->line, decl->col,
+                            "redeclaration of variable '" + decl->var_name + "'");
+            } else {
+                declared_vars_[decl] = sym;
+            }
+        }
+
+    }
+    void run_annotation_pass(ProgramNode* node);
     void set_type(ExprNode* node, const Type* type) {
         expr_types_[node] = type;
         node->semantic_type = type;
@@ -112,13 +145,24 @@ public:
 
     bool analyze(ProgramNode* root) {
         if (!root) return false;
+        phase_ = Phase::Declare;
         root->accept(this);
+        phase_ = Phase::Type;
+        root->accept(this);
+        phase_ = Phase::Flow;
+        root->accept(this);
+        phase_ = Phase::Type;
+        run_annotation_pass(root);
         return !diag_.has_errors();
     }
 
     // --- Statements ---
 
     void visit(ProgramNode* node) override {
+        if (phase_ == Phase::Declare) {
+            declare_top_level(node);
+            return;
+        }
         for (auto stmt : node->statements) {
             if (stmt) {
                 stmt->accept(this);
@@ -137,6 +181,7 @@ public:
     }
 
     void visit(VarDeclNode* node) override {
+        if (phase_ == Phase::Flow) return;
         const Type* decl_type = resolve_type_node(node->type);
 
         if (node->initializer) {
@@ -153,13 +198,48 @@ public:
             }
         }
 
-        Symbol* sym = symtab_.declare(node->var_name, SymbolKind::Variable, decl_type, node->line, node->col);
-        if (!sym) {
-            diag_.error(node->line, node->col, "redeclaration of variable '" + node->var_name + "'");
+        if (symtab_.current_scope() == symtab_.global_scope()) {
+            if (top_level_declarations_.find(node) == top_level_declarations_.end()) {
+                Symbol* sym = symtab_.declare(node->var_name, SymbolKind::Variable,
+                                              decl_type, node->line, node->col);
+                if (!sym) {
+                    diag_.error(node->line, node->col,
+                                "redeclaration of variable '" + node->var_name + "'");
+                }
+            }
+        } else {
+            Symbol* sym = symtab_.declare(node->var_name, SymbolKind::Variable,
+                                          decl_type, node->line, node->col);
+            if (!sym) {
+                diag_.error(node->line, node->col,
+                            "redeclaration of variable '" + node->var_name + "'");
+            }
         }
     }
 
     void visit(AssignNode* node) override {
+        if (phase_ == Phase::Flow) {
+            Symbol* sym = root_symbol(node->lvalue);
+            if (in_sweep_ && sym) {
+                if (sym->kind == SymbolKind::AxisVar || sym->is_readonly) {
+                    diag_.error(node->line, node->col,
+                                "cannot assign to read-only variable '" + sym->name + "'");
+                } else if (sym->is_global &&
+                           node->op != AssignOp::Add && node->op != AssignOp::Mul) {
+                    diag_.error(node->line, node->col,
+                                "cannot assign to outer variable '" + sym->name +
+                                "' inside a sweep");
+                } else if (sym->is_global &&
+                           (sym->type->kind != TypeKind::Int &&
+                            sym->type->kind != TypeKind::Double)) {
+                    diag_.error(node->line, node->col,
+                                "sweep reductions require an outer Int or Double variable");
+                } else if (sym->is_global) {
+                    sym->is_reduction = true;
+                }
+            }
+            return;
+        }
         if (!node->lvalue) return;
 
         // Check lvalue validity (S-A1)
@@ -183,7 +263,8 @@ public:
         // Check if assigned variable is read-only (e.g. sweep axis var)
         if (!var_name.empty()) {
             Symbol* sym = symtab_.lookup(var_name);
-            if (sym && sym->is_readonly) {
+            if (phase_ != Phase::Flow && sym && sym->is_readonly &&
+                !(in_sweep_ && phase_ == Phase::Type)) {
                 diag_.error(node->line, node->col, "cannot assign to read-only variable '" + var_name + "'");
             } else if (sym) {
                 sym->is_mutated = true;
@@ -191,6 +272,7 @@ public:
         }
 
         // Check read-only attribute mutation
+        if (phase_ != Phase::Flow) {
         if (auto attr = dynamic_cast<AttributeAccessNode*>(node->lvalue)) {
             if (attr->object) {
                 attr->object->accept(this);
@@ -206,6 +288,7 @@ public:
                            attr->field == "size") {
                     diag_.error(node->line, node->col, "cannot assign to read-only collection attribute 'size'");
                 }
+            }
             }
         }
 
@@ -231,6 +314,21 @@ public:
     }
 
     void visit(SweepStmtNode* node) override {
+        if (phase_ == Phase::Flow) {
+            bool previous = in_sweep_;
+            in_sweep_ = true;
+            for (auto axis : node->iteration_axes) {
+                if (axis) flow_axis_names_.insert(axis->var_name);
+            }
+            if (node->temporal_axis) flow_axis_names_.insert(node->temporal_axis->var_name);
+            if (node->body) node->body->accept(this);
+            for (auto axis : node->iteration_axes) {
+                if (axis) flow_axis_names_.erase(axis->var_name);
+            }
+            if (node->temporal_axis) flow_axis_names_.erase(node->temporal_axis->var_name);
+            in_sweep_ = previous;
+            return;
+        }
         bool prev_in_sweep = in_sweep_;
         in_sweep_ = true;
 
@@ -295,10 +393,14 @@ public:
     }
 
     void visit(WhenStmtNode* node) override {
-        if (!in_sweep_) {
-            diag_.error(node->line, node->col, "when statement must be inside a sweep block");
+        if (phase_ == Phase::Flow) {
+            if (node->body) node->body->accept(this);
+            return;
         }
-
+        if (phase_ == Phase::Type && !in_sweep_) {
+            diag_.error(node->line, node->col,
+                        "when statement must be inside a sweep block");
+        }
         if (node->condition) {
             node->condition->accept(this);
             const Type* cond_type = get_type(node->condition);
@@ -328,6 +430,7 @@ public:
     }
 
     void visit(IdentifierNode* node) override {
+        if (phase_ == Phase::Flow) return;
         // Handle qualified names like Frame::ECI, AttitudeLaw::NadirPointing, etc.
         if (node->name.find("::") != std::string::npos) {
             if (node->name == "Frame::ECI" || node->name == "Frame::ECEF" ||
@@ -350,6 +453,7 @@ public:
             diag_.error(node->line, node->col, "use of undeclared identifier '" + node->name + "'");
             set_type(node, types_.error_type());
         } else {
+            node->resolved_symbol = sym;
             set_type(node, sym->type);
         }
     }
@@ -1249,6 +1353,265 @@ public:
         if (node && node->collection) node->collection->accept(this);
     }
 };
+
+class SemanticAnnotationPass : public ASTVisitor {
+private:
+    std::uint32_t next_axis_ = 0;
+    std::vector<std::unordered_map<std::string, std::uint32_t>> axis_scopes_;
+
+    static void clear_constant(ExprNode* node) {
+        delete node->constant_value;
+        node->constant_value = nullptr;
+    }
+
+    static void set_constant(ExprNode* node, vyoma::semantic::ConstVal value) {
+        clear_constant(node);
+        node->constant_value = new vyoma::semantic::ConstVal(std::move(value));
+        node->flags |= ExprConstant;
+    }
+
+    static bool constant_number(const ExprNode* node, double& value) {
+        if (!node || !node->constant_value) return false;
+        const auto kind = node->constant_value->kind;
+        if (kind != vyoma::semantic::ConstVal::Kind::Integer &&
+            kind != vyoma::semantic::ConstVal::Kind::Real &&
+            kind != vyoma::semantic::ConstVal::Kind::Quantity) return false;
+        value = node->constant_value->value;
+        return true;
+    }
+
+    std::uint32_t dependencies(const ExprNode* node) const {
+        return node ? node->dependencies : 0;
+    }
+
+    void mark(ExprNode* node, bool pure, std::uint32_t deps) {
+        if (!node) return;
+        node->dependencies = deps;
+        if (pure) node->flags |= ExprPure;
+        else node->flags &= ~ExprPure;
+        if (deps == 0) node->flags |= ExprParallelSafe;
+    }
+
+public:
+    void visit(ProgramNode* node) override {
+        for (auto stmt : node->statements) if (stmt) stmt->accept(this);
+    }
+
+    void visit(BlockNode* node) override {
+        for (auto stmt : node->statements) if (stmt) stmt->accept(this);
+    }
+
+    void visit(VarDeclNode* node) override {
+        if (node->initializer) node->initializer->accept(this);
+    }
+
+    void visit(AssignNode* node) override {
+        if (node->lvalue) node->lvalue->accept(this);
+        if (node->rvalue) node->rvalue->accept(this);
+        if (auto id = dynamic_cast<IdentifierNode*>(node->lvalue)) {
+            if (id->resolved_symbol) id->resolved_symbol->is_mutated = true;
+        }
+        if (node->lvalue) node->lvalue->flags &= ~ExprPure;
+    }
+
+    void visit(ExprStmtNode* node) override {
+        if (node->expr) node->expr->accept(this);
+    }
+
+    void visit(SweepStmtNode* node) override {
+        std::unordered_map<std::string, std::uint32_t> axes;
+        for (auto axis : node->iteration_axes) {
+            if (axis) axes[axis->var_name] = next_axis_++;
+        }
+        if (node->temporal_axis) axes[node->temporal_axis->var_name] = next_axis_++;
+        axis_scopes_.push_back(std::move(axes));
+        for (auto axis : node->iteration_axes) if (axis) axis->collection->accept(this);
+        if (node->temporal_axis && node->temporal_axis->collection) {
+            node->temporal_axis->collection->accept(this);
+        }
+        if (node->body) node->body->accept(this);
+        axis_scopes_.pop_back();
+    }
+
+    void visit(WhenStmtNode* node) override {
+        if (node->condition) node->condition->accept(this);
+        if (node->body) node->body->accept(this);
+    }
+
+    void visit(LiteralNode* node) override {
+        vyoma::semantic::ConstVal value;
+        if (node->literal_type == "Int") {
+            value.kind = vyoma::semantic::ConstVal::Kind::Integer;
+            value.value = std::stod(node->value);
+        } else if (node->literal_type == "Double") {
+            value.kind = vyoma::semantic::ConstVal::Kind::Real;
+            value.value = std::stod(node->value);
+        } else if (node->literal_type == "Bool") {
+            value.kind = vyoma::semantic::ConstVal::Kind::Boolean;
+            value.value = node->value == "true" ? 1.0 : 0.0;
+        } else if (node->literal_type == "Distance" || node->literal_type == "Angle" ||
+                   node->literal_type == "Duration") {
+            value.kind = vyoma::semantic::ConstVal::Kind::Quantity;
+            value.unit = node->literal_type;
+            value.value = std::stod(node->value);
+        } else {
+            return;
+        }
+        set_constant(node, value);
+        mark(node, true, 0);
+    }
+
+    void visit(IdentifierNode* node) override {
+        std::uint32_t deps = 0;
+        for (auto it = axis_scopes_.rbegin(); it != axis_scopes_.rend(); ++it) {
+            auto axis = it->find(node->name);
+            if (axis != it->end() && axis->second < 32) deps |= (1u << axis->second);
+        }
+        mark(node, true, deps);
+        if (node->resolved_symbol && node->resolved_symbol->is_readonly) {
+            node->flags |= ExprReadOnlyPath;
+        }
+    }
+
+    void visit(BinaryExprNode* node) override {
+        node->left->accept(this);
+        node->right->accept(this);
+        const bool pure = (node->left->flags & ExprPure) && (node->right->flags & ExprPure);
+        const auto deps = dependencies(node->left) | dependencies(node->right);
+        double left = 0.0, right = 0.0;
+        if (constant_number(node->left, left) && constant_number(node->right, right)) {
+            vyoma::semantic::ConstVal value;
+            value.kind = (node->op == BinOp::Eq || node->op == BinOp::Neq ||
+                          node->op == BinOp::Lt || node->op == BinOp::Le ||
+                          node->op == BinOp::Gt || node->op == BinOp::Ge ||
+                          node->op == BinOp::And || node->op == BinOp::Or)
+                         ? vyoma::semantic::ConstVal::Kind::Boolean
+                         : vyoma::semantic::ConstVal::Kind::Real;
+            switch (node->op) {
+            case BinOp::Add: value.value = left + right; break;
+            case BinOp::Sub: value.value = left - right; break;
+            case BinOp::Mul: value.value = left * right; break;
+            case BinOp::Div: if (right != 0.0) value.value = left / right; else return; break;
+            case BinOp::Eq: value.value = left == right; break;
+            case BinOp::Neq: value.value = left != right; break;
+            case BinOp::Lt: value.value = left < right; break;
+            case BinOp::Le: value.value = left <= right; break;
+            case BinOp::Gt: value.value = left > right; break;
+            case BinOp::Ge: value.value = left >= right; break;
+            case BinOp::And: value.value = left != 0.0 && right != 0.0; break;
+            case BinOp::Or: value.value = left != 0.0 || right != 0.0; break;
+            case BinOp::Mod: value.value = std::fmod(left, right); break;
+            }
+            set_constant(node, value);
+        }
+        mark(node, pure, deps);
+    }
+
+    void visit(UnaryExprNode* node) override {
+        node->operand->accept(this);
+        double operand = 0.0;
+        if (constant_number(node->operand, operand)) {
+            vyoma::semantic::ConstVal value;
+            value.kind = node->op == UnOp::Not
+                       ? vyoma::semantic::ConstVal::Kind::Boolean
+                       : vyoma::semantic::ConstVal::Kind::Real;
+            value.value = node->op == UnOp::Not ? (operand == 0.0) : -operand;
+            set_constant(node, value);
+        }
+        mark(node, (node->operand->flags & ExprPure) != 0,
+             dependencies(node->operand));
+    }
+
+    void visit(ArrayLiteralNode* node) override {
+        bool pure = true;
+        std::uint32_t deps = 0;
+        for (auto elem : node->elements) {
+            elem->accept(this);
+            pure = pure && (elem->flags & ExprPure);
+            deps |= dependencies(elem);
+        }
+        mark(node, pure, deps);
+    }
+
+    void visit(ArrayIndexNode* node) override {
+        node->array_obj->accept(this); node->index->accept(this);
+        mark(node, (node->array_obj->flags & ExprPure) && (node->index->flags & ExprPure),
+             dependencies(node->array_obj) | dependencies(node->index));
+    }
+
+    void visit(AttributeAccessNode* node) override {
+        node->object->accept(this);
+        node->dependencies = dependencies(node->object);
+        node->flags |= node->object->flags & (ExprPure | ExprReadOnlyPath);
+        if (node->object->flags & ExprReadOnlyPath) node->flags |= ExprReadOnlyPath;
+    }
+
+    void visit(MethodCallNode* node) override {
+        node->object->accept(this);
+        std::uint32_t deps = dependencies(node->object);
+        bool pure = (node->object->flags & ExprPure) != 0;
+        for (auto arg : node->args) {
+            if (!arg || !arg->value) continue;
+            arg->value->accept(this);
+            deps |= dependencies(arg->value);
+            pure = pure && (arg->value->flags & ExprPure);
+        }
+        mark(node, pure, deps);
+    }
+
+    void visit(FunctionCallNode* node) override {
+        if (node->function) node->function->accept(this);
+        std::uint32_t deps = dependencies(node->function);
+        bool pure = node->function && (node->function->flags & ExprPure);
+        for (auto arg : node->args) {
+            if (!arg || !arg->value) continue;
+            arg->value->accept(this);
+            deps |= dependencies(arg->value);
+            pure = pure && (arg->value->flags & ExprPure);
+        }
+        if (auto id = dynamic_cast<IdentifierNode*>(node->function)) {
+            if (id->name == "print") pure = false;
+        }
+        mark(node, pure, deps);
+    }
+
+    void visit(TypeConstructorNode* node) override {
+        bool pure = true; std::uint32_t deps = 0;
+        for (auto arg : node->args) if (arg && arg->value) {
+            arg->value->accept(this); deps |= dependencies(arg->value);
+            pure = pure && (arg->value->flags & ExprPure);
+        }
+        mark(node, pure, deps);
+    }
+
+    void visit(StructInitNode* node) override {
+        bool pure = true; std::uint32_t deps = 0;
+        for (auto field : node->fields) if (field && field->value) {
+            field->value->accept(this); deps |= dependencies(field->value);
+            pure = pure && (field->value->flags & ExprPure);
+        }
+        mark(node, pure, deps);
+    }
+
+    void visit(TimeGridNode* node) override {
+        node->start_epoch->accept(this); node->end_epoch->accept(this); node->step_duration->accept(this);
+        mark(node, (node->start_epoch->flags & ExprPure) &&
+                   (node->end_epoch->flags & ExprPure) &&
+                   (node->step_duration->flags & ExprPure),
+             dependencies(node->start_epoch) | dependencies(node->end_epoch) |
+             dependencies(node->step_duration));
+    }
+
+    void visit(TypeNode*) override {}
+    void visit(Argument* node) override { if (node && node->value) node->value->accept(this); }
+    void visit(FieldInit* node) override { if (node && node->value) node->value->accept(this); }
+    void visit(SweepAxis* node) override { if (node && node->collection) node->collection->accept(this); }
+};
+
+inline void SemanticAnalyzer::run_annotation_pass(ProgramNode* node) {
+    SemanticAnnotationPass pass;
+    node->accept(&pass);
+}
 
 } // namespace semantic
 } // namespace vyoma

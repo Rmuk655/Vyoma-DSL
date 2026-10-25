@@ -10,9 +10,21 @@ namespace vyoma {
 namespace semantic {
 struct Type;
 struct Symbol;
-struct ConstVal;
+struct ConstVal {
+    enum class Kind { Integer, Real, Boolean, Quantity };
+    Kind kind = Kind::Real;
+    double value = 0.0;
+    std::string unit;
+};
 }
 }
+
+enum ExprFlags : std::uint32_t {
+    ExprPure = 1u << 0,
+    ExprReadOnlyPath = 1u << 1,
+    ExprConstant = 1u << 2,
+    ExprParallelSafe = 1u << 3
+};
 
 enum class BinOp { Add, Sub, Mul, Div, Mod, Eq, Neq, Lt, Le, Gt, Ge, And, Or };
 enum class UnOp { Neg, Not };
@@ -55,7 +67,7 @@ public:
     std::uint32_t flags = 0;
     std::uint32_t dependencies = 0;
     ExprNode(int l = 0, int c = 0) : ASTNode(l, c) {}
-    ~ExprNode() override { delete inferred_type; }
+    ~ExprNode() override { delete inferred_type; delete constant_value; }
 };
 
 class StmtNode : public ASTNode {
