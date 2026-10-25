@@ -1,0 +1,41 @@
+Program
+|   |-- VarDecl 'k0' 1:1
+|   |   |-- Type 'Orbit' 1:1
+|   |   `-- FunctionCall 1:12
+|   |       |-- Ident 'Keplerian' 1:12
+|   |       |-- Literal '7000.0km' <Distance> 1:22
+|   |       |-- Literal '0.0' <Double> 1:32
+|   |       |-- Literal '0.0deg' <Angle> 1:37
+|   |       |-- Literal '0.0deg' <Angle> 1:45
+|   |       |-- Literal '0.0deg' <Angle> 1:53
+|   |       `-- Literal '0.0deg' <Angle> 1:61
+|   |-- VarDecl 'k1' 2:1
+|   |   |-- Type 'Orbit' 2:1
+|   |   `-- FunctionCall 2:12
+|   |       |-- Ident 'Keplerian' 2:12
+|   |       |-- Literal '7000.0km' <Distance> 2:22
+|   |       |-- Literal '0.05' <Double> 2:32
+|   |       |-- Literal '0.0deg' <Angle> 2:38
+|   |       |-- Literal '0.0deg' <Angle> 2:46
+|   |       |-- Literal '0.0deg' <Angle> 2:54
+|   |       `-- Literal '0.0deg' <Angle> 2:62
+|   |-- VarDecl 'k2' 3:1
+|   |   |-- Type 'Orbit' 3:1
+|   |   `-- FunctionCall 3:12
+|   |       |-- Ident 'Keplerian' 3:12
+|   |       |-- Literal '7000.0km' <Distance> 3:22
+|   |       |-- Literal '0.3' <Double> 3:32
+|   |       |-- Literal '0.0deg' <Angle> 3:37
+|   |       |-- Literal '0.0deg' <Angle> 3:45
+|   |       |-- Literal '0.0deg' <Angle> 3:53
+|   |       `-- Literal '0.0deg' <Angle> 3:61
+|   `-- VarDecl 'k3' 4:1
+|       |-- Type 'Orbit' 4:1
+|       `-- FunctionCall 4:12
+|           |-- Ident 'Keplerian' 4:12
+|           |-- Literal '7000.0km' <Distance> 4:22
+|           |-- Literal '0.8' <Double> 4:32
+|           |-- Literal '0.0deg' <Angle> 4:37
+|           |-- Literal '0.0deg' <Angle> 4:45
+|           |-- Literal '0.0deg' <Angle> 4:53
+|           `-- Literal '0.0deg' <Angle> 4:61

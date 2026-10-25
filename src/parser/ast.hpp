@@ -66,6 +66,8 @@ public:
     vyoma::semantic::ConstVal* constant_value = nullptr;
     std::uint32_t flags = 0;
     std::uint32_t dependencies = 0;
+    bool no_bounds_check = false;
+    int orbit_eccentricity_class = -1;
     ExprNode(int l = 0, int c = 0) : ASTNode(l, c) {}
     ~ExprNode() override { delete inferred_type; delete constant_value; }
 };
@@ -294,6 +296,7 @@ class VarDeclNode : public StmtNode {
 public:
     TypeNode* type = nullptr;
     std::string var_name;
+    vyoma::semantic::Symbol* resolved_symbol = nullptr;
     ExprNode* initializer; // Can be nullptr if uninitialized
     VarDeclNode(TypeNode* t, const std::string& n, ExprNode* init = nullptr, int l = 0, int c = 0)
         : StmtNode(l, c), type(t), var_name(n), initializer(init) {}
@@ -327,6 +330,9 @@ public:
     std::vector<SweepAxis*> iteration_axes; 
     SweepAxis* temporal_axis = nullptr;               
     BlockNode* body = nullptr;
+    bool has_print = false;      // O1h: body contains print(...)
+    bool has_reduction = false;  // O1h: body writes an outer variable (checker limits this to += / *=)
+    bool parallel_safe = false;  // O1h: no print; outer writes, if any, are legal reductions
     SweepStmtNode(const std::vector<SweepAxis*>& axes, SweepAxis* t_axis, BlockNode* b, int l = 0, int c = 0)
         : StmtNode(l, c), iteration_axes(axes), temporal_axis(t_axis), body(b) {}
     ~SweepStmtNode() override {

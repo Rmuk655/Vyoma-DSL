@@ -1,0 +1,10 @@
+Program
+|   |-- VarDecl 'x' 1:1
+|   |   |-- Type 'Int' 1:1
+|   |   `-- Literal '1' <Int> 1:9
+|   |-- Assign '=' 3:1
+|   |   |-- Ident 'x' 3:1
+|   |   `-- Literal '3' <Int> 3:5
+|   `-- VarDecl 'result' 4:1
+|       |-- Type 'Int' 4:1
+|       `-- Ident 'x' 4:14

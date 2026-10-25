@@ -1,5 +1,18 @@
 # Changelog
 
+## AST optimization 1 (2026-10-26)
+
+### Added
+- `src/semantic/ast_optimizer.hpp`, `src/semantic/constant_propagation.hpp`: folding, constant propagation,
+  algebraic simplification, dead-code removal, Keplerian eccentricity classes, static bounds-check marking.
+- Driver modes `--dump-optimized-ast`, `--dump-constant-propagated-ast`, `--dump-combined-optimized-ast`;
+  `--dump-typed-ast` now shows the optimized tree (hints `[no-bounds-check]`, `[ecc-class=N]`), `--no-ast-opt` disables it.
+- `tests/run_optimized_ast_tests.sh` and `tests/optimized-ast/` goldens; wired into `make test` and CMake `test`.
+
+### Fixed
+- Leak when a `when (true)` is promoted (condition node was never freed).
+- `make` now rebuilds when a header changes.
+
 ## AST and initial semantic phase (2026-10-23)
 
 ### Added

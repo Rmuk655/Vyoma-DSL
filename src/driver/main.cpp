@@ -1,6 +1,9 @@
+#include <algorithm>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <string>
+#include <sstream>
 #include <iostream>
 
 #include "vyoma/lexer/lexer.h"
@@ -8,10 +11,12 @@
 #include "visitor.hpp"
 #include "ast_printer.hpp"
 #include "semantic/sema.hpp"
+#include "semantic/ast_optimizer.hpp"
+#include "semantic/constant_propagation.hpp"
 
 using namespace vyoma;
 
-extern ProgramNode* vyoma_ast_root;
+extern ProgramNode *vyoma_ast_root;
 extern int vyoma_parse_errors;
 extern int yyparse();
 
@@ -56,43 +61,107 @@ static void print_token(const Token &t)
     std::printf("\n");
 }
 
-enum class DriverMode {
+enum class DriverMode
+{
     DumpTokens,
     ParseOnly,
     DumpAST,
     DumpTypedAST,
+    DumpOptimizedAST,
+    DumpConstantPropagatedAST,
+    DumpCombinedOptimizedAST,
     Check
 };
+
+// Constant propagation + AST optimizer, repeated until the tree stops changing.
+static void optimize_ast(ProgramNode *vyoma_ast_root)
+{
+    vyoma::semantic::ConstantPropagation propagation;
+    vyoma::semantic::ASTOptimizer optimizer;
+
+    // Iterate until neither pass changes the AST.
+    auto snapshot = [](ProgramNode *root) {
+        std::ostringstream output;
+        std::streambuf *previous = std::cout.rdbuf(output.rdbuf());
+
+        ASTPrinter printer(false);
+        root->accept(&printer);
+
+        std::cout.rdbuf(previous);
+        return output.str();
+    };
+
+    while (true)
+    {
+        const std::string before = snapshot(vyoma_ast_root);
+
+        propagation.run(vyoma_ast_root);
+        optimizer.run(vyoma_ast_root);
+
+        if (snapshot(vyoma_ast_root) == before)
+            break;
+    }
+}
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --check] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
         return 2;
     }
 
     DriverMode mode = DriverMode::Check; // Default mode
     const char *filepath = nullptr;
+    bool no_ast_opt = false;
 
     for (int i = 1; i < argc; ++i)
     {
         std::string arg = argv[i];
-        if (arg == "--dump-tokens") {
+        if (arg == "--dump-tokens")
+        {
             mode = DriverMode::DumpTokens;
-        } else if (arg == "--parse") {
+        }
+        else if (arg == "--parse")
+        {
             mode = DriverMode::ParseOnly;
-        } else if (arg == "--dump-ast") {
+        }
+        else if (arg == "--dump-ast")
+        {
             mode = DriverMode::DumpAST;
-        } else if (arg == "--dump-typed-ast") {
+        }
+        else if (arg == "--dump-typed-ast")
+        {
             mode = DriverMode::DumpTypedAST;
-        } else if (arg == "--check") {
+        }
+        else if (arg == "--dump-optimized-ast")
+        {
+            mode = DriverMode::DumpOptimizedAST;
+        }
+        else if (arg == "--dump-constant-propagated-ast")
+        {
+            mode = DriverMode::DumpConstantPropagatedAST;
+        }
+        else if (arg == "--dump-combined-optimized-ast")
+        {
+            mode = DriverMode::DumpCombinedOptimizedAST;
+        }
+        else if (arg == "--no-ast-opt")
+        {
+            no_ast_opt = true;
+        }
+        else if (arg == "--check")
+        {
             mode = DriverMode::Check;
-        } else if (arg[0] == '-') {
+        }
+        else if (arg[0] == '-')
+        {
             std::fprintf(stderr, "error: unknown flag '%s'\n", argv[i]);
-            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --check] <file.vy>\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
             return 2;
-        } else {
+        }
+        else
+        {
             filepath = argv[i];
         }
     }
@@ -181,9 +250,48 @@ int main(int argc, char **argv)
         vyoma_ast_root = nullptr;
         return 1;
     }
+    if (mode == DriverMode::DumpConstantPropagatedAST)
+    {
+        vyoma::semantic::ConstantPropagation propagation;
+        propagation.run(vyoma_ast_root);
+
+        ASTPrinter printer(false);
+        vyoma_ast_root->accept(&printer);
+
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    if (mode == DriverMode::DumpCombinedOptimizedAST)
+    {
+        optimize_ast(vyoma_ast_root);
+
+        ASTPrinter printer(false);
+        vyoma_ast_root->accept(&printer);
+
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    if (mode == DriverMode::DumpOptimizedAST)
+    {
+        vyoma::semantic::ASTOptimizer optimizer;
+        optimizer.run(vyoma_ast_root);
+
+        ASTPrinter printer(false);
+        vyoma_ast_root->accept(&printer);
+
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
 
     if (mode == DriverMode::DumpTypedAST)
     {
+        if (!no_ast_opt)
+            optimize_ast(vyoma_ast_root);
         ASTPrinter printer(true);
         vyoma_ast_root->accept(&printer);
         delete vyoma_ast_root;

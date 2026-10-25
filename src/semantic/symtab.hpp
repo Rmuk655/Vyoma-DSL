@@ -28,6 +28,7 @@ struct Symbol {
     bool is_pure = true;
     bool is_global = false;
     bool is_reduction = false;
+    std::uint32_t axis_deps = 0;  // O1g: sweep axes this local depends on
     std::vector<std::string> parameter_names;
     std::vector<const Type*> parameter_types;
 };

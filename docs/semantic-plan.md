@@ -43,9 +43,9 @@ The following remain deliberately deferred under the plan cut list:
 |---|---|
 | AST, parser actions, source positions, `--dump-ast` | Implemented; AST golden suite is present |
 | `--check`: diagnostics, types, scopes, visitor, domain schema | Implemented; semantic checker and regression fixtures are present |
-| Semantic fixtures | 26 failing-input fixtures + 10 passing-input fixtures; execution on the latest commit is still required |
+| Semantic fixtures | 30 failing-input fixtures + 10 passing-input fixtures (S-F4 `cross` frame mismatch, S-F7 `CartesianState` frame, `print()` arity added 2026-10-26); all pass on the current tree (`tests/run_semantic_tests.sh`) |
 | Constant/purity/read-only/sweep-dependency annotations | Produced by the semantic annotation pass; independent typed-AST differential tests remain deferred |
-| Optimization 1 and a typed-AST dump interface | Not yet verified as complete; consult the optimization plan before treating them as done |
+| Optimization 1 and a typed-AST dump interface | Implemented in `src/semantic/ast_optimizer.hpp` and `constant_propagation.hpp`: constant folding, constant propagation, algebraic simplification, dead-code removal (O1a to O1d), Keplerian eccentricity-class hints (O1i), static bounds-check marking for literal arrays and named never-mutated arrays (O1j). `--dump-typed-ast` prints the optimized tree with `[no-bounds-check]` / `[ecc-class=N]` hints; `--no-ast-opt` prints the unoptimized tree. Covered by `tests/run_optimized_ast_tests.sh` (part of `make test` and the CMake `test` target), ASan/UBSan clean. Program-output differential tests wait for code generation |
 
 **Resolved in source and represented by regression fixtures.** Rejection of `Void` variables; constant division-by-zero diagnostics for `/`; calendar-aware `Epoch` validation (including leap years); `TimeGrid` boundary checks; suppression of duplicate expression diagnostics during the flow pass; matrix literal element-type checks; and the previously implemented core type, scope, sweep, array, frame, and domain-constructor checks.
 
@@ -274,7 +274,7 @@ The tree is annotated and cleaned **before** MLIR generation. Passes run after a
 | **O1i** | Constant orbit hints | If a `Keplerian(...)` call has constant arguments (after O1a/O1b), attach `e` class (`0`, `<0.1`, ...) to the node | Kepler specialisation (`optimization-plan.md` O5) | Expressions | Nov 3 |
 | **O1j** | Static bounds-check elimination | Constant indices into arrays/constellations of known size: mark `NO_BOUNDS_CHECK` | Fewer branches | Expressions | Tier 2 |
 
-The tree after these passes is the **optimized AST**; `--dump-typed-ast` prints it with types, constants and flags, so each optimization can be demonstrated before and after (`--no-ast-opt` disables O1b to O1j for benchmarking).
+The tree after these passes is the **optimized AST**; `--dump-typed-ast` prints it with types and optimization hints, so each optimization can be demonstrated before and after (`--no-ast-opt` disables O1b to O1j for benchmarking).
 
 Legality is straightforward because each pass is local and checked by differential tests (output with and without AST optimization must be identical).
 

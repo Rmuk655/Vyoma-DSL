@@ -42,10 +42,16 @@ private:
     }
 
     std::string typed_suffix(const ExprNode* node) const {
-        if (typed && node->semantic_type) {
-            return " : " + node->semantic_type->to_string();
-        }
-        return "";
+        std::string out;
+        if (typed && node->semantic_type)
+            out += " : " + node->semantic_type->to_string();
+        if (typed && node->no_bounds_check)
+            out += " [no-bounds-check]";
+        if (typed && node->orbit_eccentricity_class >= 0)
+            out += " [ecc-class=" + std::to_string(node->orbit_eccentricity_class) + "]";
+        if (typed && node->dependencies != 0)
+            out += " [deps=" + std::to_string(node->dependencies) + "]";
+        return out;
     }
 
     static const char* assignment_name(AssignOp op) {
@@ -129,7 +135,8 @@ public:
     }
 
     void visit(SweepStmtNode* node) override {
-        print_header("Sweep " + std::to_string(node->line) + ":" + std::to_string(node->col));
+        print_header("Sweep " + std::to_string(node->line) + ":" + std::to_string(node->col) +
+                     (typed ? (node->parallel_safe ? " [parallel-safe]" : " [ordered]") : ""));
         std::vector<std::function<void()>> children;
 
         for (auto axis : node->iteration_axes) {

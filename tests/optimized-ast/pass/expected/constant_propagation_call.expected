@@ -1,0 +1,62 @@
+Program
+|   |-- VarDecl 'orbit' 1:1
+|   |   |-- Type 'Orbit' 1:1
+|   |   `-- FunctionCall 1:15
+|   |       |-- Ident 'Keplerian' 1:15
+|   |       |-- Literal '7000.0km' <Distance> 1:28
+|   |       |-- Literal '0.001' <Double> 1:41
+|   |       |-- Literal '0.0deg' <Angle> 1:51
+|   |       |-- Literal '0.0deg' <Angle> 1:65
+|   |       |-- Literal '0.0deg' <Angle> 1:79
+|   |       `-- Literal '0.0deg' <Angle> 1:91
+|   |-- VarDecl 'sat' 2:1
+|   |   |-- Type 'Satellite' 2:1
+|   |   `-- StructInit 2:17
+|   |       |-- Type 'Satellite' 2:17
+|   |       |-- Field 'orbit'
+|   |       |   `-- Ident 'orbit' 2:36
+|   |       |-- Field 'label'
+|   |       |   `-- Literal 'sat' <String> 2:17
+|   |       |-- Field 'mass'
+|   |       |   `-- Literal '100.0' <Double> 2:17
+|   |       |-- Field 'drag_coefficient'
+|   |       |   `-- Literal '2.2' <Double> 2:17
+|   |       |-- Field 'primary_sensor'
+|   |       |   `-- Ident 'Sensor::None' 2:17
+|   |       `-- Field 'attitude'
+|   |           `-- Ident 'AttitudeLaw::NadirPointing' 2:17
+|   |-- VarDecl 'fleet' 3:1
+|   |   |-- Type 'Constellation' 3:1
+|   |   `-- ArrayLiteral 3:23
+|   |       `-- Ident 'sat' 3:24
+|   |-- VarDecl 'window' 4:1
+|   |   |-- Type 'TimeGrid' 4:1
+|   |   `-- TimeGrid 4:19
+|   |       |-- TypeConstructor 4:19
+|   |       |   |-- Type 'Epoch' 4:19
+|   |       |   `-- Literal '2026-01-01T00:00:00Z' <String> 4:25
+|   |       |-- TypeConstructor 4:52
+|   |       |   |-- Type 'Epoch' 4:52
+|   |       |   `-- Literal '2026-01-02T00:00:00Z' <String> 4:58
+|   |       `-- Literal '1.0hours' <Duration> 4:87
+|   |-- VarDecl 'threshold' 5:1
+|   |   |-- Type 'Double' 5:1
+|   |   `-- Literal '10.0' <Double> 5:20
+|   `-- Sweep 6:1
+|       |-- Axis 'item'
+|       |   `-- Ident 'fleet' 6:16
+|       |-- TemporalAxis 'epoch'
+|       |   `-- Ident 'window' 6:38
+|       `-- Block
+|           `-- When 7:5
+|               |-- BinaryExpr 9 7:43
+|               |   |-- MethodCall 'magnitude' 7:11
+|               |   |   `-- MethodCall 'position' 7:11
+|               |   |       |-- Ident 'sat' 7:11
+|               |   |       `-- Ident 'epoch' 7:24
+|               |   `-- Ident 'threshold' 7:45
+|               `-- Block
+|                   `-- ExprStmt 8:9
+|                       `-- FunctionCall 8:9
+|                           |-- Ident 'print' 8:9
+|                           `-- Ident 'threshold' 8:15

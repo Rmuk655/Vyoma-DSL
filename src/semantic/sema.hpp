@@ -135,6 +135,7 @@ private:
                             "redeclaration of variable '" + decl->var_name + "'");
             } else {
                 declared_vars_[decl] = sym;
+                decl->resolved_symbol = sym;
             }
         }
 
@@ -294,6 +295,8 @@ public:
                 if (!sym) {
                     diag_.error(node->line, node->col,
                                 "redeclaration of variable '" + node->var_name + "'");
+                } else {
+                    node->resolved_symbol = sym;
                 }
             }
         } else {
@@ -302,6 +305,8 @@ public:
             if (!sym) {
                 diag_.error(node->line, node->col,
                             "redeclaration of variable '" + node->var_name + "'");
+            } else {
+                node->resolved_symbol = sym;
             }
         }
     }
@@ -1139,6 +1144,11 @@ public:
         }
 
         if (func_name == "print") {
+            if (node->args.empty()) {
+                diag_.error(node->line, node->col, "print() requires at least one argument");
+                set_type(node, types_.void_type());
+                return;
+            }
             static const TypeKind printable[] = {
                 TypeKind::Int, TypeKind::Double, TypeKind::Boolean, TypeKind::String,
                 TypeKind::Distance, TypeKind::Angle, TypeKind::Duration, TypeKind::Epoch
@@ -1675,6 +1685,7 @@ public:
 class SemanticAnnotationPass : public ASTVisitor {
 private:
     std::uint32_t next_axis_ = 0;
+    std::vector<SweepStmtNode*> sweep_stack_;
     std::vector<std::unordered_map<std::string, std::uint32_t>> axis_scopes_;
 
     static void clear_constant(ExprNode* node) {
@@ -1708,6 +1719,7 @@ private:
         if (pure) node->flags |= ExprPure;
         else node->flags &= ~ExprPure;
         if (deps == 0) node->flags |= ExprParallelSafe;
+        else node->flags &= ~ExprParallelSafe;
     }
 
 public:
@@ -1721,6 +1733,8 @@ public:
 
     void visit(VarDeclNode* node) override {
         if (node->initializer) node->initializer->accept(this);
+        if (node->resolved_symbol && node->initializer)
+            node->resolved_symbol->axis_deps = dependencies(node->initializer);
     }
 
     void visit(AssignNode* node) override {
@@ -1728,6 +1742,10 @@ public:
         if (node->rvalue) node->rvalue->accept(this);
         if (auto id = dynamic_cast<IdentifierNode*>(node->lvalue)) {
             if (id->resolved_symbol) id->resolved_symbol->is_mutated = true;
+            if (!sweep_stack_.empty() && id->resolved_symbol && id->resolved_symbol->is_global)
+                sweep_stack_.back()->has_reduction = true;
+            else if (!sweep_stack_.empty() && id->resolved_symbol)
+                id->resolved_symbol->axis_deps = ~0u;  // reassigned local: depends on every axis
         }
         if (node->lvalue) node->lvalue->flags &= ~ExprPure;
     }
@@ -1743,11 +1761,18 @@ public:
         }
         if (node->temporal_axis) axes[node->temporal_axis->var_name] = next_axis_++;
         axis_scopes_.push_back(std::move(axes));
+        sweep_stack_.push_back(node);
         for (auto axis : node->iteration_axes) if (axis) axis->collection->accept(this);
         if (node->temporal_axis && node->temporal_axis->collection) {
             node->temporal_axis->collection->accept(this);
         }
         if (node->body) node->body->accept(this);
+        node->parallel_safe = !node->has_print;
+        sweep_stack_.pop_back();
+        if (!sweep_stack_.empty()) {
+            sweep_stack_.back()->has_print |= node->has_print;
+            sweep_stack_.back()->has_reduction |= node->has_reduction;
+        }
         axis_scopes_.pop_back();
     }
 
@@ -1785,6 +1810,7 @@ public:
             auto axis = it->find(node->name);
             if (axis != it->end() && axis->second < 32) deps |= (1u << axis->second);
         }
+        if (node->resolved_symbol) deps |= node->resolved_symbol->axis_deps;
         mark(node, true, deps);
         if (node->resolved_symbol && node->resolved_symbol->is_readonly) {
             node->flags |= ExprReadOnlyPath;
@@ -1809,7 +1835,7 @@ public:
             case BinOp::Add: value.value = left + right; break;
             case BinOp::Sub: value.value = left - right; break;
             case BinOp::Mul: value.value = left * right; break;
-            case BinOp::Div: if (right != 0.0) value.value = left / right; else return; break;
+            case BinOp::Div: if (right != 0.0) value.value = left / right; else { mark(node, pure, deps); return; } break;
             case BinOp::Eq: value.value = left == right; break;
             case BinOp::Neq: value.value = left != right; break;
             case BinOp::Lt: value.value = left < right; break;
@@ -1818,7 +1844,7 @@ public:
             case BinOp::Ge: value.value = left >= right; break;
             case BinOp::And: value.value = left != 0.0 && right != 0.0; break;
             case BinOp::Or: value.value = left != 0.0 || right != 0.0; break;
-            case BinOp::Mod: value.value = std::fmod(left, right); break;
+            case BinOp::Mod: if (right != 0.0) { value.value = std::fmod(left, right); } else { mark(node, pure, deps); return; } break;
             }
             set_constant(node, value);
         }
@@ -1867,30 +1893,30 @@ public:
     void visit(MethodCallNode* node) override {
         node->object->accept(this);
         std::uint32_t deps = dependencies(node->object);
-        bool pure = (node->object->flags & ExprPure) != 0;
+        bool pure = false; // Unknown methods may have side effects.
         for (auto arg : node->args) {
             if (!arg || !arg->value) continue;
             arg->value->accept(this);
             deps |= dependencies(arg->value);
-            pure = pure && (arg->value->flags & ExprPure);
         }
         mark(node, pure, deps);
     }
 
     void visit(FunctionCallNode* node) override {
         if (node->function) node->function->accept(this);
+        if (!sweep_stack_.empty()) {
+            auto fid = dynamic_cast<IdentifierNode*>(node->function);
+            if (fid && fid->name == "print") sweep_stack_.back()->has_print = true;
+        }
         std::uint32_t deps = dependencies(node->function);
-        bool pure = node->function && (node->function->flags & ExprPure);
+        // A call is impure by default. Marking arbitrary calls pure based only
+        // on their arguments is unsound; add verified pure-call summaries later.
         for (auto arg : node->args) {
             if (!arg || !arg->value) continue;
             arg->value->accept(this);
             deps |= dependencies(arg->value);
-            pure = pure && (arg->value->flags & ExprPure);
         }
-        if (auto id = dynamic_cast<IdentifierNode*>(node->function)) {
-            if (id->name == "print") pure = false;
-        }
-        mark(node, pure, deps);
+        mark(node, false, deps);
     }
 
     void visit(TypeConstructorNode* node) override {

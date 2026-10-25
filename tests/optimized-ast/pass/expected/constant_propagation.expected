@@ -1,0 +1,23 @@
+Program
+|   |-- VarDecl 'x' 1:1
+|   |   |-- Type 'Int' 1:1
+|   |   `-- Literal '10' <Int> 1:9
+|   |-- VarDecl 'y' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Ident 'x' 2:9
+|   |-- Assign '=' 3:1
+|   |   |-- Ident 'x' 3:1
+|   |   `-- Literal '20' <Int> 3:5
+|   |-- VarDecl 'z' 4:1
+|   |   |-- Type 'Int' 4:1
+|   |   `-- Ident 'x' 4:9
+|   |-- Block
+|   |   |-- VarDecl 'inner' 7:5
+|   |   |   |-- Type 'Int' 7:5
+|   |   |   `-- Literal '30' <Int> 7:17
+|   |   `-- VarDecl 'copy' 8:5
+|   |       |-- Type 'Int' 8:5
+|   |       `-- Literal '30' <Int> 8:16
+|   `-- VarDecl 'after' 11:1
+|       |-- Type 'Int' 11:1
+|       `-- Ident 'x' 11:13

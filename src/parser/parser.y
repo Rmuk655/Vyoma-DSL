@@ -64,6 +64,11 @@ static ExprNode* clone_lvalue(ExprNode* node){
     std::vector<SweepAxis*>* axis_list;
 }
 
+/* Free semantic values that bison discards (error recovery, aborted parse). Values consumed by a rule are owned by it. */
+%destructor { free($$); } <str_val>
+%destructor { delete $$; } <expr> <stmt> <type_node> <block> <arg> <field> <sweep_axis>
+%destructor { if ($$) { for (auto* p_ : *$$) delete p_; delete $$; } } <stmt_list> <expr_list> <arg_list> <field_list> <axis_list>
+
 /* Tokens carrying semantic text values from Lexer */
 %token <str_val> TOK_IDENT "identifier"
 %token <str_val> TOK_INT_LIT "integer literal"
@@ -281,8 +286,9 @@ sweep_stmt
         delete $3;
     }
     | TOK_KW_SWEEP TOK_LPAREN error TOK_RPAREN block {
-        yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT;
+        delete $5;  /* YYABORT does not reclaim this rule's symbols */
         $$ = nullptr;
+        yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT;
     }
     ;
 
@@ -302,9 +308,10 @@ when_stmt
     : TOK_KW_WHEN TOK_LPAREN expr TOK_RPAREN block { 
         $$ = new WhenStmtNode($3, $5, @1.first_line, @1.first_column);
     }
-    | TOK_KW_WHEN TOK_LPAREN error TOK_RPAREN block { 
-        yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT;
+    | TOK_KW_WHEN TOK_LPAREN error TOK_RPAREN block {
+        delete $5;  /* YYABORT does not reclaim this rule's symbols */
         $$ = nullptr;
+        yyerrok; if (vyoma_parse_errors >= MAX_ERRORS) YYABORT;
     }
     ;
 

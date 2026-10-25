@@ -1,0 +1,7 @@
+Program
+|   `-- Sweep 1:1
+|       |-- Axis 'i'
+|       |   `-- ArrayLiteral 1:13
+|       |       |-- Literal '1' <Int> 1:14
+|       |       `-- Literal '2' <Int> 1:17
+|       `-- Block
