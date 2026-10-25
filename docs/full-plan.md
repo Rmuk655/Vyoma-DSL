@@ -245,6 +245,58 @@ Workstreams are roles, not people: the team decides who takes each one in the fi
 
 ---
 
+## 7.1 Contingency: parallel execution if AST optimization slips (revision 2026-10-25)
+
+**Trigger:** AST Optimization 1 (S5) is not ready by Mon Oct 26. Do not block backend work on the optimized AST. Keep the Nov 3 goal as a *minimum end-to-end vertical slice*, and target the broader optimization set by Nov 7. This section makes the existing parallel strategy actionable; it does not claim that backend prerequisites are already working.
+
+### Work in parallel, against frozen contracts
+
+| Track | Owner(s) | Start now / work without waiting for AST O1 | Integration deliverable |
+|---|---|---|---|
+| A. AST O1 (S5) | Core, Expressions, Domain; Testing reviews | Implement and test the smallest useful set first: constant folding v0 and annotation correctness. Defer propagation/simplification extras if needed. Keep changes inside `src/opt/` and its public interface. | `optimize(typed AST) -> optimized typed AST`; documented annotation invariants and tests. |
+| B. MLIR toolchain + runtime (S0/S8/S9) | Toolchain | Confirm the same MLIR major version on the Linux filesystem; finish CMake/tool scripts, `vyoma-opt`, runtime entry point and print functions. Use hand-written MLIR until MLIRGen is ready. | A checked-in command/script that takes a small hand-written `.mlir` file through lowering, `mlir-translate`, clang and runtime to a working executable. |
+| C. Dialect + lowering (S6/S8) | Dialect | Freeze ODS operation names, types, operand/result conventions, memory layout and runtime-call ABI. Implement verification and lower each supported op independently of the AST. | Dialect tests plus hand-written IR that lowers successfully to LLVM dialect. |
+| D. Kernels + MLIR O2 (S7) | Kernels, with Expressions/Domain review | Implement domain kernels and Tier-1 passes against hand-written MLIR: sweep scheduling/hoisting, per-axis tabulation, elevation strength reduction. Do not wait for generated IR. | Pass tests and before/after IR; each pass has a legality note and a benchmark hook. |
+| E. MLIRGen (S6) | Core, Expressions, Domain | Build the AST visitor in separate statement/expression/domain regions. Initially emit only the supported vertical slice (scalars, arithmetic, print), then add arrays, domain ops, `sweep`/`when`. Compile against the frozen dialect API. | `.vy -> typed AST -> MLIR` for the vertical-slice example; later the whitepaper §3.1 program. |
+| F. Integration + tests | Testing + one reviewer from each track | Maintain one end-to-end smoke test and a Python/reference comparison. Keep frontend tests green; add backend golden tests from hand-written IR. | Reproducible clean-clone command and test log; record unsupported cases explicitly. |
+
+### Dependency graph: what blocks what
+
+```
+Toolchain/runtime ──> hand-written MLIR ──> lowering ──> LLVM IR ──> native binary
+        │                    │
+        │                    └──> MLIR O2 passes + pass tests/benchmarks
+        │
+Frozen dialect contract ─────┘
+        │
+Typed AST ──> AST O1 (in parallel) ──> MLIRGen ──> generated MLIR ──> same backend pipeline
+```
+
+Only the **MLIRGen-to-dialect boundary** needs the typed AST and its stable annotations. Backend teams should use hand-written MLIR to test their stages while AST O1 and MLIRGen are still in progress.
+
+### Integration checkpoints
+
+| When | Checkpoint / exit criterion |
+|---|---|
+| Oct 26 | Toolchain status confirmed; MLIR version and clean build documented; dialect/ABI contract frozen; one owner per track and no overlapping edits to shared files. |
+| Oct 27 | Semantic milestone: checker suite green; AST O1 v0 either integrated or explicitly cut to constant-folding/required annotations. Hand-written MLIR still runs independently. |
+| Oct 28–29 | MLIRGen scalar/arithmetic/print slice reaches the existing backend pipeline; one `.vy` program produces a native executable. |
+| Oct 30 | Whitepaper §3.1 end-to-end example is the priority. If it fails, stop adding features and fix the vertical slice. |
+| Oct 31–Nov 2 | Integration and regression freeze: end-to-end output matches the reference; run clean-clone tests; measure V0–V3 for MLIR O1–O4 where implemented. |
+| Nov 3 | Deliver the working supported subset and evidence. Do not claim unsupported language constructs or unmeasured speed-ups. |
+| Nov 4–7 | Add remaining O2 passes / broader language coverage, benchmarks, and robustness only after the core path is stable. |
+
+### Scope cuts if the schedule is slipping
+
+1. **Keep:** frontend semantic correctness; the minimal `.vy -> MLIR -> LLVM IR -> native executable` path; whitepaper §3.1 demo; runtime print; tests and honest limitations.
+2. **Keep if possible for the Nov 3 core:** MLIR O1–O4 (sweep scheduling/hoisting, orbit split, tabulation, strength reduction) with measured V0–V3 results, as required by the original plan.
+3. **Defer first:** AST propagation/simplification beyond constant folding, AST bounds-check elimination, MLIR O5–O8, OpenMP/tiling, extra domain constructs and nonessential polish. Follow §8 for the full cut order.
+4. Never make AST O1 a hard prerequisite for backend development; never merge untested dialect/API changes directly into the integration branch.
+
+**Daily coordination (Oct 26–Nov 3):** one 10-minute stand-up; each track posts (a) commit/PR, (b) exact command and test result, (c) blocker, (d) next integration contract. Integrate small PRs daily. Every shared API change must be announced before dependent tracks code against it.
+
+---
+
 ## 8. Cut list (in this order, if schedule slips)
 
 1. OpenMP / tiling / SoA layout (MLIR O8).
