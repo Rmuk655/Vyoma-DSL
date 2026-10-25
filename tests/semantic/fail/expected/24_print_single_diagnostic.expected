@@ -1,0 +1,2 @@
+2:1: error: print() does not support values of type 'Orbit'
+1 semantic error(s)

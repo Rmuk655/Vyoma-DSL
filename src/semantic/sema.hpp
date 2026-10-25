@@ -112,8 +112,14 @@ private:
         const int hour = std::stoi(match[4]);
         const int minute = std::stoi(match[5]);
         const int second = std::stoi(match[6]);
-        return month >= 1 && month <= 12 && day >= 1 && day <= 31 &&
-               hour <= 23 && minute <= 59 && second <= 59;
+        const int year = std::stoi(match[1]);
+        if (month < 1 || month > 12) return false;
+        const bool leap = year % 400 == 0 || (year % 4 == 0 && year % 100 != 0);
+        static const int days_in_month[] = {
+            31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+        };
+        const int max_day = month == 2 && leap ? 29 : days_in_month[month - 1];
+        return day <= max_day && hour <= 23 && minute <= 59 && second <= 59;
     }
 
     void declare_top_level(ProgramNode* node) {
@@ -262,6 +268,10 @@ public:
     void visit(VarDeclNode* node) override {
         if (phase_ == Phase::Flow) return;
         const Type* decl_type = resolve_type_node(node->type);
+        if (decl_type->kind == TypeKind::Void) {
+            diag_.error(node->line, node->col,
+                        "variables cannot have type 'Void'");
+        }
 
         if (node->initializer) {
             current_decl_var_name_ = node->var_name;
@@ -387,6 +397,7 @@ public:
     }
 
     void visit(ExprStmtNode* node) override {
+        if (phase_ == Phase::Flow) return;
         if (node->expr) {
             node->expr->accept(this);
         }
@@ -547,6 +558,15 @@ public:
         if (lt->is_error() || rt->is_error()) {
             set_type(node, types_.error_type());
             return;
+        }
+        if (node->op == BinOp::Div) {
+            double divisor = 0.0;
+            if (constant_value(node->right, divisor) && divisor == 0.0) {
+                diag_.error(node->line, node->col,
+                            "division by constant zero is not allowed");
+                set_type(node, types_.error_type());
+                return;
+            }
         }
 
         switch (node->op) {
@@ -1029,6 +1049,13 @@ public:
 
         // 4. Matrix methods on Array<Array<Double>>
         if (ot->kind == TypeKind::Array && ot->elem_type && ot->elem_type->kind == TypeKind::Array) {
+            if (!ot->elem_type->elem_type ||
+                ot->elem_type->elem_type->kind != TypeKind::Double) {
+                diag_.error(node->line, node->col,
+                            "matrix methods require Array<Array<Double>>");
+                set_type(node, types_.error_type());
+                return;
+            }
             std::size_t rows = 0, cols = 0;
             const bool known_shape = literal_matrix_shape(node->object, rows, cols);
             if (method == "transpose" || method == "inverse") {

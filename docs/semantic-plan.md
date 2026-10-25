@@ -8,6 +8,29 @@
 **Status note (2026-10-24):** see §0 for what exists on `comp-front-end` and what is left. Control flow and functions are out of the language (L20 confirmed).
 **Source of truth:** `Whitepaper.pdf` for semantics (§2.1 to §2.9), `docs/language-evolution.md` for decisions, `docs/parser-plan.md` for the grammar.
 
+## Current semantic milestone status
+
+The current frontend scope excludes user-defined functions and C-style control
+flow. Within the remaining scope, the following items are resolved and covered
+by semantic fixtures:
+
+- `Void` is rejected as a variable type; only expression results such as
+  `print(...)` may have type `Void`.
+- Literal division by zero is diagnosed during semantic checking.
+- `Epoch` literals use calendar-aware validation, including leap years.
+- Type diagnostics are emitted during the type pass only; the flow pass does
+  not repeat expression validation.
+- Literal matrix element types and known literal dimensions are checked.
+
+The following remain deliberately deferred under the plan cut list:
+
+- dimensions of runtime-shaped matrices;
+- orbit variant tracking when the constructor origin is not statically visible;
+- complete unit normalization and conversion to base units;
+- compile-time `Epoch` to J2000 folding;
+- independent typed-AST differential tests and optimization passes beyond the
+  annotation data needed by semantic checking.
+
 ---
 
 ## 0. Current state and what is left (2026-10-24, `origin/comp-front-end` at `b4a3666`)

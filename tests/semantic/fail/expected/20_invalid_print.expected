@@ -1,3 +1,2 @@
 2:1: error: print() does not support values of type 'Orbit'
-2:1: error: print() does not support values of type 'Orbit'
-2 semantic error(s)
+1 semantic error(s)
