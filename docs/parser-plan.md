@@ -1,8 +1,9 @@
 # Vyoma Parser Plan
 
 **Deadline:** Thu, Oct 15 (working parser + demo)
+**Update (2026-10-18):** this plan describes the validating parser delivered on Oct 15. Since then (Praneeth, `56f0097`, `ef8707c`, `c190716`) the language lost `if/else/while/for/break/continue/return` and function definitions (L20 in `language-evolution.md`), `sweep` gained a one-axis form (L21), and the parser builds an AST (I10). Sections 2 to 4 and decisions 1, 3, 7 and 13 below describe the old grammar and are kept as history. The current grammar is `src/parser/parser.y`; the status of the AST work is in `semantic-plan.md` §0.
 **Status (2026-10-15):** implemented. `bison -Wall` reports no conflicts (`%expect 0`), and `make test` passes 102 / 102 (20 lexer, 17 parser smoke, 65 parser requirement tests)
-**Tool:** bison with its default C skeleton (`yyparse`, `%union`), compiled as C++. The parser builds the AST described in `docs/semantic-plan.md`; semantic checking runs later over that tree. The historical no-AST decision 13 is superseded by I10. See decision 12.
+**Tool:** bison with its default C skeleton (`yyparse`, `%union`), compiled as C++. No AST: the parser only validates, and semantic checking is done later by actions plus a symbol table (decision 13). See decision 12
 **Source of truth:** the whitepaper (`Whitepaper.pdf`), plus the decisions in §9 below
 **Input:** the token stream from the flex lexer (`lexer-plan.md`)
 
@@ -138,9 +139,9 @@ rather than adding `%expect N`.
 
 ---
 
-## 4. Historical no-AST design (decision 13, superseded)
+## 4. No AST (decision 13)
 
-The original parser design built no tree. Its output was accept or reject, plus errors. Type, frame, unit and
+The parser builds no tree. Its output is accept or reject, plus errors. Type, frame, unit and
 name checking is done in the semantic phase by syntax-directed actions and a scoped symbol table,
 the same approach as the Tcl-to-C++ transpiler. That phase will add the `%union` for semantic
 values and the `%destructor`s. Until then the grammar rules have empty actions.
@@ -172,7 +173,7 @@ Rows 2 and 4 are needed now. Rows 1 and 3 only matter once the parser reads toke
 | `a to b` without `step` | | `syntax error, unexpected ;` |
 
 **Recovery:** `error` productions at statement level resynchronise on `;` and `}`.
-Use `%define parse.error verbose` for the "expecting ..." text. Stop after 50 errors (`MAX_ERRORS` in `parser.y`; checked by `tests/vyoma_parser_tests/fail/vy/34_error_cap_50.vy`).
+Use `%define parse.error verbose` for the "expecting ..." text. Stop after 50 errors (`MAX_ERRORS` in `parser.y`; checked by `tests/vyoma_parser_tests/fail/vy/27_error_cap_50.vy`).
 A lexical error counts too: if the lexer reported any, the driver exits non-zero even when the
 parse itself succeeded, and the semantic phase must not run.
 
@@ -239,7 +240,7 @@ Result (2026-10-15, ASan + UBSan + LeakSanitizer, all 102 inputs, `--parse` and 
 | 10 | Output from a sweep (`print`) | No keyword. `print(...)` is an ordinary call resolved as a built-in by the semantic phase | The whitepaper only has comments in the bodies; the parser needs nothing special |
 | 11 | `...` in whitepaper snippets | Stays a lexical error | It is placeholder text, not language syntax |
 | 12 | Bison skeleton (deviates from the original plan, decided 2026-10-12) | **C skeleton** (`yyparse`, `%union`, `%locations`, `yyerror(const char*)`), with the generated parser compiled as C++ | The lexer already works with the C skeleton (`yylloc`, global `vyoma_lval`). `%language "c++"` would change the `yylex` signature and the location type and force a lexer rewrite, with no gain for this grammar. The earlier "C++ mode" wording came from the whitepaper-phase plan |
-| 13 | AST (historical decision) | **No AST.** The parser validates only; the semantic phase uses grammar actions plus a scoped symbol table | Superseded by the AST decision recorded as I10. The current implementation builds an AST and checks it in a later semantic phase |
+| 13 | AST (dropped from the original plan) | **No AST.** The parser validates only; the semantic phase uses grammar actions plus a scoped symbol table, as in the Tcl-to-C++ transpiler | Not needed for the parser deliverable. Kept simple and consistent with what the team has already built. Functions used before definition and semantic errors after a syntax error must be handled in the semantic phase |
 
 ### Whitepaper inconsistencies that do not block the parser (for the semantic phase / manual)
 

@@ -134,7 +134,7 @@ Inside `orbit_eval` (and in `orbit_prep` for classification):
 * `canonicalize`, `cse`, `inline`, `symbol-dce`, `loop-invariant-code-motion` between and after the domain passes. These come free from MLIR.
 * The front end already folds unit literals to base units and constant expressions (semantic S-U7), so `arith.constant` operands appear directly; `canonicalize` handles the rest.
 * **Slot promotion:** with the AST, variables that are never reassigned are generated as SSA values (`semantic-plan.md` O1e), so sweep bodies already have clean data flow. Mutated variables are `memref.alloca` slots. A small `mem2reg-lite` (about 100 lines, Core writes it: forward stores to loads of the same slot within a region, remove slots whose address does not escape) simplifies those before the domain passes; LLVM's `mem2reg`/SROA does the rest after lowering. MLIR's own `mem2reg` is used instead if it supports `memref.alloca` in the installed version (check in week one). This is Tier 2: the Tier 1 passes do not depend on it.
-* **Bounds-check elimination:** `a[i]` inside `for (i = 0; i < n; i += 1)` is the common case; a small pattern recognises the loop shape and drops the check (Tier 2, cut first).
+* **Bounds-check elimination:** with no `for`/`while`, indices are constants or come from expressions; only a constant index into an array of known size can be proven in range (Tier 2, cut first; this is semantic pass O1j).
 
 ### O7. Cheap pre-filters and loop-invariant `when` (Tier 2; Kernels, optional)
 
@@ -144,7 +144,7 @@ Inside `orbit_eval` (and in `orbit_prep` for classification):
 ### O8. Parallel sweep, tiling, layout (Tier 3; only if Tier 1 and 2 are solid)
 
 * **Reduction rule (decision D6 of `semantic-plan.md`, needs Language Guru approval by Oct 19):** `x += expr;` / `x *= expr;` on a scalar `Int`/`Double` variable declared **outside** the sweep, and nowhere else outside (semantic S-S4 has this one exception). This is the only way a sweep can produce a result in parallel without ordered output, and it is exactly what coverage and access-count programs need (`Int hits = 0; ... when (...) { hits += 1; }`). `print` inside a sweep stays allowed but marks it **ordered**.
-* **Legality for parallel execution:** no `print`, no impure function call, only the above reductions, no writes to assets. The semantic phase already computes this (S-S3, S-S4 and the `pure` flag); the backend re-derives it from the IR and refuses to parallelise anything else.
+* **Legality for parallel execution:** no `print`, only the above reductions, no writes to assets. The semantic phase already computes this (S-S3, S-S4 and the `pure` flag); the backend re-derives it from the IR and refuses to parallelise anything else.
 * Lowering: outermost axis to `scf.parallel` with `scf.reduce`, then `convert-scf-to-openmp`, `convert-openmp-to-llvm`, linked with `-fopenmp`. Sums of `Double` reassociate (document; results differ in the last bits).
 * **Tiling:** `affine`-style tiling of the `(s, g)` pair for cache locality; only after benchmarking shows the inner loops are memory-bound (they should not be: after O2 the inner loop touches a few KB).
 * **SoA layout:** convert `memref<?x16xf64>` rows to column arrays (`16` separate `memref<?xf64>`); worthwhile only for vectorised inner loops over `s`. Whitepaper §4.4.
@@ -266,7 +266,7 @@ Types: `!vyoma.vec<F>` becomes `vector<3xf64>`; `!vyoma.orbit` becomes `vector<7
 | **Toolchain** (integrator) | Toolchain install, `vyoma-opt` tool and `--vyoma-pipeline`, driver, runtime C file, OpenMP linking, pass-statistics plumbing, build scripts |
 | **Dialect** (architect) | `Vyoma.td` (incl. `orbit_prep/eval`, `sin_elevation`), type converter, lowering patterns (§4.3), naive `SweepToLoops`, verifiers, layout header |
 | **Kernels** | Numeric kernels (§4.2), O1 sweep scheduling, O2 tabulation, O3 expansion, O4 strength reduction |
-| **Core** (from Oct 28) | O6: `mem2reg-lite`, standard pipeline wiring; AST dead-code elimination; MLIRGen for statements/functions |
+| **Core** (from Oct 28) | O6: `mem2reg-lite`, standard pipeline wiring; AST dead-code elimination; MLIRGen for statements |
 | **Expressions** (from Oct 28) | O5 Kepler specialisation (consumes AST hint O1i), AST constant propagation/simplification; MLIRGen for expressions |
 | **Domain** (from Oct 28) | O7 `when` hoisting, O8 parallel lowering, AST dependency/purity/reduction analyses (O1f to O1h), MLIRGen for domain constructs and `sweep`. The reduction rule itself is decision D6 in `semantic-plan.md` |
 | **Testing** (tester) | Benchmarks, reference implementation, differential/numeric/edge tests, speed-up table, demo script |

@@ -30,11 +30,11 @@ Legend: ✅ done and verified in the repo · 🟡 partly done · ❌ not started
    v
  tokens
    |  [S2] bison parser (validation only today)                 ✅ done
-   |  [S3] AST construction in the parser                       ❌ new work, Oct 17-19
+   |  [S3] AST construction in the parser                       ✅ on comp-front-end
    v
  AST
    |  [S4] semantic analysis: names, types, units, frames,
-   |       sweep/when rules (passes P1-P3)                      ❌ due Oct 27
+   |       sweep/when rules (passes P1-P3)                      🟡 due Oct 27
    v
  typed AST
    |  [S5] OPTIMIZATION 1 on the AST: constant folding and propagation,
@@ -72,19 +72,19 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 |---|---|
 | Whitepaper (language design, 20% of marks) | `Whitepaper.pdf`, submitted about Oct 1 |
 | **S1 Lexer** | `src/lexer/lexer.l` (253 lines), 20 lexer tests, units, error recovery, overflow check; demo `--dump-tokens` |
-| **S2 Parser (validating)** | `src/parser/parser.y` (367 lines), `%expect 0`, `bison -Wall` silent, error recovery with 50-error cap; `make test` 102/102 (20 lexer + 17 smoke + 65 requirement) |
+| **S2 Parser** | Validating parser delivered Oct 15 (`41a4864`, 102/102 tests). Since then the parser builds an AST (Praneeth `c190716`, Nehith, `Xen00n`); the AST parser builds, passes its suites and has `%expect 0` on `comp-front-end` (not on `main` yet). Control flow and functions were removed on Oct 18, restored briefly on Oct 23 and removed again on Oct 24 (L20 confirmed) |
 | Driver (lex, parse) | `src/driver/main.cpp`: `--dump-tokens`, `--parse` |
 | Build | `CMakeLists.txt` and fallback `Makefile` for flex/bison; `make test` and CMake `test` target; `Makefile.tests` |
-| Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, `run_ast_tests.sh`, `run_semantic_tests.sh`, expected files |
-| Decision log | `docs/language-evolution.md` (L1 to L19, W1 to W6, I1 to I10) |
-| Phase docs | `docs/lexer-plan.md`, `docs/parser-plan.md`, `docs/semantic-plan.md`, `CHANGELOG.md` (lexer, parser, AST, and semantic entries, LOC per member), `.mailmap` |
+| Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, `run_ast_tests.sh` (34 goldens), `run_semantic_tests.sh` (14 tests on `b4a3666`), expected files |
+| Decision log | `docs/language-evolution.md` (L1 to L22, W1 to W6, I1 to I11; L1/L3/L4/L7 changed Oct 18) |
+| Phase docs | `docs/lexer-plan.md`, `docs/parser-plan.md`, `CHANGELOG.md` (lexer and parser entries, LOC per member), `.mailmap` |
 
 ### 2.2 Partly done / needs a check
 
 | Item | State | Action |
 |---|---|---|
 | Parser deliverables (slides PDF, 2-min and 5-min videos) | The slides PDF `docs/Vyoma Parser Phase Slides.pdf` is untracked in git; a commit message from Oct 14 says "report, video pending"; the deadline (Oct 15) has passed | PM confirms what was submitted; commit the slides PDF if it should live in the repo |
-| `language-evolution.md` | Historical I7 and current I10 decisions are recorded | Keep historical decisions marked as superseded |
+| `language-evolution.md` | Section 3 uses id `I7` twice | Fix the ids (Core, Oct 18) |
 | Whitepaper §2.8 snippets | do not parse verbatim (`Bool`, `...`, `Quaternion`) | Known (K3); tests use substituted forms |
 | Plans for the remaining stages | written today: `semantic-plan.md`, `codegen-plan.md`, `optimization-plan.md`, this file. `semantic-plan.md` (first version) is pushed as commit `cbc06a7`; **this revision and the other three are not committed** | Review, then commit |
 
@@ -98,7 +98,7 @@ Everything from S3 (AST) onward: AST, semantic checker, AST optimizer, MLIR tool
 
 | Date | Deadline | Must exist |
 |---|---|---|
-| Mon Oct 19 (internal) | AST merged | 102/102 green; `--dump-ast` goldens; interfaces frozen: `ast.h`, MLIR conventions (`codegen-plan.md` §3) |
+| Mon Oct 19 (internal) | AST merged and building | all parser tests green after rewriting the 17 that used removed constructs; `--dump-ast` goldens; interfaces frozen: `ast.hpp`, MLIR conventions (`codegen-plan.md` §3) |
 | Wed Oct 21 (internal) | Backend slice T0 | hand-written `.mlir` with `print` goes to a running binary |
 | **Tue Oct 27** | **Semantic analysis** (30%) | checker for the rules in `semantic-plan.md` §4, constant folding v0, AST mutation/purity flags; slides PDF, 2-min design video, 5-min demo video, changelog with known bugs, LOC per member, code on GitHub |
 | **Tue Nov 3** | **Code generation + optimization** (25%) | Whitepaper §3.1 and §3.2 programs compiled and run end to end; AST optimization 1 (basic); MLIR optimization 2 (sweep hoisting, tabulation, strength reduction) with measured V0 to V3 speed-ups; same deliverables as above |
@@ -116,8 +116,8 @@ Marks: language design 20% (done), lexer 15% (done), parser 10% (done), semantic
 |---|---|---|---|---|---|
 | S1 | Lexer | text to tokens | `lexer-plan.md` | Oct 7 | ✅ |
 | S2 | Parser (validate) | tokens to accept/reject + `line:col` errors | `parser-plan.md` | Oct 15 | ✅ |
-| S3 | AST construction | tokens to AST; `--dump-ast`; 35 golden fixtures | `semantic-plan.md` Part 1 (§2) | Oct 19 | ✅ |
-| S4 | Semantic analysis | AST to typed AST + diagnostics | `semantic-plan.md` Part 2 (§3, §4) | Oct 27 | ❌ |
+| S3 | AST construction | tokens to AST; `--dump-ast`; 34 golden fixtures | `semantic-plan.md` Part 1 (§2) | Oct 19 | ✅ on branch `comp-front-end`, not yet on `main` |
+| S4 | Semantic analysis | AST to typed AST + diagnostics | `semantic-plan.md` Part 2 (§3, §4) | Oct 27 | 🟡 first checker on `comp-front-end`; gaps listed in `semantic-plan.md` §0 |
 | S5 | **Optimization 1** (AST) | typed AST to optimized typed AST | `semantic-plan.md` Part 3 (§5) | v0 Oct 27, full Nov 1 | ❌ |
 | S6 | MLIR generation | optimized AST to MLIR module (`vyoma` dialect + standard) | `codegen-plan.md` §3, §6 | Nov 1 | ❌ |
 | S7 | **Optimization 2** (MLIR) | MLIR to optimized MLIR | `optimization-plan.md` §2 | Tier 1 Nov 2, rest Nov 7 | ❌ |
@@ -167,8 +167,8 @@ Vyoma-DSL/
 ├── scripts/          build-backend.sh                                              ❌  [Toolchain]
 ├── tests/
 │   ├── lexer/  parser/  vyoma_parser_tests/  run_*_tests.sh                        ✅
-│   ├── ast/          --dump-ast goldens (35)                                      ✅  [Testing]
-│   ├── semantic/     pass/ fail/ expected/ run_semantic_tests.sh (14 initial)    🟡  [Testing]
+│   ├── ast/            --dump-ast goldens                                          ❌  [Testing]
+│   ├── semantic/       pass/ fail/ expected/  run_semantic_tests.sh (14)           🟡  [Testing]
 │   ├── backend/        hand-written .mlir + expected                               ❌  [Dialect, Kernels]
 │   ├── codegen/        pass/ mlir/ opt/ expected  run_codegen_tests.sh             ❌  [Testing, Toolchain]
 │   └── reference/      vyoma_ref.py  (independent numeric reference)               ❌  [Testing]
@@ -217,11 +217,11 @@ Workstreams are roles, not people: the team decides who takes each one in the fi
 
 | Date | Language / front end (Core, Expressions, Domain, Testing) | Backend (Toolchain, Dialect, Kernels) | Milestone |
 |---|---|---|---|
-| **Sat Oct 17** | Core drafts `ast.h`; Domain adds `position()` built-ins to the plan; Testing starts error catalog and AST goldens | `apt install` MLIR 21 (all three); Toy tutorial ch. 1 to 3 | Plans reviewed |
-| **Sun Oct 18** | `ast.h` frozen; Core: `%union`, printer; Expressions, Domain: grammar regions; Core and Expressions start `Type`/`Symbol`/`Scope`/`Diag` | CMake `VYOMA_BUILD_BACKEND`; draft `Vyoma.td`; Python reference for the kernels | |
-| **Mon Oct 19** | Core, Expressions, Domain finish grammar regions. **AST merged, 102/102 green.** Decisions D2 to D11 closed | Conventions frozen (`codegen-plan.md` §3); Dialect and Kernels agree the kernel interface | **AST milestone** |
+| **Sat Oct 17** | Core drafts `ast.hpp` (done: Praneeth landed it Oct 18); Domain adds `position()` built-ins to the plan; Testing starts error catalog and AST goldens | `apt install` MLIR 21 (all three); Toy tutorial ch. 1 to 3 | Plans reviewed |
+| **Sun Oct 18** | `ast.hpp` frozen; Core: fix the build, `Loc`, printer; Expressions, Domain: grammar regions; Core and Expressions start `Type`/`Symbol`/`Scope`/`Diag` | CMake `VYOMA_BUILD_BACKEND`; draft `Vyoma.td`; Python reference for the kernels | |
+| **Mon Oct 19** | Core, Expressions, Domain finish grammar regions. **AST merged, build fixed, parser tests green.** Decisions D2 to D12 closed | Conventions frozen (`codegen-plan.md` §3); Dialect and Kernels agree the kernel interface | **AST milestone** |
 | Tue Oct 20 | Semantic: P1, scopes, declarations, literals, arithmetic, attribute tables | `vyoma-opt` + runtime `main`/print; first hand-written `.mlir` lowers | |
-| **Wed Oct 21** | Assignment, control flow, functions, quantities, built-in registry | **T0: hand-written `.mlir` runs as a binary** | **Backend slice** |
+| **Wed Oct 21** | Assignment, `sweep`/`when` scopes, quantities, built-in registry | **T0: hand-written `.mlir` runs as a binary** | **Backend slice** |
 | Thu Oct 22 | Flow checks, `Range`/`Index`/`ArrayLit`, frames, `sweep`/`when` | Lower `station_position`, `frame_matrix`, `rotate`, `elevation`; V0 benchmark on hand-written sweep | |
 | Fri Oct 23 | Cascade review, mutation (O1e) and purity (O1f), constant folding v0 | Hoisting pass v1 on hand-written IR (V1 number) | |
 | **Sat Oct 24** | **Semantic integration day** | Naive `SweepToLoops`; strength-reduction prototype | |
