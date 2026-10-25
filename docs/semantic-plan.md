@@ -33,42 +33,30 @@ The following remain deliberately deferred under the plan cut list:
 
 ---
 
-## 0. Current state and what is left (2026-10-24, `origin/comp-front-end` at `b4a3666`)
+## 0. Current state and what is left (2026-10-25, `comp-front-end` at `b84a7fc`)
 
-**Where the code is.** The AST, `--dump-ast` and a first semantic checker are on the branch `comp-front-end`; `origin/main` is still at `c190716`. Merging the branch into `main` is part of finishing Part 1.
+**Source state.** The AST frontend and semantic checker are on `comp-front-end`. The latest semantic commit is `b84a7fc` (`fix(semantic): close diagnostic validation gaps`). This is a source/test-fixture review; the suite still needs to be run from a clean build before calling the milestone verified.
 
-**Language decision, closed (L20, Oct 24).** No `if`/`else`/`while`/`for`/`break`/`continue`/`return` and no function definitions; `sweep` also has the one-axis form `sweep (s in A) { }`. The brief restore on Oct 23 (`653d840`, `3a48365`) was reverted in `b4a3666`. Every rule below marked *retired* stays retired.
+**Language decision, closed (L20, Oct 24).** No `if`/`else`/`while`/`for`/`break`/`continue`/`return` and no function definitions; `sweep` also supports the one-axis form. Rules requiring those removed constructs remain out of scope.
 
-| Piece | State | Commits |
-|---|---|---|
-| AST (`src/parser/ast.hpp`, `visitor.hpp`), `line`/`col` on nodes, parser actions, `%expect 0`, no conflicts | done | Praneeth `c190716`, Nehith `c724995` `dbbf560`, `Xen00n` `653d840` |
-| `--dump-ast` (`src/driver/ast_printer.hpp`), 34 goldens (`tests/ast/`) | done | Nehith `070d94e`, Jeshwanth `b326149`, `Xen00n` |
-| `--check`: diagnostics (50-error cap, sorted), type system, scopes, visitor, domain schema (`src/semantic/*.hpp`, about 1,770 lines) | first version, works | Jeshwanth `f1b0ad1`..`f9a47e9`, Nehith `d965d7a`, `Xen00n` `3a48365` `b4a3666` |
-| `tests/semantic/` (`run_semantic_tests.sh`): 8 fail + 6 pass = 14 tests | started | `Xen00n` |
-| Optimization 1 (§5), `--dump-typed-ast`, constant values on nodes | not started | |
+| Piece | Current state |
+|---|---|
+| AST, parser actions, source positions, `--dump-ast` | Implemented; AST golden suite is present |
+| `--check`: diagnostics, types, scopes, visitor, domain schema | Implemented; semantic checker and regression fixtures are present |
+| Semantic fixtures | 26 failing-input fixtures + 10 passing-input fixtures; execution on the latest commit is still required |
+| Constant/purity/read-only/sweep-dependency annotations | Produced by the semantic annotation pass; independent typed-AST differential tests remain deferred |
+| Optimization 1 and a typed-AST dump interface | Not yet verified as complete; consult the optimization plan before treating them as done |
 
-**Verified rules (probed on `b4a3666`).** Names and scopes (S-N1, S-N2, use before declaration); assignment and initialiser types, `Int` to `Double` only (S-T1); `Epoch + Epoch`, `Distance` mixed with `Duration`, quantity times quantity (S-U2 to S-U4); frame mismatch and the `CartesianState` frame rule (S-F2, S-F7); vector methods and `elevation`/`has_line_of_sight` argument checks (S-F4, S-F6); missing mandatory field, unknown field, undeclared constructor (S-D1); `WalkerDelta` and `Keplerian` argument counts and names (S-D3, S-D5 partly); read-only writes to `Orbit`, `FOV`, `SpatialVector` and `.size` (S-D6); `when` outside `sweep` (S-S5); a write to a sweep axis variable (S-S2); `5 = 3;` (S-A1); array element and index types (S-T8, S-T9); mixed-type array literal.
+**Resolved in source and represented by regression fixtures.** Rejection of `Void` variables; constant division-by-zero diagnostics for `/`; calendar-aware `Epoch` validation (including leap years); `TimeGrid` boundary checks; suppression of duplicate expression diagnostics during the flow pass; matrix literal element-type checks; and the previously implemented core type, scope, sweep, array, frame, and domain-constructor checks.
 
-**Gaps found by probing, in priority order** (each needs a checker change, one failing test and one passing test; message wording in `docs/semantic-errors.md`):
+**Immediate verification checklist.**
 
-| # | Gap | Rule | Probe that is wrongly accepted | Why it matters |
-|---|---|---|---|---|
-| 1 | Writes to outer state inside a `sweep` | S-S3, S-S4 | `Int n = 0; sweep (s in f) { n = 3; }` and `sweep (s in f) { s.mass = 1.0; }` | viva-critical, and the legality condition for parallel execution. Allow only the reduction `n += e` / `n *= e` on an outer scalar (the parser desugars it to `n = n + e`) |
-| 2 | Constant range checks | S-D3 | `Keplerian(..., e: 1.5, ...)`, `Keplerian(a: -7000.0km, ...)` | viva-critical; needs constant folding of literal arguments (`cv`) |
-| 3 | `TimeGrid` constants | S-U5 | step `0.0s` or negative, `a` later than `b` | needs constant `Epoch` values (§5 O1a, v0) |
-| 4 | Invalid `Epoch("...")` string | S-D5 | `Epoch("not a date")` | parse `YYYY-MM-DDTHH:MM:SSZ` at compile time |
-| 5 | Division by a constant zero | S-U7 | `Int x = 5 / 0;` | cheap once constant folding exists |
-| 6 | `Void` | S-T5 | `Void v;` is accepted | `Void` only types `print`. Reject it as a variable type, or drop the keyword (lexer, `%token`, type rule) |
-| 7 | Remaining domain rules | S-D2 defaults, S-D4, S-D7 | spot-check each with one probe | defaults are semantic data only; do them last |
-| 8 | Typed AST output | §5 | none | `--dump-typed-ast` is the demo for optimization 1 |
+1. Run `cmake -S . -B build && cmake --build build -j2`, then `tests/run_semantic_tests.sh -b build/vyoma` and the other frontend suites (or `cmake --build build --target test`). Record actual results; do not infer a pass from the existence of expected-output files.
+2. Probe `Int x = 5 % 0;`. The current checker has an explicit constant-zero guard for `BinOp::Div`, while the `BinOp::Mod` branch only checks that both operands are `Int`. Since modulo by zero is undefined, add a matching diagnostic and regression fixture if confirmed against the language's intended semantics.
+3. Reconcile this section with the test results and the optimization/backend plans after the verification run.
 
-**Remaining test work.** The suite has 14 tests; the plan asks for one failing test per rule ID, named after the rule (`fail/S-S4_outer_write.vy`). Add at least the eight viva cases from §8 (four are missing: S-S3/S-S4, S-D3, S-U5, and `Void`), the three `sweep` shapes as passing tests, and the reduction as a passing test. Run the AST and semantic suites under ASan once.
+**Deliberately deferred under the current semantic cut list.** Runtime-shaped matrix dimension checks; orbit variant tracking when the constructor origin is not statically visible; complete unit normalization/conversion to base units; compile-time `Epoch`-to-J2000 folding; independent typed-AST differential tests; and optimization passes beyond semantic annotations. Function and C-style control-flow rules are excluded because those constructs are not in the current language.
 
-**Suggested order and dates (one or two people):** Sat Oct 25: gaps 1 and 2 with tests, and constant folding for literals (`cv`). Sun Oct 26: gaps 3 to 6, then the error catalog `docs/semantic-errors.md`. Mon Oct 27 (due): freeze at noon, clean-clone `make test`, ASan run, merge to `main`, record the demo. Cut order if time runs out: gap 7, gap 8, gap 5, gap 4.
-
-**Known leftovers** (check on the branch before assuming): 4 "useless precedence" warnings from `bison -Wall`; the printer shows binary operators as numbers; some nodes still print no position.
-
----
 
 ## 1. Why an AST (and what it changes)
 
