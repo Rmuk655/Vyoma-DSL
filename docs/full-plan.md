@@ -89,6 +89,8 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 
 ### 2.3 Not done
 
+**Status check 2026-10-26:** the backend has not started. `src/mlirgen`, `src/dialect`, `src/passes`, `src/lowering`, `src/mlirtool`, `runtime/`, `tests/backend`, `tests/codegen` and `bench/` do not exist on `main` or any remote branch, so T0 (due Oct 21) is still open. The MLIR/LLVM 21 toolchain (flex, bison, cmake, clang-21, `mlir-opt`, `mlir-translate`, `mlir-tblgen`, FileCheck, libomp) is installed on the Linux side; configure with `-DMLIR_DIR=/usr/lib/llvm-21/lib/cmake/mlir`. The dates in §7 for Oct 20 to Oct 25 were not met. The plan and deadlines (Nov 3, Nov 9, Nov 11) are unchanged; the §7.1 minimal vertical slice is the Nov 3 target.
+
 Frontend progress: AST construction and initial semantic checking are present; initial AST optimization passes and regression tests are recorded in `CHANGELOG.md`. Semantic coverage and remaining work are documented in `semantic-plan.md`. Backend implementation, MLIR toolchain, code generation, lowering, runtime, end-to-end tests, and benchmarks must be checked against the current repository before being marked complete. Tutorial, reference manual, final report, and final videos remain submission deliverables.
 
 ---
