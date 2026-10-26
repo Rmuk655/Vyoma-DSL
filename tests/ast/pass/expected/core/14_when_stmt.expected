@@ -1,0 +1,20 @@
+Program
+|   |-- When 2:1
+|   |   |-- Ident 'flag' 2:7
+|   |   `-- Block
+|   |       `-- ExprStmt 3:5
+|   |           `-- FunctionCall 3:5
+|   |               `-- Ident 'action' 3:5
+|   `-- When 6:1
+|       |-- BinaryExpr 9 6:9
+|       |   |-- Ident 'a' 6:7
+|       |   `-- Ident 'b' 6:11
+|       `-- Block
+|           `-- When 7:5
+|               |-- BinaryExpr 5 7:13
+|               |   |-- Ident 'c' 7:11
+|               |   `-- Ident 'd' 7:16
+|               `-- Block
+|                   `-- ExprStmt 8:9
+|                       `-- FunctionCall 8:9
+|                           `-- Ident 'inner' 8:9

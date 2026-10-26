@@ -1,0 +1,2 @@
+1:1: error: cannot initialize variable 'invalid' of type 'Distance' with value of type 'Int'
+1 semantic error(s)

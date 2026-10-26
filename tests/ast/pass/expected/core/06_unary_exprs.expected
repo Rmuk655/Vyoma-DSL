@@ -1,0 +1,19 @@
+Program
+|   |-- VarDecl 'neg' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- UnaryExpr 0 0:0
+|   |       `-- Ident 'x' 2:12
+|   |-- VarDecl 'notb' 3:1
+|   |   |-- Type 'Boolean' 3:1
+|   |   `-- UnaryExpr 1 0:0
+|   |       `-- Ident 'flag' 3:17
+|   |-- VarDecl 'double_neg' 4:1
+|   |   |-- Type 'Int' 4:1
+|   |   `-- UnaryExpr 0 0:0
+|   |       `-- UnaryExpr 0 0:0
+|   |           `-- Ident 'y' 4:21
+|   `-- VarDecl 'double_not' 5:1
+|       |-- Type 'Boolean' 5:1
+|       `-- UnaryExpr 1 0:0
+|           `-- UnaryExpr 1 0:0
+|               `-- Ident 'cond' 5:25

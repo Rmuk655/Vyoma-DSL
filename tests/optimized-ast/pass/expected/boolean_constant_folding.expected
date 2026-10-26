@@ -1,0 +1,13 @@
+Program
+|   |-- VarDecl 'a' 1:1
+|   |   |-- Type 'Boolean' 1:1
+|   |   `-- Literal 'false' <Bool> 1:18
+|   |-- VarDecl 'b' 2:1
+|   |   |-- Type 'Boolean' 2:1
+|   |   `-- Literal 'true' <Bool> 2:18
+|   |-- VarDecl 'c' 3:1
+|   |   |-- Type 'Boolean' 3:1
+|   |   `-- Literal 'false' <Bool> 3:18
+|   `-- VarDecl 'd' 4:1
+|       |-- Type 'Boolean' 4:1
+|       `-- Literal 'true' <Bool> 4:18

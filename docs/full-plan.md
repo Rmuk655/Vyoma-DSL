@@ -29,17 +29,16 @@ Legend: ✅ done and verified in the repo · 🟡 partly done · ❌ not started
    |  [S1] flex lexer                                           ✅ done
    v
  tokens
-   |  [S2] bison parser (validation only today)                 ✅ done
-   |  [S3] AST construction in the parser                       ❌ new work, Oct 17-19
+   |  [S2] bison parser + AST construction                       ✅ merged on main
    v
  AST
    |  [S4] semantic analysis: names, types, units, frames,
-   |       sweep/when rules (passes P1-P3)                      ❌ due Oct 27
+   |       sweep/when rules (passes P1-P3)                      🟡 initial checker; see semantic-plan.md
    v
  typed AST
    |  [S5] OPTIMIZATION 1 on the AST: constant folding and propagation,
    |       simplification, dead code, mutation/purity, sweep dependency
-   |       analysis                                             ❌ v0 Oct 27, full Nov 1
+   |       analysis                                             ✅ initial passes and regression tests; see CHANGELOG.md
    v
  optimized typed AST
    |  [S6] MLIR generation (tree walk, OpBuilder) into the
@@ -72,11 +71,11 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 |---|---|
 | Whitepaper (language design, 20% of marks) | `Whitepaper.pdf`, submitted about Oct 1 |
 | **S1 Lexer** | `src/lexer/lexer.l` (253 lines), 20 lexer tests, units, error recovery, overflow check; demo `--dump-tokens` |
-| **S2 Parser (validating)** | `src/parser/parser.y` (367 lines), `%expect 0`, `bison -Wall` silent, error recovery with 50-error cap; `make test` 102/102 (20 lexer + 17 smoke + 65 requirement) |
+| **S2 Parser** | Validating parser delivered Oct 15 (`41a4864`, 102/102 tests). Since then the parser builds an AST (Praneeth `c190716`, Nehith, `Xen00n`); the AST parser is merged on `main` and builds the AST; see the current parser and AST tests. Control flow and functions were removed on Oct 18, restored briefly on Oct 23 and removed again on Oct 24 (L20 confirmed) |
 | Driver (lex, parse) | `src/driver/main.cpp`: `--dump-tokens`, `--parse` |
 | Build | `CMakeLists.txt` and fallback `Makefile` for flex/bison; `make test` and CMake `test` target; `Makefile.tests` |
-| Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, expected files |
-| Decision log | `docs/language-evolution.md` (L1 to L19, W1 to W6, I1 to I9) |
+| Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, `run_ast_tests.sh` (34 goldens), `run_semantic_tests.sh` (40 tests), `run_optimized_ast_tests.sh` (29 tests), expected files |
+| Decision log | `docs/language-evolution.md` (L1 to L22, W1 to W6, I1 to I11; L1/L3/L4/L7 changed Oct 18) |
 | Phase docs | `docs/lexer-plan.md`, `docs/parser-plan.md`, `CHANGELOG.md` (lexer and parser entries, LOC per member), `.mailmap` |
 
 ### 2.2 Partly done / needs a check
@@ -90,7 +89,7 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 
 ### 2.3 Not done
 
-Everything from S3 (AST) onward: AST, semantic checker, AST optimizer, MLIR toolchain (**MLIR is not installed**; `~/llvm-main` is clang-only X86 and must not be rebuilt for this), dialect, MLIR generation, MLIR optimizations, lowering, runtime, end-to-end tests, benchmarks, tutorial, reference manual, final report, final videos.
+Frontend progress: AST construction and initial semantic checking are present; initial AST optimization passes and regression tests are recorded in `CHANGELOG.md`. Semantic coverage and remaining work are documented in `semantic-plan.md`. Backend implementation, MLIR toolchain, code generation, lowering, runtime, end-to-end tests, and benchmarks must be checked against the current repository before being marked complete. Tutorial, reference manual, final report, and final videos remain submission deliverables.
 
 ---
 
@@ -98,7 +97,7 @@ Everything from S3 (AST) onward: AST, semantic checker, AST optimizer, MLIR tool
 
 | Date | Deadline | Must exist |
 |---|---|---|
-| Mon Oct 19 (internal) | AST merged | 102/102 green; `--dump-ast` goldens; interfaces frozen: `ast.h`, MLIR conventions (`codegen-plan.md` §3) |
+| Mon Oct 19 (internal) | AST merged and building | all parser tests green after rewriting the 17 that used removed constructs; `--dump-ast` goldens; interfaces frozen: `ast.hpp`, MLIR conventions (`codegen-plan.md` §3) |
 | Wed Oct 21 (internal) | Backend slice T0 | hand-written `.mlir` with `print` goes to a running binary |
 | **Tue Oct 27** | **Semantic analysis** (30%) | checker for the rules in `semantic-plan.md` §4, constant folding v0, AST mutation/purity flags; slides PDF, 2-min design video, 5-min demo video, changelog with known bugs, LOC per member, code on GitHub |
 | **Tue Nov 3** | **Code generation + optimization** (25%) | Whitepaper §3.1 and §3.2 programs compiled and run end to end; AST optimization 1 (basic); MLIR optimization 2 (sweep hoisting, tabulation, strength reduction) with measured V0 to V3 speed-ups; same deliverables as above |
@@ -116,9 +115,9 @@ Marks: language design 20% (done), lexer 15% (done), parser 10% (done), semantic
 |---|---|---|---|---|---|
 | S1 | Lexer | text to tokens | `lexer-plan.md` | Oct 7 | ✅ |
 | S2 | Parser (validate) | tokens to accept/reject + `line:col` errors | `parser-plan.md` | Oct 15 | ✅ |
-| S3 | AST construction | tokens to AST; `--dump-ast` | `semantic-plan.md` Part 1 (§2) | Oct 19 | ❌ |
-| S4 | Semantic analysis | AST to typed AST + diagnostics | `semantic-plan.md` Part 2 (§3, §4) | Oct 27 | ❌ |
-| S5 | **Optimization 1** (AST) | typed AST to optimized typed AST | `semantic-plan.md` Part 3 (§5) | v0 Oct 27, full Nov 1 | ❌ |
+| S3 | AST construction | tokens to AST; `--dump-ast`; golden fixtures | `semantic-plan.md` Part 1 (§2) | Oct 19 | ✅ merged on `main` |
+| S4 | Semantic analysis | AST to typed AST + diagnostics | `semantic-plan.md` Part 2 (§3, §4) | Oct 27 | ✅ Semantic checker and regression fixtures implemented; 40/40 semantic tests passed. See `semantic-plan.md` §0 for explicitly deferred scope |
+| S5 | **Optimization 1** (AST) | typed AST to optimized typed AST | `semantic-plan.md` Part 3 (§5) | v0 Oct 27, full Nov 1 | ✅ Initial AST optimization passes and annotation logic implemented; optimized-AST regression tests passed. Program-output differential testing awaits codegen |
 | S6 | MLIR generation | optimized AST to MLIR module (`vyoma` dialect + standard) | `codegen-plan.md` §3, §6 | Nov 1 | ❌ |
 | S7 | **Optimization 2** (MLIR) | MLIR to optimized MLIR | `optimization-plan.md` §2 | Tier 1 Nov 2, rest Nov 7 | ❌ |
 | S8 | Lowering to LLVM dialect | MLIR to `llvm` dialect | `optimization-plan.md` §4 | Nov 1 | ❌ |
@@ -168,7 +167,7 @@ Vyoma-DSL/
 ├── tests/
 │   ├── lexer/  parser/  vyoma_parser_tests/  run_*_tests.sh                        ✅
 │   ├── ast/            --dump-ast goldens                                          ❌  [Testing]
-│   ├── semantic/       pass/ fail/ expected/  run_semantic_tests.sh                ❌  [Testing]
+│   ├── semantic/       pass/ fail/ expected/  run_semantic_tests.sh (14)           🟡  [Testing]
 │   ├── backend/        hand-written .mlir + expected                               ❌  [Dialect, Kernels]
 │   ├── codegen/        pass/ mlir/ opt/ expected  run_codegen_tests.sh             ❌  [Testing, Toolchain]
 │   └── reference/      vyoma_ref.py  (independent numeric reference)               ❌  [Testing]
@@ -217,11 +216,11 @@ Workstreams are roles, not people: the team decides who takes each one in the fi
 
 | Date | Language / front end (Core, Expressions, Domain, Testing) | Backend (Toolchain, Dialect, Kernels) | Milestone |
 |---|---|---|---|
-| **Sat Oct 17** | Core drafts `ast.h`; Domain adds `position()` built-ins to the plan; Testing starts error catalog and AST goldens | `apt install` MLIR 21 (all three); Toy tutorial ch. 1 to 3 | Plans reviewed |
-| **Sun Oct 18** | `ast.h` frozen; Core: `%union`, printer; Expressions, Domain: grammar regions; Core and Expressions start `Type`/`Symbol`/`Scope`/`Diag` | CMake `VYOMA_BUILD_BACKEND`; draft `Vyoma.td`; Python reference for the kernels | |
-| **Mon Oct 19** | Core, Expressions, Domain finish grammar regions. **AST merged, 102/102 green.** Decisions D2 to D11 closed | Conventions frozen (`codegen-plan.md` §3); Dialect and Kernels agree the kernel interface | **AST milestone** |
+| **Sat Oct 17** | Core drafts `ast.hpp` (done: Praneeth landed it Oct 18); Domain adds `position()` built-ins to the plan; Testing starts error catalog and AST goldens | `apt install` MLIR 21 (all three); Toy tutorial ch. 1 to 3 | Plans reviewed |
+| **Sun Oct 18** | `ast.hpp` frozen; Core: fix the build, `Loc`, printer; Expressions, Domain: grammar regions; Core and Expressions start `Type`/`Symbol`/`Scope`/`Diag` | CMake `VYOMA_BUILD_BACKEND`; draft `Vyoma.td`; Python reference for the kernels | |
+| **Mon Oct 19** | Core, Expressions, Domain finish grammar regions. **AST merged, build fixed, parser tests green.** Decisions D2 to D12 closed | Conventions frozen (`codegen-plan.md` §3); Dialect and Kernels agree the kernel interface | **AST milestone** |
 | Tue Oct 20 | Semantic: P1, scopes, declarations, literals, arithmetic, attribute tables | `vyoma-opt` + runtime `main`/print; first hand-written `.mlir` lowers | |
-| **Wed Oct 21** | Assignment, control flow, functions, quantities, built-in registry | **T0: hand-written `.mlir` runs as a binary** | **Backend slice** |
+| **Wed Oct 21** | Assignment, `sweep`/`when` scopes, quantities, built-in registry | **T0: hand-written `.mlir` runs as a binary** | **Backend slice** |
 | Thu Oct 22 | Flow checks, `Range`/`Index`/`ArrayLit`, frames, `sweep`/`when` | Lower `station_position`, `frame_matrix`, `rotate`, `elevation`; V0 benchmark on hand-written sweep | |
 | Fri Oct 23 | Cascade review, mutation (O1e) and purity (O1f), constant folding v0 | Hoisting pass v1 on hand-written IR (V1 number) | |
 | **Sat Oct 24** | **Semantic integration day** | Naive `SweepToLoops`; strength-reduction prototype | |
@@ -242,6 +241,58 @@ Workstreams are roles, not people: the team decides who takes each one in the fi
 | **Wed Nov 11** | **SUBMIT FINAL** (strict) | | **Deadline 3** |
 
 **Slack:** zero between Oct 27 and Nov 3 for the main path, which is why the backend starts today and the cut list in §8 exists.
+
+---
+
+## 7.1 Contingency: parallel execution if AST optimization slips (revision 2026-10-25)
+
+**Trigger:** AST Optimization 1 (S5) is not ready by Mon Oct 26. Do not block backend work on the optimized AST. Keep the Nov 3 goal as a *minimum end-to-end vertical slice*, and target the broader optimization set by Nov 7. This section makes the existing parallel strategy actionable; it does not claim that backend prerequisites are already working.
+
+### Work in parallel, against frozen contracts
+
+| Track | Owner(s) | Start now / work without waiting for AST O1 | Integration deliverable |
+|---|---|---|---|
+| A. AST O1 (S5) | Core, Expressions, Domain; Testing reviews | Implement and test the smallest useful set first: constant folding v0 and annotation correctness. Defer propagation/simplification extras if needed. Keep changes inside `src/opt/` and its public interface. | `optimize(typed AST) -> optimized typed AST`; documented annotation invariants and tests. |
+| B. MLIR toolchain + runtime (S0/S8/S9) | Toolchain | Confirm the same MLIR major version on the Linux filesystem; finish CMake/tool scripts, `vyoma-opt`, runtime entry point and print functions. Use hand-written MLIR until MLIRGen is ready. | A checked-in command/script that takes a small hand-written `.mlir` file through lowering, `mlir-translate`, clang and runtime to a working executable. |
+| C. Dialect + lowering (S6/S8) | Dialect | Freeze ODS operation names, types, operand/result conventions, memory layout and runtime-call ABI. Implement verification and lower each supported op independently of the AST. | Dialect tests plus hand-written IR that lowers successfully to LLVM dialect. |
+| D. Kernels + MLIR O2 (S7) | Kernels, with Expressions/Domain review | Implement domain kernels and Tier-1 passes against hand-written MLIR: sweep scheduling/hoisting, per-axis tabulation, elevation strength reduction. Do not wait for generated IR. | Pass tests and before/after IR; each pass has a legality note and a benchmark hook. |
+| E. MLIRGen (S6) | Core, Expressions, Domain | Build the AST visitor in separate statement/expression/domain regions. Initially emit only the supported vertical slice (scalars, arithmetic, print), then add arrays, domain ops, `sweep`/`when`. Compile against the frozen dialect API. | `.vy -> typed AST -> MLIR` for the vertical-slice example; later the whitepaper §3.1 program. |
+| F. Integration + tests | Testing + one reviewer from each track | Maintain one end-to-end smoke test and a Python/reference comparison. Keep frontend tests green; add backend golden tests from hand-written IR. | Reproducible clean-clone command and test log; record unsupported cases explicitly. |
+
+### Dependency graph: what blocks what
+
+```
+Toolchain/runtime ──> hand-written MLIR ──> lowering ──> LLVM IR ──> native binary
+        │                    │
+        │                    └──> MLIR O2 passes + pass tests/benchmarks
+        │
+Frozen dialect contract ─────┘
+        │
+Typed AST ──> AST O1 (in parallel) ──> MLIRGen ──> generated MLIR ──> same backend pipeline
+```
+
+Only the **MLIRGen-to-dialect boundary** needs the typed AST and its stable annotations. Backend teams should use hand-written MLIR to test their stages while AST O1 and MLIRGen are still in progress.
+
+### Integration checkpoints
+
+| When | Checkpoint / exit criterion |
+|---|---|
+| Oct 26 | Toolchain status confirmed; MLIR version and clean build documented; dialect/ABI contract frozen; one owner per track and no overlapping edits to shared files. |
+| Oct 27 | Semantic milestone: checker suite green; AST O1 v0 either integrated or explicitly cut to constant-folding/required annotations. Hand-written MLIR still runs independently. |
+| Oct 28–29 | MLIRGen scalar/arithmetic/print slice reaches the existing backend pipeline; one `.vy` program produces a native executable. |
+| Oct 30 | Whitepaper §3.1 end-to-end example is the priority. If it fails, stop adding features and fix the vertical slice. |
+| Oct 31–Nov 2 | Integration and regression freeze: end-to-end output matches the reference; run clean-clone tests; measure V0–V3 for MLIR O1–O4 where implemented. |
+| Nov 3 | Deliver the working supported subset and evidence. Do not claim unsupported language constructs or unmeasured speed-ups. |
+| Nov 4–7 | Add remaining O2 passes / broader language coverage, benchmarks, and robustness only after the core path is stable. |
+
+### Scope cuts if the schedule is slipping
+
+1. **Keep:** frontend semantic correctness; the minimal `.vy -> MLIR -> LLVM IR -> native executable` path; whitepaper §3.1 demo; runtime print; tests and honest limitations.
+2. **Keep if possible for the Nov 3 core:** MLIR O1–O4 (sweep scheduling/hoisting, orbit split, tabulation, strength reduction) with measured V0–V3 results, as required by the original plan.
+3. **Defer first:** AST propagation/simplification beyond constant folding, AST bounds-check elimination, MLIR O5–O8, OpenMP/tiling, extra domain constructs and nonessential polish. Follow §8 for the full cut order.
+4. Never make AST O1 a hard prerequisite for backend development; never merge untested dialect/API changes directly into the integration branch.
+
+**Daily coordination (Oct 26–Nov 3):** one 10-minute stand-up; each track posts (a) commit/PR, (b) exact command and test result, (c) blocker, (d) next integration contract. Integrate small PRs daily. Every shared API change must be announced before dependent tracks code against it.
 
 ---
 

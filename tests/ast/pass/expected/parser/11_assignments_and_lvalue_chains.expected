@@ -1,0 +1,53 @@
+Program
+|   |-- VarDecl 'value' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Literal '1' <Int> 2:13
+|   |-- Assign '=' 3:1
+|   |   |-- Ident 'value' 3:1
+|   |   `-- BinaryExpr 0 3:15
+|   |       |-- Ident 'value' 3:9
+|   |       `-- Literal '1' <Int> 3:17
+|   |-- Assign '+=' 4:1
+|   |   |-- Ident 'value' 4:1
+|   |   `-- BinaryExpr 0 4:7
+|   |       |-- Ident 'value' 4:1
+|   |       `-- Literal '2' <Int> 4:10
+|   |-- Assign '-=' 5:1
+|   |   |-- Ident 'value' 5:1
+|   |   `-- BinaryExpr 1 5:7
+|   |       |-- Ident 'value' 5:1
+|   |       `-- Literal '1' <Int> 5:10
+|   |-- Assign '*=' 6:1
+|   |   |-- Ident 'value' 6:1
+|   |   `-- BinaryExpr 2 6:7
+|   |       |-- Ident 'value' 6:1
+|   |       `-- Literal '3' <Int> 6:10
+|   |-- Assign '/=' 7:1
+|   |   |-- Ident 'value' 7:1
+|   |   `-- BinaryExpr 3 7:7
+|   |       |-- Ident 'value' 7:1
+|   |       `-- Literal '2' <Int> 7:10
+|   |-- Assign '=' 8:1
+|   |   |-- AttributeAccess 'member' 8:1
+|   |   |   `-- Ident 'object' 8:1
+|   |   `-- Ident 'value' 8:17
+|   |-- Assign '=' 9:1
+|   |   |-- ArrayIndex 9:1
+|   |   |   |-- Ident 'items' 9:1
+|   |   |   `-- Literal '0' <Int> 9:7
+|   |   `-- Ident 'value' 9:12
+|   |-- Assign '=' 10:1
+|   |   |-- AttributeAccess 'member' 10:1
+|   |   |   `-- ArrayIndex 10:1
+|   |   |       |-- Ident 'items' 10:1
+|   |   |       `-- Literal '0' <Int> 10:7
+|   |   `-- Ident 'value' 10:19
+|   `-- Assign '+=' 11:1
+|       |-- AttributeAccess 'value' 11:1
+|       |   `-- AttributeAccess 'child' 11:1
+|       |       `-- Ident 'object' 11:1
+|       `-- BinaryExpr 0 11:20
+|           |-- AttributeAccess 'value' 11:1
+|           |   `-- AttributeAccess 'child' 11:1
+|           |       `-- Ident 'object' 11:1
+|           `-- Literal '1' <Int> 11:23

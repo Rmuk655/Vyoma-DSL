@@ -1,0 +1,43 @@
+Program
+|   |-- VarDecl 'count' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Literal '3' <Int> 2:13
+|   |-- VarDecl 'ratio' 3:1
+|   |   |-- Type 'Double' 3:1
+|   |   `-- Literal '1.25' <Double> 3:16
+|   |-- VarDecl 'enabled' 4:1
+|   |   |-- Type 'Boolean' 4:1
+|   |   `-- Literal 'true' <Bool> 4:19
+|   |-- VarDecl 'label' 5:1
+|   |   |-- Type 'String' 5:1
+|   |   `-- Literal 'parser test' <String> 5:16
+|   |-- VarDecl 'distance' 6:1
+|   |   `-- Type 'Distance' 6:1
+|   |-- VarDecl 'angle' 7:1
+|   |   `-- Type 'Angle' 7:1
+|   |-- VarDecl 'duration' 8:1
+|   |   `-- Type 'Duration' 8:1
+|   |-- VarDecl 'epoch' 9:1
+|   |   `-- Type 'Epoch' 9:1
+|   |-- VarDecl 'grid' 10:1
+|   |   `-- Type 'TimeGrid' 10:1
+|   |-- VarDecl 'frame' 11:1
+|   |   `-- Type 'Frame' 11:1
+|   |-- VarDecl 'orbit' 12:1
+|   |   `-- Type 'Orbit' 12:1
+|   |-- VarDecl 'field_of_view' 13:1
+|   |   `-- Type 'FOV' 13:1
+|   |-- VarDecl 'sensor' 14:1
+|   |   `-- Type 'Sensor' 14:1
+|   |-- VarDecl 'attitude' 15:1
+|   |   `-- Type 'AttitudeLaw' 15:1
+|   |-- VarDecl 'satellite' 16:1
+|   |   `-- Type 'Satellite' 16:1
+|   |-- VarDecl 'station' 17:1
+|   |   `-- Type 'GroundStation' 17:1
+|   |-- VarDecl 'target' 18:1
+|   |   `-- Type 'Target' 18:1
+|   |-- VarDecl 'constellation' 19:1
+|   |   `-- Type 'Constellation' 19:1
+|   `-- VarDecl 'network' 20:1
+|       `-- Type 'GroundNetwork' 20:1

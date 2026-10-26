@@ -4,30 +4,66 @@
 **Weight:** 30% of the grade, the largest single phase, and the main source of "USP" marks.
 **Team:** 3 implementers (Core, Expressions, Domain) + 1 tester (Testing) for this phase. The other three members start the MLIR backend in parallel (`full-plan.md`).
 **Revision (2026-10-17):** this plan supersedes the earlier "no AST, check inside grammar actions" design (decision I7). The parser will build an **AST**, and semantic analysis, AST optimization (optimization 1), MLIR generation and everything after it work on that tree. Reasons are in §1.
+**Revision (2026-10-18):** the language lost `if`/`else`/`while`/`for`/`return`/`break`/`continue` and **all function definitions** (Praneeth, 2026-10-18: "we don't need if else while for anywhere"; "removed all function definition constructs, out of scope for now"). Neither the whitepaper nor the grammar ever required them; they came from the C-style assumption L1 in the parser plan, which is now **withdrawn**. `sweep` also gained a one-axis form. A first AST parser (`src/parser/ast.hpp`, `parser.y`, commit `c190716`) has landed; §0 records what it does and does not do yet. Rules and passes below that depended on control flow or functions are marked *retired*.
+**Status note (2026-10-24):** see §0 for what exists on `comp-front-end` and what is left. Control flow and functions are out of the language (L20 confirmed).
 **Source of truth:** `Whitepaper.pdf` for semantics (§2.1 to §2.9), `docs/language-evolution.md` for decisions, `docs/parser-plan.md` for the grammar.
 
+## Current semantic milestone status
+
+The current frontend scope excludes user-defined functions and C-style control
+flow. Within the remaining scope, the following items are resolved and covered
+by semantic fixtures:
+
+- `Void` is rejected as a variable type; only expression results such as
+  `print(...)` may have type `Void`.
+- Literal division by zero is diagnosed during semantic checking.
+- `Epoch` literals use calendar-aware validation, including leap years.
+- Type diagnostics are emitted during the type pass only; the flow pass does
+  not repeat expression validation.
+- Literal matrix element types and known literal dimensions are checked.
+
+The following remain deliberately deferred under the plan cut list:
+
+- dimensions of runtime-shaped matrices;
+- orbit variant tracking when the constructor origin is not statically visible;
+- complete unit normalization and conversion to base units;
+- compile-time `Epoch` to J2000 folding;
+- independent typed-AST differential tests and optimization passes beyond the
+  annotation data needed by semantic checking.
+
 ---
 
-## 0. Current-state check (done before planning)
+## 0. Current state and what is left (2026-10-25, `comp-front-end` at `b84a7fc`)
 
-| Finding | Evidence | Consequence |
-|---|---|---|
-| The parser **builds no tree** | `parser.y` has no `%union`, no `%destructor`, no `$$` anywhere; actions exist only on `error` productions | The AST is **new work**, and it comes first (Part 1) |
-| Lexer already exposes values | `vyoma_lval` (`int_val`, `double_val`, `str_val`, `unit_val`) and `yylloc` (`first_line`, `first_column`) are set per token | Positions and literal values are available for node constructors |
-| Identifier/string text is lexer-owned | `str_val` points to `last_str`, freed on the next IDENT/STRING token (known issue K1) | Bison reads one lookahead token before an action runs, so the **lexer must hand each IDENT/STRING to the parser as its own copy** (`yylval.str = strdup(...)`), and the parser takes ownership |
-| Core `--dump-ast` flag was anticipated | `tests/run_parser_tests.sh`: "compare STDOUT (empty until --dump-ast exists)" | `--dump-ast` becomes the parser's golden-test mechanism |
-| 102 tests must stay green | `make test`: 20 lexer, 17 parser smoke, 65 parser requirement | AST construction must not change any accept/reject decision. Many of these tests use undeclared names on purpose (for example `sweep (item in items)`), so **semantic analysis must not run in `--parse` mode** |
-| Grammar is conflict-free | `%expect 0` | Building the AST needs no grammar changes except two small ones noted in §2.2 |
+**Source state.** The AST frontend and initial semantic checker are merged on `main`. The latest semantic commit is `b84a7fc` (`fix(semantic): close diagnostic validation gaps`). This is a source/test-fixture review; the suite still needs to be run from a clean build before calling the milestone verified.
 
----
+**Language decision, closed (L20, Oct 24).** No `if`/`else`/`while`/`for`/`break`/`continue`/`return` and no function definitions; `sweep` also supports the one-axis form. Rules requiring those removed constructs remain out of scope.
+
+| Piece | Current state |
+|---|---|
+| AST, parser actions, source positions, `--dump-ast` | Implemented; AST golden suite is present |
+| `--check`: diagnostics, types, scopes, visitor, domain schema | Implemented; semantic checker and regression fixtures are present |
+| Semantic fixtures | 30 failing-input fixtures + 10 passing-input fixtures (S-F4 `cross` frame mismatch, S-F7 `CartesianState` frame, `print()` arity added 2026-10-26); all pass on the current tree (`tests/run_semantic_tests.sh`) |
+| Constant/purity/read-only/sweep-dependency annotations | Produced by the semantic annotation pass; independent typed-AST differential tests remain deferred |
+| Optimization 1 and a typed-AST dump interface | Implemented in `src/semantic/ast_optimizer.hpp` and `constant_propagation.hpp`: constant folding, constant propagation, algebraic simplification, dead-code removal (O1a to O1d), Keplerian eccentricity-class hints (O1i), static bounds-check marking for literal arrays and named never-mutated arrays (O1j). `--dump-typed-ast` prints the optimized tree with `[no-bounds-check]` / `[ecc-class=N]` hints; `--no-ast-opt` prints the unoptimized tree. Covered by `tests/run_optimized_ast_tests.sh` (part of `make test` and the CMake `test` target), ASan/UBSan clean. Program-output differential tests wait for code generation |
+
+**Resolved in source and represented by regression fixtures.** Rejection of `Void` variables; constant division-by-zero diagnostics for `/`; calendar-aware `Epoch` validation (including leap years); `TimeGrid` boundary checks; suppression of duplicate expression diagnostics during the flow pass; matrix literal element-type checks; and the previously implemented core type, scope, sweep, array, frame, and domain-constructor checks.
+
+**Immediate verification checklist.**
+
+1. Run `cmake -S . -B build && cmake --build build -j2`, then `tests/run_semantic_tests.sh -b build/vyoma` and the other frontend suites (or `cmake --build build --target test`). Record actual results; do not infer a pass from the existence of expected-output files.
+2. Probe `Int x = 5 % 0;`. The current checker has an explicit constant-zero guard for `BinOp::Div`, while the `BinOp::Mod` branch only checks that both operands are `Int`. Since modulo by zero is undefined, add a matching diagnostic and regression fixture if confirmed against the language's intended semantics.
+3. Reconcile this section with the test results and the optimization/backend plans after the verification run.
+
+**Deliberately deferred under the current semantic cut list.** Runtime-shaped matrix dimension checks; orbit variant tracking when the constructor origin is not statically visible; complete unit normalization/conversion to base units; compile-time `Epoch`-to-J2000 folding; independent typed-AST differential tests; and optimization passes beyond semantic annotations. Function and C-style control-flow rules are excluded because those constructs are not in the current language.
+
 
 ## 1. Why an AST (and what it changes)
 
 The old no-AST design checked meaning inside grammar actions. With a tree:
 
 * **No mid-rule action hacks** (scope markers, empty nonterminals, `%expect 0` risks).
-* **Functions can be used before they are defined** (pass 1 collects signatures; removes decision D3).
-* **Short-circuit `&&`/`||`, `while` conditions and `for` steps are emitted correctly** (the old plan had to accept eager evaluation).
+* **Short-circuit `&&`/`||` is emitted correctly** (the old plan had to accept eager evaluation).
 * **Several independent passes** can run and be tested separately: parse, check, optimize, generate.
 * **Optimization 1** (AST-level) becomes possible: constant folding, constant propagation, dead-code elimination, analysis annotations for the backend.
 * **MLIR generation is a plain tree walk** (the pattern of the MLIR Toy tutorial's `MLIRGen`), which the team is already going to study.
@@ -41,19 +77,19 @@ Cost: about two days of extra work before the checker can start (Part 1). The sc
 
 ### 2.1 Node set
 
-C++ node classes, one file `include/vyoma/ast/ast.h` (+ `ast.cpp`). Every node has a `kind` tag and a `Loc {line, col}`.
+The node classes now exist in `src/parser/ast.hpp` (Praneeth, commit `ef8707c`; extended by Nehith and `Xen00n`; the function and control-flow nodes added on Oct 23 were removed again in `b4a3666`): plain C++ classes with a virtual destructor and public fields, one subclass per node, raw owning pointers. The table lists **what the file defines today**. The plan still wants a `kind` tag (for `switch` in the checker and MLIR generation; `dynamic_cast` works meanwhile) and a `Loc {line, col}` on every node.
 
 | Group | Nodes |
 |---|---|
-| Program | `Program { items }` |
-| Items | `FuncDef { ret: TypeRef, name, params: [Param], body: Block }`, `Param { type, name }` |
-| Statements | `Block`, `VarDecl { type, name, init? }`, `Assign { target: Expr, op, value }`, `ExprStmt`, `If { cond, then, else? }` (an `else if` is an `If` inside the else), `While`, `For { init?, cond?, step?, body }`, `Return { value? }`, `Break`, `Continue`, `Sweep { assets: [Axis], time: Axis, body }`, `When { cond, body }`, `Axis { var, source: Expr }` |
-| Expressions | `IntLit`, `DoubleLit`, `StringLit`, `BoolLit`, `UnitLit { value, unit }`, `Ident`, `Unary { op, e }`, `Binary { op, l, r }`, `Range { from, to, step }` (`a to b step c`), `Member { obj, name }`, `Index { obj, idx }`, `Call { callee, args: [Arg] }`, `Construct { type, args }` (`Epoch("...")`, `Array<Double>(100, 0.0)`), `BlockInit { type, fields: [Field] }`, `ArrayLit { elems }`, `Scoped { type, member }` (`Frame::ECI`), `Arg { name?, value }`, `Field { name, value }` |
-| Syntactic types | `TypeRef { kind, elem?, frame? }` (the `type` nonterminal: `Array<T>`, `SpatialVector<Frame::X>`, and every keyword type) |
+| Program | `ProgramNode { statements }` (no items: the program is a list of statements) |
+| Helper structs | `Argument { name, value }` (name empty when positional), `FieldInit { name, value }`, `SweepAxis { var_name, collection }` |
+| Statements | `BlockNode`, `VarDeclNode { type, var_name, initializer? }`, `AssignNode { lvalue, rvalue }` (compound `+= -= *= /=` are desugared by the parser into `x = x op e`), `ExprStmtNode`, `SweepStmtNode { iteration_axes, temporal_axis?, body }`, `WhenStmtNode { condition, body }` |
+| Expressions | `LiteralNode { value, literal_type }` (`Int Double String Distance Angle Duration Bool`), `IdentifierNode`, `UnaryExprNode { Neg, Not }`, `BinaryExprNode { Add Sub Mul Div Mod Eq Neq Lt Le Gt Ge And Or }`, `TimeGridNode { start, end, step }` (`a to b step c`), `AttributeAccessNode { object, field }` (also `Frame::ECI`, built as an access on an identifier named `Frame`), `MethodCallNode { object, method_name, args }`, `FunctionCallNode { function, args }` (callee is any expression), `ArrayIndexNode`, `TypeConstructorNode { type, args }` (`Epoch("...")`), `StructInitNode { type, fields }` (`Satellite { ... }`), `ArrayLiteralNode` |
+| Syntactic types | `TypeNode { type_name, template_arg }` (`Array<Double>` gives `Array` + `Double`; `SpatialVector<Frame::ECI>` gives `SpatialVector` + `Frame::ECI`) |
 
-Both `ExprStmt` and `Assign` exist because assignment is a statement (L4). `lvalue : postfix_expr` (I9) means `Assign.target` is any expression node; legality is checked later (S-A1).
+Both `ExprStmtNode` and `AssignNode` exist because assignment is a statement (L4). `lvalue : postfix_expr` (I9) means `lvalue` is any expression node; legality is checked later (S-A1). `x += e` loses the operator in the tree, which is fine for checking and MLIR generation.
 
-Every `Expr` also has **annotation slots** that later phases fill (so the tree is the single data structure from parser to MLIR generation):
+**Planned, not in `ast.hpp` yet:** every `Expr` also has **annotation slots** that later phases fill (so the tree is the single data structure from parser to MLIR generation):
 
 ```cpp
 struct Expr : Node {
@@ -67,14 +103,14 @@ struct Expr : Node {
 
 ### 2.2 Building it in bison
 
-* `%union { Node* node; NodeList* list; TypeRef* type; char* str; long long ival; double dval; VyomaUnitValue uval; int op; }` with a typed `%type` for every nonterminal. This is the classic C skeleton the project already uses (I2).
-* **Memory:** all nodes are allocated from one arena (`Arena` owned by the `Program`, freed at exit). Error recovery therefore never needs a `%destructor` per node type; discarded subtrees are freed with the arena. Only `char*` token text needs `%destructor { free($$); } <str>`.
+* **Done (c190716):** `%union` with `char* str_val`, node pointers and `std::vector<...>*` lists, a typed `%type` for every nonterminal, `vyoma_ast_root`. This is the classic C skeleton the project already uses (I2).
+* **Memory (not done; the parser uses `new` and never frees):** the plan is that all nodes are allocated from one arena (`Arena` owned by the `Program`, freed at exit). Error recovery therefore never needs a `%destructor` per node type; discarded subtrees are freed with the arena. Only `char*` token text needs `%destructor { free($$); } <str>`.
 * **Strings in nodes** are `std::string` copies; the `char*` from the lexer is freed immediately after the copy (`take_str($1)`).
-* Action style: one line, `$$ = mk<Binary>(@2, OP_ADD, $1, $3);`. `mk<T>` allocates in the arena and sets `Loc` from the `@n` location.
+* Action style today: `$$ = new BinaryExprNode(BinOp::Add, $1, $3);`. When `Loc` is added, constructors should take `@n` (or a `set_loc(@n)` helper) so every node knows its line and column.
 * Two small grammar adjustments (both keep `%expect 0`; verify with `bison -Wall`):
-  1. `arg_name : TOK_KW_STEP` must produce the string `"step"` (the lexer gives no text for keywords).
-  2. `stmt : error TOK_SEMI` and the other recovery productions yield `nullptr`; list builders skip `nullptr`. The tree is not used when any error was reported.
-* `main.cpp` keeps `--parse` (build the tree, discard it), adds `--dump-ast` (print it), and `--check` for semantic analysis (Part 2).
+  1. `arg_name : TOK_KW_STEP` produces the string `"step"`. **Done** (`strdup`).
+  2. `stmt : error TOK_SEMI` and the other recovery productions yield `nullptr`; list builders should skip `nullptr`. The tree is not used when any error was reported (`main.cpp` does not run `--dump-ast` or `--check` on a failed parse).
+* `main.cpp` keeps `--parse` (build the tree, discard it), adds `--dump-ast` (print the constructed AST), and `--check` for semantic analysis (Part 2).
 
 ### 2.3 AST printer (`--dump-ast`)
 
@@ -96,12 +132,12 @@ Rules: node name, then the attributes that identify it, then children indented b
 
 | Owner | Grammar region | Nodes |
 |---|---|---|
-| **Core** | `program`, `item`, `func_def`, params, `stmt`, `var_decl`, `block`, `assign`, `if/while/for`, `return`, `break/continue` | Program, FuncDef, Param, statements except sweep/when |
+| **Core** | `program`, `stmt_list`, `stmt`, `var_decl`, `block`, `assign`, `lvalue` | `ProgramNode`, `BlockNode`, `VarDeclNode`, `AssignNode`, `ExprStmtNode` |
 | **Expressions** | `expr` and its levels, `unary_expr`, `postfix_expr` (member/index/call), `primary_expr` literals and `( expr )`, `type` rule (TypeRef) | all expression nodes except those owned by Domain |
 | **Domain** | `sweep_stmt`, `axis`, `when_stmt`, `primary_expr` forms `type ( args )`, `type { fields }`, `[ ... ]`, `scoped_name`, `args`, `arg`, `field` | Sweep, When, Axis, Construct, BlockInit, ArrayLit, Scoped, Arg, Field |
 | **Testing** | `--dump-ast` golden tests: one per grammar rule family, at least 35, including every whitepaper program from `tests/vyoma_parser_tests/pass`. Also checks that all 102 existing tests still pass and ASan/LSan is clean | |
 
-Sequence: Core defines `ast.h` and `Arena` **today** (Sat Oct 17), Core/Expressions/Domain review it in a call, freeze Sun Oct 18 morning. Core lands the lexer `strdup` change and the `%union` skeleton Sunday; Expressions and Domain then fill their regions in parallel (separate sections of `parser.y` marked with comments, rebased often). **Done when:** Mon Oct 19 night, 102/102 tests pass and `--dump-ast` golden tests pass. Fallback: Tue morning, then semantic starts on whatever subtree is finished (Core and Expressions can begin the symbol table and type system on Sunday since they do not need the tree).
+Sequence (updated Oct 24): `ast.hpp`, the parser actions, positions, the printer and 35 goldens are done on `comp-front-end`. The AST frontend is merged on `main`; sanitizer and current test results should be checked separately. **Done when:** Mon Oct 19 night, all remaining parser tests pass and `--dump-ast` golden tests pass. Fallback: Tue morning, then semantic starts on whatever subtree is finished (Core and Expressions can begin the symbol table and type system on Sunday since they do not need the tree).
 
 ---
 
@@ -113,12 +149,12 @@ Run in this order by `semantic_check(Program*)`, only when there were no lexical
 
 | Pass | What it does | Owner |
 |---|---|---|
-| **P1 declare** | Collect all function signatures into the global scope (so uses before definitions work) and check duplicate functions, built-in shadowing (S-N4, S-N5) | Core |
-| **P2 resolve and type** | Walk every function and the top-level statements with a scope stack. Resolve identifiers, compute `Expr::type`, fold constants into `Expr::cv`, check operators, calls, members, constructors, initialisers, sweeps. Most rules in §4 live here | Core (statements), B (expressions), C (domain nodes) |
-| **P3 flow** | Return on all paths (S-T3), `break/continue` placement (S-T4), `when` placement (S-S5), sweep rules (S-S3, S-S4, S-S6), assignment target legality (S-A1/A2) | Core, Domain |
-| **P4 annotate** (§5) | Mark `PURE`, compute `deps` per expression in sweeps, mark variables `mutated`, mark function purity | Domain |
+| **P1 declare** | Register the built-in functions, constructors and constants (S-N5). With no user functions there are no signatures to collect; user declarations are checked while walking in P2 | Core |
+| **P2 resolve and type** | Walk the top-level statements with a scope stack. Resolve identifiers, compute `Expr::type`, fold constants into `Expr::cv`, check operators, calls, members, constructors, initialisers, sweeps. Most rules in §4 live here | Core (statements), Expressions, Domain |
+| **P3 flow** | `when` placement (S-S5), sweep rules (S-S3, S-S4), assignment target legality (S-A1/A2). (Return paths and `break/continue` placement are retired with the control-flow constructs.) | Core, Domain |
+| **P4 annotate** (§5) | Mark `PURE`, compute `deps` per expression in sweeps, mark variables `mutated` | Domain |
 
-`P2` is one recursive function `Type* check_expr(Expr*)` with a `switch (kind)` that delegates to a **family function** in the owner's own file (`check_binary` in B's file, `check_call` and `check_blockinit` in C's, `check_vardecl` in A's). This keeps three people out of each other's way without grammar-file contention.
+`P2` is one recursive function `Type* check_expr(Expr*)` with a `switch (kind)` that delegates to a **family function** in the owner's own file (`check_binary` in Expressions' file, `check_call` and `check_blockinit` in Domain's, `check_vardecl` in Core's). This keeps three people out of each other's way without grammar-file contention.
 
 ### 3.2 Order of work and independence
 
@@ -135,24 +171,24 @@ Rule IDs (`S-…`) are the unit of work: each is owned by one person (§7), cove
 
 | ID | Rule |
 |---|---|
-| S-N1 | Every identifier used must be declared (variable, parameter, function, sweep axis variable, built-in). |
+| S-N1 | Every identifier used must be declared (variable, sweep axis variable, built-in). |
 | S-N2 | No redeclaration in the same scope. Shadowing an outer-scope variable is **allowed** (default, record in the evolution log). |
-| S-N3 | Scopes: global, function (parameters + body), every `{ }` block, `for` header (init variable lives in the loop), `sweep` (axis variables live in the body only). |
-| S-N4 | Functions: no overloading, no nesting (L7). **Functions may be called before their definition** (P1 collects signatures); recursion allowed. A function body can read and write **global variables declared textually above the function**; later globals are not visible to it. |
+| S-N3 | Scopes: global, every `{ }` block, `sweep` (axis variables live in the body only). (Function and `for` scopes are retired.) |
+| S-N4 | *Retired* (no user functions). Only built-in functions exist, so there is no overloading, nesting, recursion or call-before-definition question. If function definitions return later (parser owner's call), reinstate: signatures collected in P1, no overloading, uses before definition allowed. |
 | S-N5 | Core user declaration cannot shadow a built-in function or constructor (`Keplerian`, `print`, ...). |
 | S-N6 | Use of a variable before its declaration in the same scope is an error. A declaration without an initialiser is allowed (no uninitialised-use analysis required). |
 
 ### 4.2 Types (owners Core and Expressions)
 
-Types: `Int Double Boolean String Void`, `Distance Angle Duration Epoch TimeGrid`, `Array<T>`, `SpatialVector<Frame::X>`, `Frame Orbit FOV Sensor AttitudeLaw Satellite GroundStation Target Constellation GroundNetwork`, plus internal-only `Error` (absorbs cascades) and `GroundAsset` (§10 D5). Method and function names are not values: `Call.callee` is resolved directly (an `Ident` naming a function/builtin, or a `Member` naming a method), and a method name used without being called is an error.
+Types: `Int Double Boolean String Void` (`Void` is only the result type of `print`), `Distance Angle Duration Epoch TimeGrid`, `Array<T>`, `SpatialVector<Frame::X>`, `Frame Orbit FOV Sensor AttitudeLaw Satellite GroundStation Target Constellation GroundNetwork`, plus internal-only `Error` (absorbs cascades) and `GroundAsset` (§10 D5). Method and function names are not values: the callee of `FunctionCallNode` is resolved directly (an `IdentifierNode` naming a built-in), and `MethodCallNode` names a method; a method name used without being called is an error.
 
 | ID | Rule | Owner |
 |---|---|---|
 | S-T1 | Declaration and assignment: `T x = e;` requires `type(e)` assignable to `T`. Only implicit conversion: `Int` to `Double` (default, §10 D4). `Array<Double>` does not accept `Array<Int>`. | Core |
-| S-T2 | `if`, `while`, `for` condition, `when` condition, and operands of `&&`, `||`, `!` must be `Boolean`. No truthiness for numbers. | Core |
-| S-T3 | Function calls: argument count, types, return type; `return e;` matches the declared type; `return;` only in `Void`; a non-`Void` function must return on every path (last statement is `return`, or an `if/else` whose branches both return). | Core |
-| S-T4 | `break` / `continue` only inside `while` / `for` (a `sweep` body is not a loop for this purpose). | Core |
-| S-T5 | `Void` values cannot be used in expressions, variables or arguments. | Core |
+| S-T2 | `when` condition and operands of `&&`, `||`, `!` must be `Boolean`. No truthiness for numbers. (`if`/`while`/`for` conditions are retired.) | Core |
+| S-T3 | Built-in calls: argument count, names and types, result type (via the argument matcher). (User function calls and `return` rules are retired.) | Domain |
+| S-T4 | *Retired* (`break`/`continue` no longer exist). | |
+| S-T5 | A `Void` value (`print(...)`) cannot be used in an expression, variable or argument. | Core |
 | S-T6 | Arithmetic table (§6.1). `%` is `Int` only. `+ - * /` on `Boolean`, `String`, assets are errors. | Expressions |
 | S-T7 | Comparison: `== !=` need the same type (numbers, `Boolean`, `String`, `Epoch`, equal dimensional types); `< <= > >=` need an ordered type (`Int Double Distance Angle Duration Epoch`). | Expressions |
 | S-T8 | Index `a[i]`: `a` is `Array<T>`, `Constellation` (gives `Satellite`) or `GroundNetwork` (gives `GroundAsset`); `i` is `Int`. Constant index out of range on a literal of known size: error. | Expressions |
@@ -204,20 +240,20 @@ Values carry a normalised unit: `Distance` in metres, `Angle` in radians, `Durat
 
 | ID | Rule |
 |---|---|
-| S-S1 | Every asset axis source is a `Constellation` or `GroundNetwork` (an `Array<Satellite>` etc. also accepted). The time axis source is a `TimeGrid`. |
+| S-S1 | Every asset axis source is a `Constellation` or `GroundNetwork` (an `Array<Satellite>` etc. also accepted). The time axis source is a `TimeGrid`. **Three accepted shapes (Praneeth, Oct 18):** `sweep (s in A) { }` (one or more asset axes, no time axis; a plain linear loop), `sweep over (t in T) { }` (time axis only), and `sweep (s in A, g in B) over (t in T) { }`. Rule: at most one `over` axis, and at least one axis of some kind. In the no-`over` forms `Epoch`-dependent built-ins such as `s.position(t)` have no `t` in scope, so using an epoch is an error unless one is declared outside. |
 | S-S2 | The axis variable gets the element type: `Constellation` gives `Satellite`; `GroundNetwork` gives `GroundAsset`; `TimeGrid` gives `Epoch`. Axis variables are scoped to the body, **read-only**, and unique (also against the enclosing scope). |
 | S-S3 | **Assets are read-only inside a `sweep`**: no assignment to an axis variable or to any attribute reached through one. |
-| S-S4 | Writes to variables declared **outside** the sweep are errors, so iterations are independent, **except the reduction rule** (§10 D6): `x += e;` / `x *= e;` on an outer scalar `Int`/`Double` variable. Locals declared inside are free. User functions called inside a sweep must not assign globals (P4 marks each function pure/impure). |
+| S-S4 | Writes to variables declared **outside** the sweep are errors, so iterations are independent, **except the reduction rule** (§10 D6): `x += e;` / `x *= e;` on an outer scalar `Int`/`Double` variable (the parser desugars it to `x = x + e`; the checker recognises that exact shape). Locals declared inside are free. |
 | S-S5 | `when (cond)`: `cond` is `Boolean`; allowed only **lexically inside a `sweep`** (L5); nesting allowed. |
-| S-S6 | No `return`, `break` or `continue` leaving the sweep from inside it. |
+| S-S6 | *Retired* (`return`, `break`, `continue` do not exist). |
 
 ### 4.7 Assignment targets (Core with Expressions)
 
 | ID | Rule |
 |---|---|
 | S-A1 | Target must be an identifier followed by `.member` / `[index]` accesses (L16, I9). `5 = 3;`, `f() = 3;`, `(a+b) = 1;`, `a.b() = 1;` are errors. (Now a simple walk of the target subtree.) |
-| S-A2 | The root must be an assignable variable: not a sweep axis variable, function or built-in. Function parameters are assignable (value semantics). |
-| S-A3 | Compound assignment applies the binary-operator rules to `target op value` and the result must be assignable to the target. |
+| S-A2 | The root must be an assignable variable: not a sweep axis variable or built-in. |
+| S-A3 | Compound assignment arrives already desugared (`x += e` is `x = x + e`), so the binary-operator rules apply to the right side and the result must be assignable to the target. |
 
 ---
 
@@ -229,16 +265,16 @@ The tree is annotated and cleaned **before** MLIR generation. Passes run after a
 |---|---|---|---|---|---|
 | **O1a** | Constant folding (v0 inside P2) | Fold literals, unit conversions (`km` to metres, `deg` to radians), arithmetic, comparisons, `Epoch(literal)` to seconds-since-J2000, vector constant constructors | Checks S-U5/S-D3, fewer MLIR ops | Expressions | v0 Oct 27 |
 | **O1b** | Constant propagation | Propagate values of variables that are initialised from a constant and **never mutated** (`Distance threshold = 5.0km;`); fold uses | Smaller IR; exposes constants for Kepler specialisation | Expressions | Nov 1 |
-| **O1c** | Algebraic simplification | `x*1`, `x+0`, `!!b`, `-(-x)`, `if (true)` / `if (false)` selects the branch, `while (false)` removed | Cleaner IR | Expressions | Nov 1 |
-| **O1d** | Dead-code elimination | Remove unreachable statements after `return`/`break`/`continue`; remove unused declarations whose initialiser is pure; remove functions never called | Smaller IR | Core | Nov 1 |
+| **O1c** | Algebraic simplification | `x*1`, `x+0`, `!!b`, `-(-x)`, `when (true)` replaced by its body, `when (false)` removed | Cleaner IR | Expressions | Nov 1 |
+| **O1d** | Dead-code elimination | Remove unused declarations whose initialiser is pure; remove `when` blocks with a constant-false condition. (Unreachable code after `return`/`break` and never-called functions are retired.) | Smaller IR | Core | Nov 1 |
 | **O1e** | Mutation analysis | Per variable: `mutated` flag. MLIR generation emits **SSA values** for never-mutated variables and stack slots only for mutated ones, which removes the need for a mem2reg pass in the common case (sweep bodies) | Direct benefit to optimization 2 | Core | Oct 27 |
-| **O1f** | Purity analysis | Per expression and function: `PURE` if no side effects (no `print`, no assignment to outer state, no impure call) | Backend hoisting; S-S4 | Domain | Oct 27 |
+| **O1f** | Purity analysis | Per expression: `PURE` if no side effects (no `print`, no assignment to outer state) | Backend hoisting; S-S4 | Domain | Oct 27 |
 | **O1g** | Sweep dependency analysis | For each expression in a sweep body: `deps` = bitset of axes it depends on (axis variable use, attribute loads through an axis variable, union over children). `loop_invariant_over` of the earlier design | Direct input to MLIR sweep scheduling and tabulation (`optimization-plan.md` O1, O2) | Domain | Nov 1 |
 | **O1h** | Reduction detection | Mark sweeps whose only outer writes are legal reductions and that contain no `print` as `PARALLEL_SAFE` | OpenMP lowering (`optimization-plan.md` O8) | Domain | Nov 1, only if D6 reduction accepted |
 | **O1i** | Constant orbit hints | If a `Keplerian(...)` call has constant arguments (after O1a/O1b), attach `e` class (`0`, `<0.1`, ...) to the node | Kepler specialisation (`optimization-plan.md` O5) | Expressions | Nov 3 |
 | **O1j** | Static bounds-check elimination | Constant indices into arrays/constellations of known size: mark `NO_BOUNDS_CHECK` | Fewer branches | Expressions | Tier 2 |
 
-The tree after these passes is the **optimized AST**; `--dump-typed-ast` prints it with types, constants and flags, so each optimization can be demonstrated before and after (`--no-ast-opt` disables O1b to O1j for benchmarking).
+The tree after these passes is the **optimized AST**; `--dump-typed-ast` prints it with types and optimization hints, so each optimization can be demonstrated before and after (`--no-ast-opt` disables O1b to O1j for benchmarking).
 
 Legality is straightforward because each pass is local and checked by differential tests (output with and without AST optimization must be identical).
 
@@ -315,7 +351,7 @@ Everything not in the table: "operator `+` cannot be applied to `Distance` and `
 * Max 50 errors, then stop.
 * **No cascades:** an expression of type `Error` silences every message involving it. A variable whose initialiser failed is still declared with its declared type.
 * **Ordering:** collected and printed sorted by `(line, col)`.
-* Warnings (optional, last): unused variable, unreachable code. `warning:` prefix, no effect on the exit status.
+* Warnings (optional, last): unused variable. `warning:` prefix, no effect on the exit status.
 
 ### 6.5 Core data structures (Core defines Sunday, frozen Monday)
 
@@ -336,9 +372,9 @@ struct Diag   { void error(Loc, string msg); int count; };
 
 | Task | Files |
 |---|---|
-| `ast.h`, `Arena`, node constructors, `--dump-ast` printer, lexer `strdup` change, `%union` skeleton (Part 1) | `include/vyoma/ast/`, `src/ast/`, `parser.y`, `lexer.l` |
+| Verify merged AST frontend; `kind` tag if wanted; ASan run of the AST tests (Part 1, mostly done) | `src/parser/ast.hpp`, `parser.y`, `lexer.l`, `src/driver/` |
 | `Type`, interning, `to_string`, `assignable`; `Symbol`, `Scope`, `Diag` | `src/semantic/type.cpp`, `symtab.cpp`, `diag.cpp` |
-| P1 declare; P2 for declarations, assignment, `if/while/for`, `return`, functions; P3 return paths, `break/continue`, assignment targets | `src/semantic/stmt.cpp`, `flow.cpp` |
+| P1 built-in registration; P2 for declarations and assignment; P3 assignment targets | `src/semantic/stmt.cpp`, `flow.cpp` |
 | O1d dead-code elimination, O1e mutation analysis | `src/opt/dce.cpp`, `mutation.cpp` |
 | Driver: `--check`, `--dump-typed-ast`, `--no-ast-opt`, exit codes; CMake/Makefile for the new directories | `src/driver/main.cpp`, build files |
 
@@ -369,7 +405,7 @@ struct Diag   { void error(Loc, string msg); int count; };
 | `docs/semantic-errors.md`: exact message text for every rule ID (the contract). Reviewed by Core, Expressions, Domain before Oct 20 | Oct 17 to 19 |
 | `--dump-ast` golden tests (at least 35), runner updated for stdout comparison | Oct 17 to 19 |
 | `tests/semantic/pass|fail/vy/*.vy` with `expected/*.expected`, `tests/run_semantic_tests.sh` cloned from the parser runner, wired into `Makefile`, `CMakeLists.txt`, `Makefile.tests` | Oct 18 to 24 |
-| Every whitepaper program converted to a semantically valid test (reuse `tests/vyoma_parser_tests/pass`, replace `...` using the new `position()` built-ins) | Oct 18 to 21 |
+| Every whitepaper program converted to a semantically valid test (reuse `tests/vyoma_parser_tests/pass`, minus the files that use removed constructs, replace `...` using the new `position()` built-ins) | Oct 18 to 21 |
 | Regression: all existing 102 tests green on every merge | continuous |
 | Differential test for optimization 1: outputs of `--dump-typed-ast` constants and, later, program output identical with and without `--no-ast-opt` | Oct 27 on |
 | Fuzz: one-line mutations of passing programs (wrong unit, swapped frame, deleted mandatory field) must give errors, never a crash | Oct 22 to 24 |
@@ -394,10 +430,10 @@ struct Diag   { void error(Loc, string msg); int count; };
   7. write to a satellite or an outer variable inside a `sweep` (S-S3, S-S4)
   8. `CartesianState(pos: ecef_vec, vel: ...)` (S-F7)
   9. `Keplerian(..., e: 1.5, ...)` (S-D3)
-  10. undeclared variable, redeclaration, wrong argument count, wrong return type
+  10. undeclared variable, redeclaration, wrong argument count to a built-in
   11. `5 = 3;`, `f() = 3;` (S-A1)
-* **Must-have passing tests:** all whitepaper programs with placeholders filled; `1500.0m + 2.5km`; `45.0deg + 0.5rad`; `Duration elapsed = end - start;`; Satellite literal to `Constellation`; nested `when`; a recursive function; a function called before its definition; matrices with `mult/transpose/det/inverse`; `sat.orbit.vel + delta_v` (§3.5 of the whitepaper).
-* **Regression:** `make test` runs the 102 existing tests in `--parse` mode, the AST goldens, and the semantic suite in `--check` mode. All green on every merge to `semantic`.
+* **Must-have passing tests:** all whitepaper programs with placeholders filled; `1500.0m + 2.5km`; `45.0deg + 0.5rad`; `Duration elapsed = end - start;`; Satellite literal to `Constellation`; nested `when`; the three `sweep` shapes (`sweep (s in A)`, `sweep over (t in T)`, both); matrices with `mult/transpose/det/inverse`; `sat.orbit.vel + delta_v` (§3.5 of the whitepaper).
+* **Regression:** `make test` runs the remaining existing parser tests in `--parse` mode (files with removed constructs were deleted), the AST goldens, and the semantic suite in `--check` mode. All green on every merge to `semantic`.
 * **Coverage table:** Testing keeps a table (rule ID to test files) at the end of `docs/semantic-errors.md`; an empty cell is a bug.
 
 ---
@@ -406,20 +442,20 @@ struct Diag   { void error(Loc, string msg); int count; };
 
 | Date | Core | Expressions | Domain | Testing |
 |---|---|---|---|---|
-| **Sat Oct 17** | Draft `ast.h`, `Arena`, `mk<T>`; lexer `strdup` | Draft operator table (§6.1) as data; read parser regions | Draft attribute and built-in tables; **add `position()` built-ins (S-F8)** | Start error catalog; list programs to turn into tests |
+| **Sat Oct 17** | (done by Praneeth: `ast.hpp`, first `parser.y` actions on Oct 18) Lexer `strdup` check | Draft operator table (§6.1) as data; read parser regions | Draft attribute and built-in tables; **add `position()` built-ins (S-F8)** | Start error catalog; list programs to turn into tests |
 | **Sun Oct 18** | **Freeze `ast.h`** (morning, after review). `%union` skeleton, printer, `--dump-ast`. Start `Type`/`Symbol`/`Scope`/`Diag` | Expression grammar actions; `ConstVal` | Domain grammar actions | Runner + first 15 AST goldens |
-| **Mon Oct 19** | Statement grammar actions. **Evening: 102/102 green with a full tree; `--dump-ast` goldens pass.** | Finish expressions/types | Finish sweep/when/construct | 35 AST goldens; error catalog reviewed |
+| **Mon Oct 19** | Build fixed, statement actions finished. **Evening: all remaining parser tests green with a full tree; `--dump-ast` goldens pass.** | Finish expressions/types | Finish sweep/when/construct | 35 AST goldens; error catalog reviewed |
 | Tue Oct 20 | P1 declare, symbol table, scopes, declarations | Literals, unary/binary arithmetic, units | Attribute tables, block initialisers | 20+ fail tests (N, T, U rules) |
-| Wed Oct 21 | Assignment, `if/while/for`, `return`, functions | Quantities, temporal, comparison, logical | Built-in registry and argument matcher; methods | Fail tests D, F rules; first ASan run |
+| Wed Oct 21 | Assignment, `sweep`/`when` scopes | Quantities, temporal, comparison, logical | Built-in registry and argument matcher; methods | Fail tests D, F rules; first ASan run |
 | Thu Oct 22 | P3 flow checks; assignment targets | `Range`, `Index`, `ArrayLit` context typing, lvalue helpers | Frames; `sweep` and `when` rules | Whitepaper §3.1 to 3.5 as passing tests |
 | Fri Oct 23 | Cascade review; O1e mutation analysis | Constant folding v0 complete | Purity analysis O1f | Fuzz mutations; viva programs |
 | **Sat Oct 24** | **Integration day**: all merged into `semantic`; `bison -Wall` clean | | | Full run; triage list |
 | Sun Oct 25 | Fixes; evolution-log rows; manual section | Fixes; slides: type rules, units/frames | Fixes; slides: sweep, domain | Demo script; LOC per member |
 | **Mon Oct 26** | **Code freeze at noon.** Only fixes with a failing test | | | Final ASan + clean-clone `make test`; record videos |
 | **Tue Oct 27** | **Submit:** slides PDF, 2-min design video, 5-min demo video, changelog, LOC per member | | | |
-| Oct 28 to Nov 1 | O1d; MLIR generation for statements/functions | O1b, O1c, O1i; MLIR generation for expressions | O1g, O1h; MLIR generation for domain + sweep | Differential tests |
+| Oct 28 to Nov 1 | O1d; MLIR generation for statements | O1b, O1c, O1i; MLIR generation for expressions | O1g, O1h; MLIR generation for domain + sweep | Differential tests |
 
-If the tree takes longer than planned, cut in this order: warnings, O1j, S-D8 dimension checks, `Orbit` variant tracking (accept both), purity of user functions (forbid all user-function calls inside a `sweep`), return-path analysis.
+If the tree takes longer than planned, cut in this order: warnings, O1j, S-D8 dimension checks, `Orbit` variant tracking (accept both).
 
 **Branching:** `semantic-core`, `semantic-expr`, `semantic-domain`, `semantic-tests`, PR into `semantic` (not `main`). Small PRs, reviewed by one other member, because every member must explain every line in the viva. Commit as yourself (per-member authorship and LOC are graded; `.mailmap` merges aliases).
 
@@ -429,9 +465,10 @@ If the tree takes longer than planned, cut in this order: warnings, O1j, S-D8 di
 
 | # | Question | Recommended default |
 |---|---|---|
-| D1 | AST or no AST? | **Settled (this revision): AST.** Supersedes I7. Record as I10 in the evolution log |
+| D1 | AST or no AST? | **Settled: AST** (first parser commit landed Oct 18). Supersedes I7. Record as I10 in the evolution log |
 | D2 | Continue after the first semantic error? | Yes, with the `Error` type to suppress cascades, max 50 |
-| D3 | Function used before its definition? | Allowed (P1 collects signatures) |
+| D3 | Function used before its definition? | **Moot**: no user functions (Oct 18). Reopen only if they return |
+| D12 | Control flow (`if`/`else`/`while`/`for`/`break`/`continue`/`return`) and function definitions? | **Removed from the language** (Oct 18, Praneeth). Looping is `sweep` only; `when` is the only conditional. Supersedes L1 and L3 in part |
 | D4 | Implicit `Int` to `Double`? | Yes, one direction only; none between quantities and numbers |
 | D5 | Element type of `GroundNetwork` (the whitepaper mixes `GroundStation` and `Target` and reads `g.min_elevation` on the element) | Internal `GroundAsset`: attributes are the union of `GroundStation` and `Target` (`Target.min_elevation` reads as the default 10deg), implicitly assignable to either (runtime-checked later). `elevation`, `has_line_of_sight`, `in_frame(ENU, ...)` accept it |
 | D6 | How do results leave a `sweep`? | `print(...)` **and the reduction rule**: `x += e;` / `x *= e;` on an outer scalar. Reductions keep iterations independent and enable parallel execution; `print` makes a sweep ordered. Needs Language Guru sign-off |
@@ -449,7 +486,7 @@ Whitepaper inconsistencies that matter: W1 (Quaternion), W2 (`tgt1` vs `target1`
 
 1. `include/vyoma/ast/*`, `src/ast/*`, `src/semantic/*`, `src/opt/*`, changes to `parser.y`, `lexer.l`, `main.cpp`, build files.
 2. `docs/semantic-errors.md` (message catalog + rule-to-test table), written first.
-3. `docs/language-evolution.md`: rows for D1 to D11 (L20 onward, I10 onward). **Fix the duplicate id `I7` in section 3** (two rows have it).
+3. `docs/language-evolution.md`: rows for D1 to D12 (L20 onward, I10 onward), and mark L1 as changed (no control flow, no functions). **Fix the duplicate id `I7` in section 3** (two rows have it).
 4. `CHANGELOG.md` entry: AST, semantic phase, LOC per member.
 5. Slides PDF, 2-min design video, 5-min demo video (ideas: `--dump-ast` of the §3.1 program, the `Epoch + Epoch` rejection, frame mismatch, missing mandatory field, write inside `sweep`, a clean run with `--dump-typed-ast`).
 

@@ -1,0 +1,31 @@
+Program
+|   |-- VarDecl 'source' 2:1
+|   |   |-- Type 'String' 2:1
+|   |   `-- FunctionCall 2:17
+|   |       |-- Ident 'LoadText' 2:17
+|   |       `-- Literal 'input.txt' <String> 2:26
+|   |-- VarDecl 'result' 3:1
+|   |   |-- Type 'Double' 3:1
+|   |   `-- FunctionCall 3:17
+|   |       |-- Ident 'combine' 3:17
+|   |       |-- Literal '1.0' <Double> 3:25
+|   |       `-- Literal '2.0' <Double> 3:30
+|   |-- VarDecl 'named_result' 4:1
+|   |   |-- Type 'Double' 4:1
+|   |   `-- FunctionCall 4:23
+|   |       |-- Ident 'combine' 4:23
+|   |       |-- Literal '1.0' <Double> 4:37
+|   |       `-- Literal '2.0' <Double> 4:49
+|   |-- VarDecl 'mixed_result' 5:1
+|   |   |-- Type 'Double' 5:1
+|   |   `-- FunctionCall 5:23
+|   |       |-- Ident 'combine' 5:23
+|   |       |-- Literal '1.0' <Double> 5:31
+|   |       `-- Literal '2.0' <Double> 5:43
+|   `-- VarDecl 'chained' 6:1
+|       |-- Type 'Double' 6:1
+|       `-- MethodCall 'scale' 6:18
+|           |-- MethodCall 'get' 6:18
+|           |   |-- Ident 'values' 6:18
+|           |   `-- Literal '0' <Int> 6:29
+|           `-- Literal '2.0' <Double> 6:46

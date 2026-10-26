@@ -1,0 +1,18 @@
+Program
+|   |-- VarDecl 'initial' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Literal '4' <Int> 2:15
+|   |-- Assign '+=' 3:1
+|   |   |-- Ident 'initial' 3:1
+|   |   `-- BinaryExpr 0 3:9
+|   |       |-- Ident 'initial' 3:1
+|   |       `-- Literal '2' <Int> 3:12
+|   |-- Assign '=' 4:1
+|   |   |-- Ident 'initial' 4:1
+|   |   `-- FunctionCall 4:11
+|   |       |-- Ident 'double_value' 4:11
+|   |       `-- Ident 'initial' 4:24
+|   `-- ExprStmt 5:1
+|       `-- FunctionCall 5:1
+|           |-- Ident 'report' 5:1
+|           `-- Ident 'initial' 5:8

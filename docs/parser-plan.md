@@ -1,6 +1,7 @@
 # Vyoma Parser Plan
 
 **Deadline:** Thu, Oct 15 (working parser + demo)
+**Update (2026-10-18):** this plan describes the validating parser delivered on Oct 15. Since then (Praneeth, `56f0097`, `ef8707c`, `c190716`) the language lost `if/else/while/for/break/continue/return` and function definitions (L20 in `language-evolution.md`), `sweep` gained a one-axis form (L21), and the parser builds an AST (I10). Sections 2 to 4 and decisions 1, 3, 7 and 13 below describe the old grammar and are kept as history. The current grammar is `src/parser/parser.y`; the status of the AST work is in `semantic-plan.md` §0.
 **Status (2026-10-15):** implemented. `bison -Wall` reports no conflicts (`%expect 0`), and `make test` passes 102 / 102 (20 lexer, 17 parser smoke, 65 parser requirement tests)
 **Tool:** bison with its default C skeleton (`yyparse`, `%union`), compiled as C++. No AST: the parser only validates, and semantic checking is done later by actions plus a symbol table (decision 13). See decision 12
 **Source of truth:** the whitepaper (`Whitepaper.pdf`), plus the decisions in §9 below
@@ -39,8 +40,9 @@ the existing `--dump-tokens`.
 | 2.9 | `when (el >= g.min_elevation) { ... }` (nested allowed) | `when_stmt` |
 | 3.1 to 3.5 | Top-level programs: declarations, then a `sweep`, with no `main` | `program` is a list of items |
 
-Not in the whitepaper but added by decision (§9): functions, `if/else`, `while`, `for`,
-`return`, `break`, `continue`, compound assignment.
+Compound assignment remains supported. Function definitions and the `if`/`else`, `while`,
+`for`, `return`, `break`, and `continue` constructs are out of scope and are not part of the
+current grammar.
 
 ---
 
@@ -49,18 +51,12 @@ Not in the whitepaper but added by decision (§9): functions, `if/else`, `while`
 ### 3.1 Program and statements
 
 ```
-program     := item* EOF
-item        := func_def | stmt
-
-func_def    := type IDENT '(' [param (',' param)*] ')' block
-param       := type IDENT
+program     := stmt* EOF
 
 stmt        := var_decl ';'
              | assign ';'
              | expr ';'
              | block
-             | if_stmt | while_stmt | for_stmt
-             | return_stmt ';' | 'break' ';' | 'continue' ';'
              | sweep_stmt
              | when_stmt
 
@@ -69,10 +65,7 @@ var_decl    := type IDENT ['=' expr]
 assign      := lvalue ('=' | '+=' | '-=' | '*=' | '/=') expr
 lvalue      := IDENT | lvalue '.' IDENT | lvalue '[' expr ']'
 
-if_stmt     := 'if' '(' expr ')' block ['else' (block | if_stmt)]
-while_stmt  := 'while' '(' expr ')' block
-for_stmt    := 'for' '(' [var_decl | assign] ';' [expr] ';' [assign] ')' block
-return_stmt := 'return' [expr]
+
 
 sweep_stmt  := 'sweep' '(' axis (',' axis)* ')' 'over' '(' axis ')' block
 axis        := IDENT 'in' expr
@@ -180,7 +173,7 @@ Rows 2 and 4 are needed now. Rows 1 and 3 only matter once the parser reads toke
 | `a to b` without `step` | | `syntax error, unexpected ;` |
 
 **Recovery:** `error` productions at statement level resynchronise on `;` and `}`.
-Use `%define parse.error verbose` for the "expecting ..." text. Stop after 50 errors (`MAX_ERRORS` in `parser.y`; checked by `tests/vyoma_parser_tests/fail/vy/34_error_cap_50.vy`).
+Use `%define parse.error verbose` for the "expecting ..." text. Stop after 50 errors (`MAX_ERRORS` in `parser.y`; checked by `tests/vyoma_parser_tests/fail/vy/27_error_cap_50.vy`).
 A lexical error counts too: if the lexer reported any, the driver exits non-zero even when the
 parse itself succeeded, and the semantic phase must not run.
 

@@ -1,5 +1,48 @@
 # Changelog
 
+## AST optimization 1 (2026-10-26)
+
+### Added
+- `src/semantic/ast_optimizer.hpp`, `src/semantic/constant_propagation.hpp`: folding, constant propagation,
+  algebraic simplification, dead-code removal, Keplerian eccentricity classes, static bounds-check marking.
+- Driver modes `--dump-optimized-ast`, `--dump-constant-propagated-ast`, `--dump-combined-optimized-ast`;
+  `--dump-typed-ast` now shows the optimized tree (hints `[no-bounds-check]`, `[ecc-class=N]`), `--no-ast-opt` disables it.
+- `tests/run_optimized_ast_tests.sh` and `tests/optimized-ast/` goldens; wired into `make test` and CMake `test`.
+
+### Fixed
+- Leak when a `when (true)` is promoted (condition node was never freed).
+- `make` now rebuilds when a header changes.
+
+## AST and initial semantic phase (2026-10-23)
+
+### Added
+- AST construction in `src/parser/ast.hpp` and `src/parser/parser.y` for the planned
+  program, declaration, function, control-flow, sweep/when, expression, domain
+  constructor, array, scoped-name, argument, field, axis, and type nodes.
+- Source locations, expression annotation slots, explicit assignment operators,
+  AST visitors, deterministic `--dump-ast` output, and `--dump-typed-ast`.
+- 35 AST golden tests, split into `tests/ast/pass/{core,parser}` with matching
+  expected output directories.
+- Initial semantic checking infrastructure and pass/fail semantic fixtures (14 at the time, 40 now) under
+  `tests/semantic`, covering basic types, units, time arithmetic, domain values,
+  sweeps, collections, names, assignments, and selected diagnostics.
+
+### Changed
+- Restored the planned dedicated lexer tokens for `if`, `else`, `while`, `for`,
+  `return`, `break`, `continue`, and `Void`.
+- `make test` and the CMake test target include the semantic suite in addition to
+  lexer, parser, and AST regressions.
+- AST fixtures are grouped by origin (`core` versus parser-derived coverage) rather
+  than using an ambiguous filename prefix.
+
+### Incomplete by design
+- The AST still uses recursive raw-pointer ownership; the arena ownership described
+  in `docs/semantic-plan.md` remains future work.
+- Semantic analysis currently provides the initial checker and annotations only.
+  Full P1 declaration collection, complete P2 typing, P3 flow analysis, and P4
+  purity/dependency annotation are still pending.
+- Initial AST optimization passes are implemented as recorded above. Remaining AST analysis/optimization work, code generation, MLIR lowering, runtime, and benchmarks remain incomplete.
+
 ## Parser phase (due 2026-10-15)
 
 ### Added
@@ -27,7 +70,9 @@
 ### Decisions
 - Unclosed `(`, `{` or `[` is reported at end of file, not at the opener (design decision; the verbose bison message is kept).
 - `f() = 3;` and `when` outside `sweep` parse; the semantic phase rejects them (L5, I9).
-- No AST: the parser validates only; semantic checks come later through grammar actions and a symbol table (I7).
+- Historical note: the earlier no-AST design was superseded by I10 once the AST
+  phase was adopted. The current parser builds an AST; the semantic checker runs
+  afterward.
 - C bison skeleton, generated parser compiled as C++ (I2).
 - `Boolean` only, `...` placeholders remain lexical errors (L6, L11).
 

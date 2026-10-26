@@ -1,0 +1,25 @@
+Program
+|   |-- VarDecl 'satellite' 3:1
+|   |   |-- Type 'Satellite' 3:1
+|   |   `-- StructInit 3:23
+|   |       |-- Type 'Satellite' 3:23
+|   |       |-- Field 'mass'
+|   |       |   `-- Literal '250.0' <Double> 3:41
+|   |       `-- Field 'drag_coefficient'
+|   |           `-- Literal '2.2' <Double> 3:66
+|   |-- VarDecl 'target' 4:1
+|   |   |-- Type 'Target' 4:1
+|   |   `-- StructInit 4:17
+|   |       |-- Type 'Target' 4:17
+|   |       |-- Field 'name'
+|   |       |   `-- Literal 'target-a' <String> 4:32
+|   |       `-- Field 'active'
+|   |           `-- Literal 'true' <Bool> 4:52
+|   `-- VarDecl 'station' 5:1
+|       |-- Type 'GroundStation' 5:1
+|       `-- StructInit 5:25
+|           |-- Type 'GroundStation' 5:25
+|           |-- Field 'name'
+|           |   `-- Literal 'station-a' <String> 5:47
+|           `-- Field 'min_elevation'
+|               `-- Literal '10.0deg' <Angle> 5:75

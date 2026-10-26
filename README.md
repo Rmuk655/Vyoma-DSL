@@ -85,9 +85,14 @@ Or from inside `build/`:
 make test
 ```
 
-This runs three suites: the lexer suite (`tests/lexer`, 20 tests), the parser smoke suite (`tests/parser`, 17) and the parser requirement suite (`tests/vyoma_parser_tests`, 65). Each prints `passed N / N`; all three must end with `all tests passed`.
+This runs five suites: the lexer suite (`tests/lexer`, 20 tests), the parser smoke suite
+(`tests/parser`, 17), the parser requirement suite (`tests/vyoma_parser_tests`, 65), the
+AST golden suite (`tests/ast`, 35), and the initial semantic suite (`tests/semantic`, 14).
+Each prints `passed N / N`; all suites must end with `all tests passed`.
 
-To run one suite: `tests/run_lexer_tests.sh`, `tests/run_parser_tests.sh` or `tests/run_vyoma_parser_tests.sh` (all take `-b build/vyoma` and a name filter).
+To run one suite: `tests/run_lexer_tests.sh`, `tests/run_parser_tests.sh`,
+`tests/run_vyoma_parser_tests.sh`, `tests/run_ast_tests.sh`, or
+`tests/run_semantic_tests.sh` (all take `-b build/vyoma` and a name filter).
 
 ### Run a Specific Test
 

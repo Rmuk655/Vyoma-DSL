@@ -1,0 +1,11 @@
+Orbit orbit = Keplerian(a: 7000.0km, e: 0.01, i: 10.0deg, raan: 0.0deg, argp: 0.0deg, nu: 0.0deg);
+Satellite sat = Satellite { orbit: orbit };
+Epoch instant = Epoch("2026-01-01T00:00:00Z");
+SpatialVector<Frame::ECI> position = sat.position(instant);
+SpatialVector<Frame::ECEF> converted = position.in_frame(Frame::ECEF, AttitudeLaw::NadirPointing, instant);
+Array<Orbit> propagated = orbit.propagate(start: instant, duration: 60s, step: 10s);
+FOV fov = FOV::Rectangular(azimuth: 20.0deg, elevation: 10.0deg);
+Array<Array<Double>> matrix = [[1.0, 0.0], [0.0, 1.0]];
+Array<Array<Double>> inverse = matrix.inverse();
+Double determinant = matrix.det();
+print(determinant);

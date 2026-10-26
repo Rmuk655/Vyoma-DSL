@@ -1,0 +1,12 @@
+Orbit orbit = Keplerian(a: 7000.0km, e: 0.001, i: 0.0deg, raan: 0.0deg, argp: 0.0deg, nu: 0.0deg);
+Satellite sat = Satellite { orbit: orbit };
+GroundStation station = GroundStation { latitude: 52.0deg, longitude: 13.0deg };
+Epoch instant = Epoch("2026-01-01T00:00:00Z");
+SpatialVector<Frame::ECI> position = sat.position(instant);
+SpatialVector<Frame::ECI> velocity = SpatialVector<Frame::ECI>(x: 0.0, y: 7.0, z: 0.0);
+Double dot_product = position.dot(velocity);
+SpatialVector<Frame::ECI> cross_product = position.cross(velocity);
+Double magnitude = position.magnitude();
+SpatialVector<Frame::ECI> unit = position.unit();
+SpatialVector<Frame::ECEF> station_position = station.position();
+Angle elevation = station_position.elevation(station, instant);

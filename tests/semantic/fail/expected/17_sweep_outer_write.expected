@@ -1,0 +1,2 @@
+5:5: error: cannot assign to outer variable 'count' inside a sweep
+1 semantic error(s)

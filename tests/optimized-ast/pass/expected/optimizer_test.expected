@@ -1,0 +1,19 @@
+Program
+|   |-- VarDecl 'x' 1:1
+|   |   |-- Type 'Double' 1:1
+|   |   `-- Literal '10.0' <Double> 1:12
+|   |-- VarDecl 'a' 2:1
+|   |   |-- Type 'Double' 2:1
+|   |   `-- Ident 'x' 2:12
+|   |-- VarDecl 'b' 3:1
+|   |   |-- Type 'Double' 3:1
+|   |   `-- Ident 'x' 3:12
+|   |-- VarDecl 'c' 4:1
+|   |   |-- Type 'Double' 4:1
+|   |   `-- Ident 'x' 4:12
+|   |-- VarDecl 'd' 5:1
+|   |   |-- Type 'Double' 5:1
+|   |   `-- Ident 'x' 5:18
+|   `-- VarDecl 'e' 6:1
+|       |-- Type 'Double' 6:1
+|       `-- Ident 'x' 6:18

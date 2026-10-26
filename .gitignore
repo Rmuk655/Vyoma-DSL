@@ -5,3 +5,9 @@ src/lexer/lex.yy.c
 test_results.txt
 
 docs/Vyoma Parser Phase Slides.pdf
+
+graphify-out/
+.claude/
+.graphify/
+.vscode/
+.tools/

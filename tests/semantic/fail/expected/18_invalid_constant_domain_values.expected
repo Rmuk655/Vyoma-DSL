@@ -1,0 +1,4 @@
+1:23: error: Keplerian eccentricity e must satisfy 0 <= e < 1
+1:23: error: Keplerian semi-major axis a must be greater than zero
+2:25: error: TimeGrid step must be greater than zero
+3 semantic error(s)

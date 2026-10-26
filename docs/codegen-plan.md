@@ -3,7 +3,7 @@
 **Deadline:** Tue Nov 3 (code generation + demo). Viva Mon Nov 9. Final Wed Nov 11 (strict).
 **Weight:** code generation + optimization = 25%, and the MLIR/LLVM link is the project's main USP.
 **Companion plans:** `semantic-plan.md` (front end, produces the facts codegen needs), `optimization-plan.md` (passes, lowering to LLVM, runtime, benchmarks).
-**Status when written (2026-10-17):** lexer and validating parser done; the parser does not yet build an AST. AST + semantic phase planned (`semantic-plan.md`, due Oct 27). **Nothing for the backend exists yet, and MLIR is not installed** (§2). The master plan with status marks and the 7-person assignment is `full-plan.md`.
+**Status note (2026-10-26):** the lexer, AST-building parser, initial semantic checker, and first AST optimization passes are present on `main`. See `CHANGELOG.md` and `semantic-plan.md` for frontend evidence and limitations. This document remains the backend plan; do not interpret planned MLIR/codegen work below as implemented merely because it is specified here. Verify backend/toolchain status against the current repository before claiming completion. The master plan and team assignment are in `full-plan.md`.
 
 ---
 
@@ -24,7 +24,7 @@ Roles are by letter, not by name; the team assigns people. Suggested match to wh
 
 ```
  .vy source
-   | flex lexer + bison parser                                   <- done (validating), AST pending
+   | flex lexer + bison parser                                   <- AST-building parser merged on main
    v
  AST                                                             <- semantic-plan.md Part 1
    | semantic passes P1-P4 (names, types, units, frames, sweep)  <- semantic-plan.md Part 2
@@ -77,7 +77,7 @@ Design decision (replaces the earlier text-emission-from-actions design): with a
 ### 3.1 Program shape
 
 * One `builtin.module`.
-* Every Vyoma function becomes a `func.func @name`. Top-level statements go into `func.func @vyoma_main() -> i32`, which the runtime `main` calls.
+* The language has no user functions (removed Oct 18). All top-level statements go into one `func.func @vyoma_main() -> i32`, which the runtime `main` calls. Other `func.func` ops are only runtime declarations (`@vy_print_*`, ...).
 * A global string table (`llvm.mlir.global` is awkward in text emission, so strings are `vyoma.string "text" : !vyoma.str` constants lowered later).
 
 ### 3.2 Value representation (decided once, used by both sides)
@@ -124,7 +124,8 @@ Defaults from `semantic-plan.md` §4.6 are written by the constructor lowering (
 
 * **Variables that are never reassigned are plain SSA values** (the AST optimizer marks them, `semantic-plan.md` O1e). This covers almost every variable in sweep bodies, so the domain passes see clean data flow without any memory-to-register pass.
 * **Mutated variables are stack slots**: `%x = memref.alloca() : memref<f64>`, reads `memref.load`, writes `memref.store`. A small `mem2reg-lite` (optimization-plan O6) cleans up simple cases; LLVM's `mem2reg` handles the rest after lowering.
-* `if` / `else`: `scf.if`. `while`, `for`, `break`, `continue`: **`cf` blocks** (`cf.br`, `cf.cond_br`), because `scf` has no `break`. Loops without `break`/`continue` may use `scf.while`/`scf.for` (Tier 2).
+* **Settled (L20, confirmed 2026-10-24):** the language has no user functions and no `if`/`while`/`for`/`return`/`break`/`continue`, so none of that is lowered.
+* The only control flow in the language is `when` (a conditional) and `sweep` (the only loop). There are no `if`/`else`, `while`, `for`, `break`, `continue` or `return`, so **no `cf` blocks are needed**: a `when` is `scf.if`, and a `sweep` is `vyoma.sweep` and later `scf.for`. This also means a function body has a single exit, which simplifies cleanup.
 * `&&` and `||` are **short-circuit**: `scf.if` with the right operand in the else/then region (the AST makes this easy).
 * `sweep` is **one `vyoma.sweep` operation with a single region**, not a loop nest (§3.5). This is what lets the middle end choose the loop order.
 * `when (c) { ... }` inside a sweep body: `scf.if %c { ... }`.
@@ -157,8 +158,7 @@ Everything else in the language maps to standard dialects:
 | `&& \|\|` | `arith.andi` / `arith.ori` (eager evaluation, §8 limitation L1) |
 | unary `-`, `!` | `arith.negf`, `arith.xori %x, %true` |
 | `Int`/`Double` promotion | `arith.sitofp` |
-| function call | `func.call` |
-| `return` | `func.return` (from a `cf` block) |
+| built-in call (`print`, constructors) | `vyoma.*` op or `func.call` to the runtime |
 | array literal / `Array<T>(n, fill)` | `memref.alloc` + stores / a fill loop |
 | `a[i]` | bounds check, then `memref.load` (§5) |
 | `x.mass`, `x.size` | `memref.load` at a fixed column; `memref.dim` |
@@ -244,7 +244,7 @@ Dialect and Kernels pair on Oct 19 to settle the kernel interface (what is an op
 * **Floating division by zero:** IEEE (inf/NaN), documented.
 * **Printing:** `Double` with `%.9g`; `Distance` in metres with suffix `m`, `Angle` in radians with `rad`, `Duration` in seconds with `s`, `Epoch` as ISO-8601 UTC. Quantities print in base units unless the program converts (`print` receives a static kind tag from MLIRGen, taken from the argument's type, so the runtime can add the suffix). Decide the exact formats in the first week; the tester's golden files depend on them.
 * **Evaluation order:** left to right for arguments and operands.
-* **Memory:** arrays and constellations are `memref.alloc`; freed at function exit by MLIRGen (`memref.dealloc` at the end of the scope that declared them; `return` paths free through a cleanup block). Leaks of main-program arrays are acceptable but ASan reports them: use `ASAN_OPTIONS=detect_leaks=0` for end-to-end runs, and test leaks on small programs only.
+* **Memory:** arrays and constellations are `memref.alloc`; freed at the end of the scope that declared them by MLIRGen (`memref.dealloc`; there are no early `return`s, so no cleanup blocks). Leaks of main-program arrays are acceptable but ASan reports them: use `ASAN_OPTIONS=detect_leaks=0` for end-to-end runs, and test leaks on small programs only.
 
 ---
 
@@ -264,11 +264,11 @@ mlir::Value MLIRGen::gen(Binary* e)       // Expressions
 
 | Owner | Generates |
 |---|---|
-| **Core** | module and `func.func`, `@vyoma_main` for top-level statements, declarations, assignment and compound assignment, `if/while/for` with `cf` blocks, `break/continue`, `return`, `print`, slot allocation for mutated variables, memory cleanup |
+| **Core** | module and `func.func`, `@vyoma_main` for top-level statements, declarations, assignment and compound assignment (already desugared by the parser), `print`, slot allocation for mutated variables and sweep reductions, memory cleanup |
 | **Expressions** | literals, unary/binary operators (operator chosen from `e->type`: `Epoch - Epoch` is `arith.subf`, `Int*Double` inserts `sitofp`), short-circuit `&&`/`||`, comparison, indexing with the bounds check, array literals, `Range` (`vyoma.make_grid`) |
 | **Domain** | block initialisers (`make_sat`, `make_station`), constructors and built-ins (`Keplerian`, `CartesianState`, `WalkerDelta`, `LoadTLE`, `LoadGroundStations`), vector methods, `in_frame`, `elevation`, `has_line_of_sight`, `propagate`, member access to domain attributes, **`sweep`/`when`** (builds `vyoma.sweep` with a region, binds `s`, `g`, `t` to its block arguments, `scf.if` for `when`) |
 
-`while`, `for` (step after the body), `break`, `continue`, and short-circuit are straightforward in a tree walk; none of the one-pass workarounds of the earlier design are needed.
+Short-circuit `&&`/`||` is straightforward in a tree walk, and with no loops other than `sweep` the statement generator is small.
 
 Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Core, Expressions) start Sun Oct 25 against the finished AST, in the `codegen` branch.
 
@@ -305,7 +305,7 @@ Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Cor
 | Tier | Must work by | Contents |
 |---|---|---|
 | **T0 (slice)** | **Wed Oct 21** | Hand-written `.mlir` with scalar arithmetic and `print` goes through `vyoma-opt` to a running binary. Proves the toolchain, CMake, driver, runtime |
-| **T1 (the demo)** | **Tue Nov 3** | Scalars, units, control flow, functions, arrays, print; domain ops `sat_position`, `station_position`, `frame_matrix`, `rotate`, `elevation`, `distance`; `sweep` + `when` lowering; the whitepaper §3.1 and §3.2 programs run end to end; **O1 hoisting + O3 elevation strength reduction already applied** |
+| **T1 (the demo)** | **Tue Nov 3** | Scalars, units, arrays, print; domain ops `sat_position`, `station_position`, `frame_matrix`, `rotate`, `elevation`, `distance`; `sweep` + `when` lowering; the whitepaper §3.1 and §3.2 programs run end to end; **O1 hoisting + O3 elevation strength reduction already applied** |
 | **T2** | Sat Nov 7 | Remaining optimisations (Kepler specialisation, constant orbit elements), benchmarks with numbers, §3.3 (conjunction) and §3.4 (eclipse) programs, `propagate`, matrix methods |
 | **T3** | Tue Nov 10 | OpenMP parallel sweep (needs the reduction rule, optimization-plan §2.6), affine tiling, SoA layout. Only if T1 and T2 are solid |
 
@@ -318,7 +318,7 @@ Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Cor
 | Date | Toolchain | Dialect | Kernels | Core / Expressions / Domain / Testing |
 |---|---|---|---|---|
 | Sat Oct 17 to Sun 18 | `apt install` MLIR 21; CMake `find_package(MLIR)`; Toy ch. 1 to 3 | Toy ch. 1 to 3; draft `Vyoma.td` (types, `sweep`, `sat_position`) | Toy ch. 1 to 3; write Python reference for Kepler + frames | AST (semantic-plan Part 1). **C: add `position()` built-ins (S-F8)** |
-| Mon Oct 19 | **Freeze §3 conventions with Core.** CMake option `VYOMA_BUILD_BACKEND` | Dialect builds, round-trips a hand-written `.mlir` | Kernel interface agreed with Dialect | AST merged (102/102 green); decisions D5, D6, D11 |
+| Mon Oct 19 | **Freeze §3 conventions with Core.** CMake option `VYOMA_BUILD_BACKEND` | Dialect builds, round-trips a hand-written `.mlir` | Kernel interface agreed with Dialect | AST merged and building (parser tests green); decisions D5, D6, D11 |
 | Tue Oct 20 | `vyoma-opt` + driver + runtime `main`/print | Lowering of standard-dialect program to LLVM (pipeline) | Hand-written §3.1 `.mlir` | |
 | **Wed Oct 21** | **T0 slice done** | | | |
 | Thu Oct 22 to Sat 24 | Driver stages, `tests/run_codegen_tests.sh`, runtime functions | Lower `sat_position`, `station_position`, `frame_matrix`, `rotate`, `elevation` | Kernels + hoisting pass v1 on hand-written sweep | Semantic integration (Oct 24) |

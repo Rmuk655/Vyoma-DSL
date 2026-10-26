@@ -1,0 +1,2 @@
+2:18: error: array index must be Int, got 'Double'
+1 semantic error(s)

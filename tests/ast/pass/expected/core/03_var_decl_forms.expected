@@ -1,0 +1,20 @@
+Program
+|   |-- VarDecl 'count' 2:1
+|   |   |-- Type 'Int' 2:1
+|   |   `-- Literal '10' <Int> 2:13
+|   |-- VarDecl 'ratio' 3:1
+|   |   `-- Type 'Double' 3:1
+|   |-- VarDecl 'numbers' 4:1
+|   |   |-- Type 'Array' 4:1
+|   |   |   `-- Type 'Int' 4:7
+|   |   `-- ArrayLiteral 4:22
+|   |       |-- Literal '1' <Int> 4:23
+|   |       |-- Literal '2' <Int> 4:26
+|   |       `-- Literal '3' <Int> 4:29
+|   |-- VarDecl 'matrix' 5:1
+|   |   `-- Type 'Array' 5:1
+|   |       `-- Type 'Array' 5:7
+|   |           `-- Type 'Double' 5:13
+|   `-- VarDecl 'position' 6:1
+|       `-- Type 'SpatialVector' 6:1
+|           `-- Type 'Frame::ECI' 6:15

@@ -1,20 +1,30 @@
-// main.cpp -- fake parser / token dumper.
-//   vyoma --dump-tokens file.vy
-// Calls the lexer one token at a time (like the real parser will) and prints
-// each token in the fixed format from the plan (section 5).
+#include <algorithm>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <string>
-#include "../../include/vyoma/lexer/lexer.h"
+#include <sstream>
+#include <iostream>
+
+#include "vyoma/lexer/lexer.h"
+#include "ast.hpp"
+#include "visitor.hpp"
+#include "ast_printer.hpp"
+#include "semantic/sema.hpp"
+#include "semantic/ast_optimizer.hpp"
+#include "semantic/constant_propagation.hpp"
 
 using namespace vyoma;
+
+extern ProgramNode *vyoma_ast_root;
+extern int vyoma_parse_errors;
+extern int yyparse();
 
 static std::string format_double(double d)
 {
     char buf[64];
     std::snprintf(buf, sizeof buf, "%.15g", d);
     std::string s = buf;
-    // always show a decimal point so 500 prints as 500.0
     if (s.find_first_of(".eEni") == std::string::npos)
         s += ".0";
     return s;
@@ -40,7 +50,6 @@ static void print_token(const Token &t)
     std::string pos = std::to_string(t.line) + ":" + std::to_string(t.col);
     std::string name = token_name(t.kind);
 
-    // columns: position padded to 7, kind padded to 15 (at least one space)
     std::printf("%-7s", pos.c_str());
     std::printf("%s%*s", name.c_str(),
                 name.size() < 15 ? static_cast<int>(15 - name.size()) : 1, "");
@@ -52,54 +61,115 @@ static void print_token(const Token &t)
     std::printf("\n");
 }
 
-#include "vyoma.tab.h"
+enum class DriverMode
+{
+    DumpTokens,
+    ParseOnly,
+    DumpAST,
+    DumpTypedAST,
+    DumpOptimizedAST,
+    DumpConstantPropagatedAST,
+    DumpCombinedOptimizedAST,
+    Check
+};
 
-extern int vyoma_parse_errors;
+// Constant propagation + AST optimizer, repeated until the tree stops changing.
+static void optimize_ast(ProgramNode *vyoma_ast_root)
+{
+    vyoma::semantic::ConstantPropagation propagation;
+    vyoma::semantic::ASTOptimizer optimizer;
+
+    // Iterate until neither pass changes the AST.
+    auto snapshot = [](ProgramNode *root) {
+        std::ostringstream output;
+        std::streambuf *previous = std::cout.rdbuf(output.rdbuf());
+
+        ASTPrinter printer(false);
+        root->accept(&printer);
+
+        std::cout.rdbuf(previous);
+        return output.str();
+    };
+
+    while (true)
+    {
+        const std::string before = snapshot(vyoma_ast_root);
+
+        propagation.run(vyoma_ast_root);
+        optimizer.run(vyoma_ast_root);
+
+        if (snapshot(vyoma_ast_root) == before)
+            break;
+    }
+}
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s [--dump-tokens] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
         return 2;
     }
 
-    bool dump_tokens = false;
+    DriverMode mode = DriverMode::Check; // Default mode
     const char *filepath = nullptr;
+    bool no_ast_opt = false;
 
-    if (std::strcmp(argv[1], "--dump-tokens") == 0)
+    for (int i = 1; i < argc; ++i)
     {
-        if (argc != 3)
+        std::string arg = argv[i];
+        if (arg == "--dump-tokens")
         {
-            std::fprintf(stderr, "usage: %s --dump-tokens <file.vy>\n", argv[0]);
+            mode = DriverMode::DumpTokens;
+        }
+        else if (arg == "--parse")
+        {
+            mode = DriverMode::ParseOnly;
+        }
+        else if (arg == "--dump-ast")
+        {
+            mode = DriverMode::DumpAST;
+        }
+        else if (arg == "--dump-typed-ast")
+        {
+            mode = DriverMode::DumpTypedAST;
+        }
+        else if (arg == "--dump-optimized-ast")
+        {
+            mode = DriverMode::DumpOptimizedAST;
+        }
+        else if (arg == "--dump-constant-propagated-ast")
+        {
+            mode = DriverMode::DumpConstantPropagatedAST;
+        }
+        else if (arg == "--dump-combined-optimized-ast")
+        {
+            mode = DriverMode::DumpCombinedOptimizedAST;
+        }
+        else if (arg == "--no-ast-opt")
+        {
+            no_ast_opt = true;
+        }
+        else if (arg == "--check")
+        {
+            mode = DriverMode::Check;
+        }
+        else if (arg[0] == '-')
+        {
+            std::fprintf(stderr, "error: unknown flag '%s'\n", argv[i]);
+            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
             return 2;
         }
-        dump_tokens = true;
-        filepath = argv[2];
-    }
-    else if (std::strcmp(argv[1], "--parse") == 0)
-    {
-        if (argc != 3)
+        else
         {
-            std::fprintf(stderr, "usage: %s --parse <file.vy>\n", argv[0]);
-            return 2;
+            filepath = argv[i];
         }
-        filepath = argv[2];
     }
-    else if (argv[1][0] == '-')
+
+    if (!filepath)
     {
-        std::fprintf(stderr, "error: unknown flag '%s'\n", argv[1]);
-        std::fprintf(stderr, "usage: %s [--dump-tokens] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "error: no input file specified\n");
         return 2;
-    }
-    else
-    {
-        if (argc != 2)
-        {
-            std::fprintf(stderr, "usage: %s <file.vy>\n", argv[0]);
-            return 2;
-        }
-        filepath = argv[1];
     }
 
     std::FILE *in = std::fopen(filepath, "r");
@@ -111,7 +181,8 @@ int main(int argc, char **argv)
 
     lexer_open(in);
 
-    if (dump_tokens)
+    // 1. Mode: --dump-tokens
+    if (mode == DriverMode::DumpTokens)
     {
         for (;;)
         {
@@ -131,11 +202,12 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    // 2. Run Parser
     int parse_result = yyparse();
     std::fclose(in);
 
     int lex_errors = lexer_error_count();
-    if (parse_result != 0 || vyoma_parse_errors > 0 || lex_errors > 0)
+    if (parse_result != 0 || vyoma_parse_errors > 0 || lex_errors > 0 || vyoma_ast_root == nullptr)
     {
         if (vyoma_parse_errors > 0)
         {
@@ -145,7 +217,89 @@ int main(int argc, char **argv)
         {
             std::fprintf(stderr, "%d lexical error(s)\n", lex_errors);
         }
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
         return 1;
     }
+
+    // 3. Mode: --parse
+    if (mode == DriverMode::ParseOnly)
+    {
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    // 4. Mode: --dump-ast
+    if (mode == DriverMode::DumpAST)
+    {
+        ASTPrinter printer;
+        vyoma_ast_root->accept(&printer);
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    // 5. Type-check before typed output or default checking.
+    vyoma::semantic::SemanticAnalyzer sema;
+    bool sema_ok = sema.analyze(vyoma_ast_root);
+    if (!sema_ok)
+    {
+        sema.diagnostics().print_all();
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 1;
+    }
+    if (mode == DriverMode::DumpConstantPropagatedAST)
+    {
+        vyoma::semantic::ConstantPropagation propagation;
+        propagation.run(vyoma_ast_root);
+
+        ASTPrinter printer(false);
+        vyoma_ast_root->accept(&printer);
+
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    if (mode == DriverMode::DumpCombinedOptimizedAST)
+    {
+        optimize_ast(vyoma_ast_root);
+
+        ASTPrinter printer(false);
+        vyoma_ast_root->accept(&printer);
+
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    if (mode == DriverMode::DumpOptimizedAST)
+    {
+        vyoma::semantic::ASTOptimizer optimizer;
+        optimizer.run(vyoma_ast_root);
+
+        ASTPrinter printer(false);
+        vyoma_ast_root->accept(&printer);
+
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    if (mode == DriverMode::DumpTypedAST)
+    {
+        if (!no_ast_opt)
+            optimize_ast(vyoma_ast_root);
+        ASTPrinter printer(true);
+        vyoma_ast_root->accept(&printer);
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+
+    delete vyoma_ast_root;
+    vyoma_ast_root = nullptr;
     return 0;
 }

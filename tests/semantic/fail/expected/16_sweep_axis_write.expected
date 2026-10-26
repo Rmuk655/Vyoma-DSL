@@ -1,0 +1,2 @@
+6:5: error: cannot assign to read-only variable 'sat'
+1 semantic error(s)

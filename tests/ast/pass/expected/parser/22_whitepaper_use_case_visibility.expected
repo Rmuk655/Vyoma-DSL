@@ -1,0 +1,90 @@
+Program
+|   |-- VarDecl 'orb' 2:1
+|   |   |-- Type 'Orbit' 2:1
+|   |   `-- FunctionCall 2:13
+|   |       |-- Ident 'Keplerian' 2:13
+|   |       |-- Literal '7000.0km' <Distance> 3:8
+|   |       |-- Literal '0.001' <Double> 3:21
+|   |       |-- Literal '98.2deg' <Angle> 3:31
+|   |       |-- Literal '0.0deg' <Angle> 4:11
+|   |       |-- Literal '0.0deg' <Angle> 4:25
+|   |       `-- Literal '0.0deg' <Angle> 4:37
+|   |-- VarDecl 'sat1' 6:1
+|   |   |-- Type 'Satellite' 6:1
+|   |   `-- StructInit 6:18
+|   |       |-- Type 'Satellite' 6:18
+|   |       `-- Field 'orbit'
+|   |           `-- Ident 'orb' 6:37
+|   |-- VarDecl 'shar' 8:1
+|   |   |-- Type 'GroundStation' 8:1
+|   |   `-- StructInit 8:22
+|   |       |-- Type 'GroundStation' 8:22
+|   |       |-- Field 'latitude'
+|   |       |   `-- Literal '13.72deg' <Angle> 9:15
+|   |       |-- Field 'longitude'
+|   |       |   `-- Literal '80.23deg' <Angle> 9:36
+|   |       |-- Field 'altitude'
+|   |       |   `-- Literal '1.0m' <Distance> 9:56
+|   |       `-- Field 'min_elevation'
+|   |           `-- Literal '10.0deg' <Angle> 10:20
+|   |-- VarDecl 'fleet' 13:1
+|   |   |-- Type 'Constellation' 13:1
+|   |   `-- ArrayLiteral 13:23
+|   |       `-- Ident 'sat1' 13:24
+|   |-- VarDecl 'network' 14:1
+|   |   |-- Type 'GroundNetwork' 14:1
+|   |   `-- ArrayLiteral 14:25
+|   |       `-- Ident 'shar' 14:26
+|   |-- VarDecl 'window' 15:1
+|   |   |-- Type 'TimeGrid' 15:1
+|   |   `-- TimeGrid 15:19
+|   |       |-- TypeConstructor 15:19
+|   |       |   |-- Type 'Epoch' 15:19
+|   |       |   `-- Literal '2026-10-01T00:00:00Z' <String> 15:25
+|   |       |-- TypeConstructor 16:19
+|   |       |   |-- Type 'Epoch' 16:19
+|   |       |   `-- Literal '2026-10-02T00:00:00Z' <String> 16:25
+|   |       `-- Literal '60s' <Duration> 16:54
+|   `-- Sweep 18:1
+|       |-- Axis 's'
+|       |   `-- Ident 'fleet' 18:13
+|       |-- Axis 'g'
+|       |   `-- Ident 'network' 18:25
+|       |-- TemporalAxis 't'
+|       |   `-- Ident 'window' 18:45
+|       `-- Block
+|           |-- VarDecl 'sat_pos' 19:5
+|           |   |-- Type 'SpatialVector' 19:5
+|           |   |   `-- Type 'Frame::ECEF' 19:19
+|           |   `-- TypeConstructor 19:42
+|           |       |-- Type 'SpatialVector' 19:42
+|           |       |   `-- Type 'Frame::ECEF' 19:56
+|           |       |-- Literal '1.0' <Double> 19:72
+|           |       |-- Literal '2.0' <Double> 19:80
+|           |       `-- Literal '3.0' <Double> 19:88
+|           |-- VarDecl 'station_pos' 20:5
+|           |   |-- Type 'SpatialVector' 20:5
+|           |   |   `-- Type 'Frame::ECEF' 20:19
+|           |   `-- TypeConstructor 20:46
+|           |       |-- Type 'SpatialVector' 20:46
+|           |       |   `-- Type 'Frame::ECEF' 20:60
+|           |       |-- Literal '1.0' <Double> 20:76
+|           |       |-- Literal '2.0' <Double> 20:84
+|           |       `-- Literal '3.0' <Double> 20:92
+|           |-- VarDecl 'el' 21:5
+|           |   |-- Type 'Angle' 21:5
+|           |   `-- MethodCall 'elevation' 21:16
+|           |       |-- Ident 'sat_pos' 21:16
+|           |       |-- Ident 'g' 21:34
+|           |       `-- Ident 't' 21:37
+|           `-- When 23:5
+|               |-- BinaryExpr 10 23:14
+|               |   |-- Ident 'el' 23:11
+|               |   `-- AttributeAccess 'min_elevation' 23:17
+|               |       `-- Ident 'g' 23:17
+|               `-- Block
+|                   `-- VarDecl 'slant_range' 24:9
+|                       |-- Type 'Distance' 24:9
+|                       `-- MethodCall 'distance' 24:32
+|                           |-- Ident 'sat_pos' 24:32
+|                           `-- Ident 'station_pos' 24:49

@@ -1,0 +1,11 @@
+Program
+|   |-- VarDecl 'x' 2:1
+|   |   |-- Type 'Double' 2:1
+|   |   `-- AttributeAccess 'x' 2:12
+|   |       `-- Ident 'point' 2:12
+|   `-- VarDecl 'deep' 3:1
+|       |-- Type 'Double' 3:1
+|       `-- AttributeAccess 'd' 3:15
+|           `-- AttributeAccess 'c' 3:15
+|               `-- AttributeAccess 'b' 3:15
+|                   `-- Ident 'a' 3:15

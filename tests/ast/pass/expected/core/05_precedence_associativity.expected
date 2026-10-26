@@ -1,0 +1,39 @@
+Program
+|   |-- VarDecl 't1' 3:1
+|   |   |-- Type 'Double' 3:1
+|   |   `-- BinaryExpr 0 3:15
+|   |       |-- Ident 'a' 3:13
+|   |       `-- BinaryExpr 2 3:19
+|   |           |-- Ident 'b' 3:17
+|   |           `-- Ident 'c' 3:21
+|   |-- VarDecl 't2' 5:1
+|   |   |-- Type 'Double' 5:1
+|   |   `-- BinaryExpr 2 5:21
+|   |       |-- BinaryExpr 0 5:16
+|   |       |   |-- Ident 'a' 5:14
+|   |       |   `-- Ident 'b' 5:18
+|   |       `-- Ident 'c' 5:23
+|   |-- VarDecl 't3' 7:1
+|   |   |-- Type 'Double' 7:1
+|   |   `-- BinaryExpr 1 7:19
+|   |       |-- BinaryExpr 1 7:15
+|   |       |   |-- Ident 'a' 7:13
+|   |       |   `-- Ident 'b' 7:17
+|   |       `-- Ident 'c' 7:21
+|   |-- VarDecl 't4' 9:1
+|   |   |-- Type 'Boolean' 9:1
+|   |   `-- BinaryExpr 9 9:20
+|   |       |-- BinaryExpr 0 9:16
+|   |       |   |-- Ident 'a' 9:14
+|   |       |   `-- Ident 'b' 9:18
+|   |       `-- BinaryExpr 2 9:24
+|   |           |-- Ident 'c' 9:22
+|   |           `-- Ident 'd' 9:26
+|   `-- VarDecl 't5' 11:1
+|       |-- Type 'Boolean' 11:1
+|       `-- BinaryExpr 12 11:17
+|           |-- UnaryExpr 1 0:0
+|           |   `-- Ident 'x' 11:15
+|           `-- BinaryExpr 11 11:22
+|               |-- Ident 'y' 11:20
+|               `-- Ident 'z' 11:25

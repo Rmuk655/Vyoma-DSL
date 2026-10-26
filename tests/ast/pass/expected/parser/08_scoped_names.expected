@@ -1,0 +1,17 @@
+Program
+|   |-- VarDecl 'selected' 2:1
+|   |   |-- Type 'Frame' 2:1
+|   |   `-- Ident 'Frame::ECI' 2:18
+|   |-- VarDecl 'cone' 3:1
+|   |   |-- Type 'FOV' 3:1
+|   |   `-- FunctionCall 3:12
+|   |       |-- Ident 'FOV::Circular' 3:12
+|   |       `-- Literal '15.0deg' <Angle> 3:38
+|   |-- VarDecl 'law' 4:1
+|   |   |-- Type 'AttitudeLaw' 4:1
+|   |   `-- FunctionCall 4:19
+|   |       |-- Ident 'AttitudeLaw::TargetTracking' 4:19
+|   |       `-- Ident 'target' 4:47
+|   `-- VarDecl 'none' 5:1
+|       |-- Type 'Sensor' 5:1
+|       `-- Ident 'Sensor::None' 5:15

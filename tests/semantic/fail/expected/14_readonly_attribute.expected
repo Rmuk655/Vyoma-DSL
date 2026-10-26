@@ -1,0 +1,2 @@
+2:1: error: cannot assign to read-only attribute 'a' of Orbit
+1 semantic error(s)

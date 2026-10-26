@@ -3,7 +3,6 @@ Int count = 3;
 Double ratio = 1.25;
 Boolean enabled = true;
 String label = "parser test";
-Void nothing;
 Distance distance;
 Angle angle;
 Duration duration;

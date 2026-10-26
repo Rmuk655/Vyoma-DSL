@@ -1,0 +1,17 @@
+Program
+|   |-- VarDecl 'grid' 2:1
+|   |   |-- Type 'TimeGrid' 2:1
+|   |   `-- TimeGrid 2:17
+|   |       |-- Ident 'start_epoch' 2:17
+|   |       |-- Ident 'end_epoch' 2:32
+|   |       `-- Literal '60s' <Duration> 2:47
+|   `-- VarDecl 'grid2' 3:1
+|       |-- Type 'TimeGrid' 3:1
+|       `-- TimeGrid 3:18
+|           |-- TypeConstructor 3:18
+|           |   |-- Type 'Epoch' 3:18
+|           |   `-- Literal '2026-01-01T00:00:00Z' <String> 3:24
+|           |-- TypeConstructor 3:51
+|           |   |-- Type 'Epoch' 3:51
+|           |   `-- Literal '2026-01-02T00:00:00Z' <String> 3:57
+|           `-- Literal '5min' <Duration> 3:86

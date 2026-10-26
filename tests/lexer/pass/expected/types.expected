@@ -2,8 +2,7 @@
 2:5    KW_DOUBLE      Double
 2:12   KW_BOOLEAN     Boolean
 2:20   KW_STRING      String
-2:27   KW_VOID        Void
-2:32   KW_ARRAY       Array
+2:27   KW_ARRAY       Array
 3:1    KW_DISTANCE    Distance
 3:10   KW_ANGLE       Angle
 3:16   KW_DURATION    Duration

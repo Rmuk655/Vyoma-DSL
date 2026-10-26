@@ -1,0 +1,10 @@
+Program
+|   |-- VarDecl 'x' 1:1
+|   |   |-- Type 'Double' 1:1
+|   |   `-- Literal '2.5' <Double> 1:12
+|   |-- VarDecl 'y' 2:1
+|   |   |-- Type 'Double' 2:1
+|   |   `-- Literal '2.5' <Double> 2:12
+|   `-- VarDecl 'z' 3:1
+|       |-- Type 'Double' 3:1
+|       `-- Literal '5' <Double> 3:14

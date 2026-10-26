@@ -1,5 +1,5 @@
 // types.vy -- type keywords (plan 2.2)
-Int Double Boolean String Void Array
+Int Double Boolean String Array
 Distance Angle Duration Epoch TimeGrid
 SpatialVector Frame Orbit FOV Sensor AttitudeLaw
 Satellite GroundStation Target Constellation GroundNetwork
