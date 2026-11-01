@@ -107,7 +107,7 @@ struct SweepAxis {
 class LiteralNode : public ExprNode {
 public:
     std::string value;
-    std::string literal_type; // "Int", "Double", "String", "Distance", "Angle", "Duration", "Bool"
+    std::string literal_type; // "Int", "Double", "String", "Distance", "Angle", "Duration", "Boolean"
     LiteralNode(const std::string& val, const std::string& type, int l = 0, int c = 0)
         : ExprNode(l, c), value(val), literal_type(type) {}
     void accept(ASTVisitor* visitor) override { visitor->visit(this); }
