@@ -9,6 +9,8 @@
 #include "parser/visitor.hpp"
 #include "semantic/types.hpp"
 
+#include "dialect/VyomaDialect.h"
+
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
@@ -862,7 +864,8 @@ struct ElevationStrengthReduction : public mlir::OpRewritePattern<mlir::arith::C
 
 void prepareContext(mlir::MLIRContext& ctx) {
     ctx.loadDialect<mlir::arith::ArithDialect, mlir::func::FuncDialect,
-                    mlir::memref::MemRefDialect, mlir::scf::SCFDialect>();
+                    mlir::memref::MemRefDialect, mlir::scf::SCFDialect,
+                    vyoma::dialect::VyomaDialect>();
     ctx.allowUnregisteredDialects();
 }
 

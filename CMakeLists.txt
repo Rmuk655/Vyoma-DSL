@@ -15,9 +15,22 @@ if(VYOMA_BUILD_BACKEND)
     set(MLIR_DIR "/usr/lib/llvm-21/lib/cmake/mlir" CACHE PATH "MLIR CMake package")
     set(LLVM_DIR "/usr/lib/llvm-21/lib/cmake/llvm" CACHE PATH "LLVM CMake package")
     find_package(MLIR REQUIRED CONFIG)
+    include(AddMLIR)
     message(STATUS "Using MLIRConfig.cmake in: ${MLIR_DIR}")
     message(STATUS "Using LLVMConfig.cmake in: ${LLVM_DIR}")
-    # backend targets (vyoma-opt, dialect, passes, lowering) are added here by the Toolchain workstream
+
+    set(LLVM_TARGET_DEFINITIONS ${CMAKE_CURRENT_SOURCE_DIR}/src/dialect/Vyoma.td)
+    mlir_tablegen(VyomaOps.h.inc -gen-op-decls)
+    mlir_tablegen(VyomaOps.cpp.inc -gen-op-defs)
+    add_public_tablegen_target(VyomaOpsIncGen)
+
+    add_library(vyoma_dialect STATIC src/dialect/VyomaDialect.cpp)
+    add_dependencies(vyoma_dialect VyomaOpsIncGen)
+    target_include_directories(vyoma_dialect PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(vyoma_dialect PUBLIC MLIRIR)
 endif()
 
 set(PARSER_Y
