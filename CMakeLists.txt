@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(vyoma LANGUAGES CXX)
+project(vyoma LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,12 +14,20 @@ option(VYOMA_BUILD_BACKEND "Build the MLIR backend (needs libmlir-21-dev, see re
 if(VYOMA_BUILD_BACKEND)
     set(MLIR_DIR "/usr/lib/llvm-21/lib/cmake/mlir" CACHE PATH "MLIR CMake package")
     set(LLVM_DIR "/usr/lib/llvm-21/lib/cmake/llvm" CACHE PATH "LLVM CMake package")
+    find_package(LLVM REQUIRED CONFIG)
     find_package(MLIR REQUIRED CONFIG)
+    if(NOT LLVM_VERSION_MAJOR EQUAL 21)
+        message(FATAL_ERROR "Vyoma requires LLVM 21, found LLVM ${LLVM_VERSION_MAJOR}")
+    endif()
+    if(NOT MLIR_VERSION_MAJOR EQUAL 21)
+        message(FATAL_ERROR "Vyoma requires MLIR 21, found MLIR ${MLIR_VERSION_MAJOR}")
+    endif()
     # MLIR's package config does not automatically add its helper-module
     # directory to CMAKE_MODULE_PATH on all distributions (notably Ubuntu).
     list(APPEND CMAKE_MODULE_PATH "${MLIR_CMAKE_DIR}" "${LLVM_CMAKE_DIR}")
     # AddMLIR's TableGen helpers rely on functions provided by AddLLVM.
     include(AddLLVM)
+    include(TableGen)
     include(AddMLIR)
     # Make LLVM/MLIR TableGen includes (e.g. mlir/IR/OpBase.td) visible.
     include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
@@ -33,7 +41,7 @@ if(VYOMA_BUILD_BACKEND)
 
     add_library(vyoma_dialect STATIC src/dialect/VyomaDialect.cpp)
     add_dependencies(vyoma_dialect VyomaOpsIncGen)
-    target_include_directories(vyoma_dialect PRIVATE
+    target_include_directories(vyoma_dialect PUBLIC
         ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
@@ -75,17 +83,17 @@ target_include_directories(vyoma PRIVATE
 )
 
 add_custom_target(test
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lexer_tests.sh
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lexer_tests.sh
             -b $<TARGET_FILE:vyoma>
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_parser_tests.sh
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_parser_tests.sh
             -b $<TARGET_FILE:vyoma>
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vyoma_parser_tests.sh
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vyoma_parser_tests.sh
             -b $<TARGET_FILE:vyoma>
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_ast_tests.sh
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_ast_tests.sh
             -b $<TARGET_FILE:vyoma>
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_semantic_tests.sh
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_semantic_tests.sh
             -b $<TARGET_FILE:vyoma>
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_optimized_ast_tests.sh
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_optimized_ast_tests.sh
             -b $<TARGET_FILE:vyoma>
     DEPENDS vyoma
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
