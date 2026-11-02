@@ -15,7 +15,14 @@ if(VYOMA_BUILD_BACKEND)
     set(MLIR_DIR "/usr/lib/llvm-21/lib/cmake/mlir" CACHE PATH "MLIR CMake package")
     set(LLVM_DIR "/usr/lib/llvm-21/lib/cmake/llvm" CACHE PATH "LLVM CMake package")
     find_package(MLIR REQUIRED CONFIG)
+    # MLIR's package config does not automatically add its helper-module
+    # directory to CMAKE_MODULE_PATH on all distributions (notably Ubuntu).
+    list(APPEND CMAKE_MODULE_PATH "${MLIR_CMAKE_DIR}" "${LLVM_CMAKE_DIR}")
+    # AddMLIR's TableGen helpers rely on functions provided by AddLLVM.
+    include(AddLLVM)
     include(AddMLIR)
+    # Make LLVM/MLIR TableGen includes (e.g. mlir/IR/OpBase.td) visible.
+    include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
     message(STATUS "Using MLIRConfig.cmake in: ${MLIR_DIR}")
     message(STATUS "Using LLVMConfig.cmake in: ${LLVM_DIR}")
 

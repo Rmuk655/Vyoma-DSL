@@ -1,0 +1,53 @@
+name: Vyoma CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend build and full regression suite
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install frontend dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ flex bison cmake make
+      - name: Configure
+        run: cmake -S . -B build -G "Unix Makefiles"
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Make optimized AST test runner executable
+        run: chmod +x tests/run_optimized_ast_tests.sh
+      - name: Run all regression suites
+        run: cmake --build build --target test --parallel 2
+
+  mlir-backend:
+    name: MLIR dialect backend build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add LLVM apt repository
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+      - name: Install LLVM and MLIR 21 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ flex bison cmake make llvm-21-dev libmlir-21-dev mlir-21-tools clang-21 llvm-21-tools
+      - name: Configure backend
+        run: |
+          cmake -S . -B build-backend -G "Unix Makefiles" \
+            -DVYOMA_BUILD_BACKEND=ON \
+            -DMLIR_DIR=/usr/lib/llvm-21/lib/cmake/mlir \
+            -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
+      - name: Build backend targets
+        run: cmake --build build-backend --parallel 2
