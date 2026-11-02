@@ -14,6 +14,12 @@
 #include "semantic/ast_optimizer.hpp"
 #include "semantic/constant_propagation.hpp"
 
+#ifdef VYOMA_BUILD_BACKEND
+#include "mlirgen/mlirgen.h"
+#include "llvm/Support/raw_ostream.h"
+#include "mlir/IR/MLIRContext.h"
+#endif
+
 using namespace vyoma;
 
 extern ProgramNode *vyoma_ast_root;
@@ -70,6 +76,7 @@ enum class DriverMode
     DumpOptimizedAST,
     DumpConstantPropagatedAST,
     DumpCombinedOptimizedAST,
+    EmitMLIR,
     Check
 };
 
@@ -107,7 +114,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
         return 2;
     }
 
@@ -146,6 +153,15 @@ int main(int argc, char **argv)
         {
             mode = DriverMode::DumpCombinedOptimizedAST;
         }
+        else if (arg == "--emit-mlir")
+        {
+#ifdef VYOMA_BUILD_BACKEND
+            mode = DriverMode::EmitMLIR;
+#else
+            std::fprintf(stderr, "error: --emit-mlir requires a backend build\n");
+            return 2;
+#endif
+        }
         else if (arg == "--no-ast-opt")
         {
             no_ast_opt = true;
@@ -157,7 +173,7 @@ int main(int argc, char **argv)
         else if (arg[0] == '-')
         {
             std::fprintf(stderr, "error: unknown flag '%s'\n", argv[i]);
-            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
             return 2;
         }
         else
@@ -298,6 +314,31 @@ int main(int argc, char **argv)
         vyoma_ast_root = nullptr;
         return 0;
     }
+
+#ifdef VYOMA_BUILD_BACKEND
+    if (mode == DriverMode::EmitMLIR)
+    {
+        if (!no_ast_opt)
+            optimize_ast(vyoma_ast_root);
+
+        mlir::MLIRContext context;
+        auto module = vyoma::mlirgen::generate(context, vyoma_ast_root, filepath);
+        if (!module)
+        {
+            std::fprintf(stderr, "error: failed to generate verified MLIR for '%s'\n", filepath);
+            delete vyoma_ast_root;
+            vyoma_ast_root = nullptr;
+            return 1;
+        }
+
+        module->print(llvm::outs());
+        llvm::outs() << '\n';
+        llvm::outs().flush();
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 0;
+    }
+#endif
 
     delete vyoma_ast_root;
     vyoma_ast_root = nullptr;

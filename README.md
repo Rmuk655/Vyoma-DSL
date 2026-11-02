@@ -17,6 +17,18 @@ make check-tools BACKEND=1    # also the MLIR 21 toolchain (mlir-opt-21, clang-2
 
 The front end (lexer, parser, AST, semantic analysis) needs only g++ (C++17), flex, bison, cmake and make. The MLIR backend additionally needs LLVM/MLIR 21 (`llvm-21-dev libmlir-21-dev mlir-21-tools clang-21 llvm-21-tools`) and is enabled with `cmake -S . -B build -DVYOMA_BUILD_BACKEND=ON`.
 
+When the backend is enabled, `--emit-mlir` runs parsing, semantic analysis, AST
+optimization, and MLIR generation, then prints the verified MLIR module:
+
+```bash
+cmake -S . -B build -DVYOMA_BUILD_BACKEND=ON
+cmake --build build
+./build/vyoma --emit-mlir tests/<example>.vy
+```
+
+The backend currently emits MLIR only; lowering to LLVM and native executable
+generation are separate planned stages.
+
 ## Build with CMake
 
 From the project root (the directory containing `CMakeLists.txt`):

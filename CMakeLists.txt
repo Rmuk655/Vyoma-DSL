@@ -41,6 +41,7 @@ if(VYOMA_BUILD_BACKEND)
 
     add_library(vyoma_dialect STATIC src/dialect/VyomaDialect.cpp)
     add_dependencies(vyoma_dialect VyomaOpsIncGen)
+    target_compile_options(vyoma_dialect PRIVATE -fno-rtti)
     target_include_directories(vyoma_dialect PUBLIC
         ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -74,6 +75,21 @@ add_executable(vyoma
     ${FLEX_VyomaLexer_OUTPUTS}
     ${BISON_VyomaParser_OUTPUTS}
 )
+
+if(VYOMA_BUILD_BACKEND)
+    target_sources(vyoma PRIVATE src/mlirgen/mlirgen.cpp)
+    target_compile_definitions(vyoma PRIVATE VYOMA_BUILD_BACKEND=1)
+    target_link_libraries(vyoma PRIVATE
+        vyoma_dialect
+        MLIRArithDialect
+        MLIRFuncDialect
+        MLIRMemRefDialect
+        MLIRSCFDialect
+        MLIRRewrite
+        MLIRTransforms
+    )
+    set_source_files_properties(src/mlirgen/mlirgen.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
+endif()
 
 target_include_directories(vyoma PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include

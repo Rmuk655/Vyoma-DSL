@@ -159,6 +159,7 @@ std::string mnemonicOf(const TypeNode* t) {
             if (const char* n = domainName(kind)) return n;
             return "unknown";
     }
+}
 
 bool parseQuantity(llvm::StringRef lexeme, K kind, double& out) {
     size_t i = lexeme.size();
@@ -189,6 +190,42 @@ bool parseQuantity(llvm::StringRef lexeme, K kind, double& out) {
         case K::Duration: return lookup(duration, std::size(duration));
         default: return false;
     }
+}
+
+class IdentifierProbe final : public ASTVisitor {
+public:
+    IdentifierNode* result = nullptr;
+
+    void visit(IdentifierNode* node) override { result = node; }
+    void visit(ProgramNode*) override {}
+    void visit(BlockNode*) override {}
+    void visit(VarDeclNode*) override {}
+    void visit(AssignNode*) override {}
+    void visit(ExprStmtNode*) override {}
+    void visit(SweepStmtNode*) override {}
+    void visit(WhenStmtNode*) override {}
+    void visit(LiteralNode*) override {}
+    void visit(BinaryExprNode*) override {}
+    void visit(UnaryExprNode*) override {}
+    void visit(ArrayLiteralNode*) override {}
+    void visit(ArrayIndexNode*) override {}
+    void visit(AttributeAccessNode*) override {}
+    void visit(MethodCallNode*) override {}
+    void visit(FunctionCallNode*) override {}
+    void visit(TypeConstructorNode*) override {}
+    void visit(StructInitNode*) override {}
+    void visit(TimeGridNode*) override {}
+    void visit(TypeNode*) override {}
+    void visit(Argument*) override {}
+    void visit(FieldInit*) override {}
+    void visit(SweepAxis*) override {}
+};
+
+IdentifierNode* findIdentifier(ASTNode* node) {
+    if (!node) return nullptr;
+    IdentifierProbe probe;
+    node->accept(&probe);
+    return probe.result;
 }
 
 
@@ -266,7 +303,7 @@ public:
 
     void visit(AssignNode* node) override {
         mlir::Location l = locOf(node);
-        auto* id = dynamic_cast<IdentifierNode*>(node->lvalue);
+        auto* id = findIdentifier(node->lvalue);
         if (!id) {
             fail(l) << "only plain variables are assignable for now (no field or element assignment)";
             return;
@@ -563,7 +600,7 @@ public:
 
     void visit(FunctionCallNode* node) override {
         mlir::Location l = locOf(node);
-        auto* callee = dynamic_cast<IdentifierNode*>(node->function);
+        auto* callee = findIdentifier(node->function);
         if (!callee) {
             fail(l) << "only direct calls by name are supported";
             return;
@@ -679,7 +716,7 @@ private:
     }
 
     mlir::Value f64Const(mlir::Location l, double v) {
-        return builder.create<mlir::arith::ConstantFloatOp>(l, llvm::APFloat(v), builder.getF64Type());
+        return builder.create<mlir::arith::ConstantFloatOp>(l, builder.getF64Type(), llvm::APFloat(v));
     }
 
     mlir::Value createSlot(mlir::Location l, mlir::Type elemTy) {
@@ -883,7 +920,7 @@ void registerDomainOptimizations(mlir::RewritePatternSet& patterns) {
 mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module) {
     mlir::RewritePatternSet patterns(module.getContext());
     registerDomainOptimizations(patterns);
-    return mlir::applyPatternsAndFoldGreedily(module, std::move(patterns));
+    return mlir::applyPatternsGreedily(module, std::move(patterns));
 }
 
 }  // namespace mlirgen
