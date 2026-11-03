@@ -24,6 +24,8 @@ def Vyoma_SweepOp : Vyoma_Op<"sweep"> {
   );
 
   let regions = (region AnyRegion:$body);
+
+  let hasVerifier = 1;
 }
 
 // Sweep terminator
