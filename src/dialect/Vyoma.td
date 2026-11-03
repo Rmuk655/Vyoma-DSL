@@ -1,5 +1,6 @@
 // Formal operation definitions for the domain-level Vyoma IR.
 include "mlir/IR/OpBase.td"
+include "mlir/Interfaces/SideEffectInterfaces.td"
 
 def Vyoma_Dialect : Dialect {
   let name = "vyoma";
@@ -100,7 +101,7 @@ def Vyoma_ElevationOp : Vyoma_Op<"elevation", [Pure]> {
   let arguments = (ins
     AnyType:$position,
     AnyType:$station,
-    AnyType:$epoch
+    Optional<AnyType>:$epoch
   );
 
   let results = (outs AnyType:$elevation);
@@ -113,14 +114,14 @@ def Vyoma_SinElevationOp : Vyoma_Op<"sin_elevation", [Pure]> {
   let arguments = (ins
     AnyType:$position,
     AnyType:$station,
-    AnyType:$epoch
+    Optional<AnyType>:$epoch
   );
 
   let results = (outs AnyType:$elevation);
 }
 
 // Time grid
-def Vyoma_TimeGridOp : Vyoma_Op<"timegrid"> {
+def Vyoma_TimeGridOp : Vyoma_Op<"timegrid", [Pure]> {
   let summary = "construct a time grid";
 
   let arguments = (ins
@@ -148,7 +149,7 @@ def Vyoma_CallOp : Vyoma_Op<"call"> {
 }
 
 // Domain object construction
-def Vyoma_ConstructOp : Vyoma_Op<"construct"> {
+def Vyoma_ConstructOp : Vyoma_Op<"construct", [Pure]> {
   let summary = "construct a Vyoma domain value";
 
   let arguments = (ins
@@ -160,7 +161,7 @@ def Vyoma_ConstructOp : Vyoma_Op<"construct"> {
 }
 
 // Field access
-def Vyoma_GetFieldOp : Vyoma_Op<"get_field"> {
+def Vyoma_GetFieldOp : Vyoma_Op<"get_field", [Pure]> {
   let summary = "read a field from a Vyoma domain value";
 
   let arguments = (ins
@@ -172,25 +173,23 @@ def Vyoma_GetFieldOp : Vyoma_Op<"get_field"> {
 }
 
 // Named symbols
-def Vyoma_SymbolOp : Vyoma_Op<"symbol"> {
+def Vyoma_SymbolOp : Vyoma_Op<"symbol", [Pure]> {
   let summary = "materialize a named Vyoma symbol";
 
   let arguments = (ins StrAttr:$name);
-
   let results = (outs AnyType:$result);
 }
 
 // Array construction
-def Vyoma_MakeArrayOp : Vyoma_Op<"make_array"> {
+def Vyoma_MakeArrayOp : Vyoma_Op<"make_array", [Pure]> {
   let summary = "construct an array from its elements";
 
   let arguments = (ins Variadic<AnyType>:$elements);
-
   let results = (outs AnyType:$array);
 }
 
 // Array indexing
-def Vyoma_IndexOp : Vyoma_Op<"index"> {
+def Vyoma_IndexOp : Vyoma_Op<"index", [Pure]> {
   let summary = "index a Vyoma array";
 
   let arguments = (ins
@@ -203,19 +202,17 @@ def Vyoma_IndexOp : Vyoma_Op<"index"> {
 }
 
 // String constant
-def Vyoma_ConstStringOp : Vyoma_Op<"const_string"> {
+def Vyoma_ConstStringOp : Vyoma_Op<"const_string", [Pure]> {
   let summary = "materialize an immutable string constant";
 
   let arguments = (ins StrAttr:$value);
-
   let results = (outs AnyType:$string);
 }
 
 // Domain type conversion
-def Vyoma_CastOp : Vyoma_Op<"cast"> {
+def Vyoma_CastOp : Vyoma_Op<"cast", [Pure]> {
   let summary = "convert between compatible Vyoma domain types";
 
   let arguments = (ins AnyType:$input);
-
   let results = (outs AnyType:$output);
 }
