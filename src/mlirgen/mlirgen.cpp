@@ -1081,9 +1081,9 @@ struct ElevationStrengthReduction : public mlir::OpRewritePattern<mlir::arith::C
 // Optimization 2: Orbit Position Split (Whitepaper §4.6 & Plan O3)
 // Splits sat_position into orbit_prep(sat) and orbit_eval(prep, epoch)
 // ===========================================================================
-struct OrbitPositionSplit : public mlir::OpRewritePattern<mlir::Operation> {
+struct OrbitPositionSplit : public mlir::RewritePattern {
     OrbitPositionSplit(mlir::MLIRContext* context)
-        : OpRewritePattern<mlir::Operation>(context, /*benefit=*/1) {}
+        : RewritePattern(MatchAnyOpTypeTag(), /*benefit=*/1, context) {}
 
     mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
                                         mlir::PatternRewriter& rewriter) const override {
@@ -1119,9 +1119,9 @@ struct OrbitPositionSplit : public mlir::OpRewritePattern<mlir::Operation> {
 // Optimization 3: Sweep Invariant Hoisting (Whitepaper §4.1, §4.2 & Plan O1)
 // Hoists pure loop-invariant domain computations out of vyoma.sweep regions.
 // ===========================================================================
-struct SweepInvariantHoisting : public mlir::OpRewritePattern<mlir::Operation> {
+struct SweepInvariantHoisting : public mlir::RewritePattern {
     SweepInvariantHoisting(mlir::MLIRContext* context)
-        : OpRewritePattern<mlir::Operation>(context, /*benefit=*/1) {}
+        : RewritePattern(MatchAnyOpTypeTag(), /*benefit=*/1, context) {}
 
     mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
                                         mlir::PatternRewriter& rewriter) const override {
