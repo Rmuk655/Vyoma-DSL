@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <string>
 
@@ -45,8 +46,8 @@ namespace {
 //                 one region; block args = one per axis (element type), then time (f64)
 //   vyoma.yield   region terminator
 //   vyoma.sat_position(sat, epoch) -> vector<..>
-//   vyoma.elevation(vector, station) -> f64 (radians, in [-pi/2, pi/2])
-//   vyoma.sin_elevation(vector, station) -> f64      (created by the O3 pass)
+//   vyoma.elevation(vector, station, epoch) -> f64 (radians, in [-pi/2, pi/2])
+//   vyoma.sin_elevation(vector, station, epoch) -> f64 (created by the O3 pass)
 //   vyoma.timegrid(start, end, step) -> !vyoma.timegrid
 //   vyoma.call(args...) {callee, arg_names, method?}  free functions + other methods
 //   vyoma.construct(args...) {arg_names}              Type(...) and Type{...}
@@ -108,8 +109,25 @@ std::string mnemonicOf(const semantic::Type* t) {
         case K::Angle:
         case K::Duration:
         case K::Epoch: return "f64";
-        case K::Array: return "array<" + mnemonicOf(t->elem_type) + ">";
-        case K::SpatialVector: return "vector<" + lowered(semantic::frame_to_string(t->frame)) + ">";
+        case K::Array: {
+            if (!t->elem_type || t->elem_type->kind == K::Error ||
+                t->elem_type->kind == K::Void)
+                return "unknown";
+
+            std::string elem = mnemonicOf(t->elem_type);
+            if (elem == "unknown") return "unknown";
+
+            return "array<" + elem + ">";
+        }
+        case K::SpatialVector: {
+            std::string frame = lowered(semantic::frame_to_string(t->frame));
+
+            if (frame != "eci" && frame != "ecef" &&
+                frame != "enu" && frame != "body")
+                return "unknown";
+
+            return "vector<" + frame + ">";
+        }
         default:
             if (const char* n = domainName(t->kind)) return n;
             return "unknown";
@@ -144,15 +162,28 @@ std::string mnemonicOf(const TypeNode* t) {
         case K::Angle:
         case K::Duration:
         case K::Epoch: return "f64";
-        case K::Array:
-            return "array<" + (t->type_params.size() == 1 ? mnemonicOf(t->type_params[0]) : "unknown") + ">";
+        case K::Array: {
+            if (t->type_params.size() != 1 || !t->type_params[0])
+                return "unknown";
+
+            std::string elem = mnemonicOf(t->type_params[0]);
+            if (elem == "unknown") return "unknown";
+
+            return "array<" + elem + ">";
+        }
         case K::SpatialVector: {
-            std::string frame = "unknown";
-            if (t->type_params.size() == 1) {
-                const std::string& n = t->type_params[0]->type_name;
-                auto pos = n.rfind("::");
-                frame = lowered(pos == std::string::npos ? n : n.substr(pos + 2));
-            }
+            if (t->type_params.size() != 1 || !t->type_params[0])
+                return "unknown";
+
+            const std::string& n = t->type_params[0]->type_name;
+            auto pos = n.rfind("::");
+            std::string frame = lowered(
+                pos == std::string::npos ? n : n.substr(pos + 2));
+
+            if (frame != "eci" && frame != "ecef" &&
+                frame != "enu" && frame != "body")
+                return "unknown";
+
             return "vector<" + frame + ">";
         }
         default:
@@ -173,7 +204,7 @@ bool parseQuantity(llvm::StringRef lexeme, K kind, double& out) {
     struct Entry { const char* unit; double scale; };
     static const Entry distance[] = {{"m", 1.0}, {"km", 1e3}, {"cm", 1e-2}, {"mm", 1e-3}};
     static const Entry angle[] = {{"rad", 1.0}, {"deg", llvm::numbers::pi / 180.0}};
-    static const Entry duration[] = {{"s", 1.0}, {"ms", 1e-3}, {"min", 60.0}, {"h", 3600.0}, {"d", 86400.0}};
+    static const Entry duration[] = {{"s", 1.0}, {"ms", 1e-3}, {"min", 60.0}, {"hours", 3600.0}, {"days", 86400.0}};
 
     auto lookup = [&](const Entry* table, size_t n) {
         for (size_t k = 0; k < n; ++k) {
@@ -474,9 +505,63 @@ public:
 
     void visit(BinaryExprNode* node) override {
         mlir::Location l = locOf(node);
+
         mlir::Value lhs = evalValue(node->left);
+        if (!lhs) return;
+
+        if (node->op == BinOp::And || node->op == BinOp::Or) {
+            if (!lhs.getType().isInteger(1)) {
+                fail(l) << "logical operators require Boolean operands";
+                return;
+            }
+
+            auto ifOp = builder.create<mlir::scf::IfOp>(
+                l, mlir::TypeRange{builder.getI1Type()}, lhs, true);
+
+            auto buildBranch = [&](mlir::Block* block, bool evaluateRhs,
+                                bool constantValue) -> bool {
+                mlir::OpBuilder::InsertionGuard guard(builder);
+
+                if (block->getTerminator())
+                    block->getTerminator()->erase();
+
+                builder.setInsertionPointToEnd(block);
+
+                mlir::Value result;
+
+                if (evaluateRhs) {
+                    result = evalValue(node->right);
+
+                    if (!result) return false;
+
+                    if (!result.getType().isInteger(1)) {
+                        fail(l) << "logical operators require Boolean operands";
+                        return false;
+                    }
+                } else {
+                    result = builder.create<mlir::arith::ConstantIntOp>(
+                        l, constantValue ? 1 : 0, 1);
+                }
+
+                builder.create<mlir::scf::YieldOp>(l, result);
+                return true;
+            };
+
+            if (node->op == BinOp::And) {
+                if (!buildBranch(ifOp.thenBlock(), true, false)) return;
+                if (!buildBranch(ifOp.elseBlock(), false, false)) return;
+            } else {
+                if (!buildBranch(ifOp.thenBlock(), false, true)) return;
+                if (!buildBranch(ifOp.elseBlock(), true, false)) return;
+            }
+
+            returnValue = ifOp.getResult(0);
+            return;
+        }
+
         mlir::Value rhs = evalValue(node->right);
-        if (!lhs || !rhs) return;
+        if (!rhs) return;
+
         if (!unify(l, lhs, rhs)) return;
 
         mlir::Type ty = lhs.getType();
@@ -550,10 +635,18 @@ public:
         mlir::Value arr = evalValue(node->array_obj);
         mlir::Value idx = coerce(l, evalValue(node->index), builder.getI64Type());
         mlir::Type ty = lowerType(node->semantic_type, l);
-        if (!arr || !idx || !ty) return;
-        returnValue = emit1(opname::Index, l, ty, {arr, idx});
-    }
 
+        if (!arr || !idx || !ty) return;
+
+        llvm::SmallVector<mlir::NamedAttribute, 1> attrs;
+
+        if (node->no_bounds_check) {
+            attrs.push_back(
+                builder.getNamedAttr("no_bounds_check", builder.getUnitAttr()));
+        }
+
+        returnValue = emit1(opname::Index, l, ty, {arr, idx}, attrs);
+    }
     void visit(AttributeAccessNode* node) override {
         mlir::Location l = locOf(node);
         mlir::Value obj = evalValue(node->object);
@@ -582,9 +675,14 @@ public:
             returnValue = emit1(opname::SatPosition, l, results[0], {obj, t});
             return;
         }
-        if (node->method_name == "elevation" && args.size() == 1) {
+        if (node->method_name == "elevation" && args.size() == 2) {
             if (results.size() != 1) return;
-            returnValue = emit1(opname::Elevation, l, results[0], {obj, args[0]});
+
+            mlir::Value epoch = coerce(l, args[1], builder.getF64Type());
+            if (!epoch) return;
+
+            returnValue = emit1(
+                opname::Elevation, l, results[0], {obj, args[0], epoch});
             return;
         }
 
@@ -612,10 +710,18 @@ public:
         llvm::SmallVector<mlir::Type, 1> results;
         if (!resultTypes(node->semantic_type, l, results)) return;
 
-        mlir::Operation* op = emit(
-            opname::Call, l, results, args,
-            {builder.getNamedAttr("callee", builder.getStringAttr(callee->name)),
-             builder.getNamedAttr("arg_names", builder.getArrayAttr(names))});
+        llvm::SmallVector<mlir::NamedAttribute, 3> attrs{
+            builder.getNamedAttr("callee", builder.getStringAttr(callee->name)),
+            builder.getNamedAttr("arg_names", builder.getArrayAttr(names))
+        };
+
+        if (node->orbit_eccentricity_class >= 0) {
+            attrs.push_back(builder.getNamedAttr(
+                "ecc_class",
+                builder.getI64IntegerAttr(node->orbit_eccentricity_class)));
+        }
+
+        mlir::Operation* op = emit(opname::Call, l, results, args, attrs);
         returnValue = results.empty() ? mlir::Value() : op->getResult(0);
     }
 
@@ -872,7 +978,7 @@ struct ElevationStrengthReduction : public mlir::OpRewritePattern<mlir::arith::C
 
         mlir::Operation* elev = (lhsIsEl ? cmp.getLhs() : cmp.getRhs()).getDefiningOp();
         mlir::Value mask = lhsIsEl ? cmp.getRhs() : cmp.getLhs();
-        if (elev->getNumResults() != 1 || elev->getNumOperands() != 2) return mlir::failure();
+        if (elev->getNumResults() != 1 || elev->getNumOperands() != 3) return mlir::failure();
 
         mlir::FloatAttr maskAttr;
         if (!mlir::matchPattern(mask, mlir::m_Constant(&maskAttr))) return mlir::failure();

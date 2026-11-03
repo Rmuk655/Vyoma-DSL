@@ -1,160 +1,168 @@
-// Formal operation definitions for the domain-level Vyoma IR.
 include "mlir/IR/OpBase.td"
-include "mlir/Interfaces/SideEffectInterfaces.td"
 
 def Vyoma_Dialect : Dialect {
   let name = "vyoma";
   let cppNamespace = "vyoma::dialect";
-  let useDefaultAttributePrinterParser = 1;
-  let useDefaultTypePrinterParser = 1;
 }
 
 class Vyoma_Op<string mnemonic, list<Trait> traits = []>
     : Op<Vyoma_Dialect, mnemonic, traits>;
 
+// Sweep region
 def Vyoma_SweepOp : Vyoma_Op<"sweep"> {
   let summary = "multi-axis Vyoma sweep region";
-  let arguments = (ins
-    Variadic<AnyType>:$operands,
-    DefaultValuedAttr<I64Attr, "0">:$n_axes,
+
+  let arguments = (ins Variadic<AnyType>:$operands);
+
+  let attributes = (ins
+    I64Attr:$n_axes,
     OptionalAttr<UnitAttr>:$has_time,
     OptionalAttr<UnitAttr>:$parallel_safe,
     OptionalAttr<UnitAttr>:$has_reduction,
     OptionalAttr<UnitAttr>:$has_print
   );
+
   let regions = (region AnyRegion:$body);
-  let hasVerifier = 1;
 }
 
-def Vyoma_YieldOp : Vyoma_Op<"yield", [Terminator, Pure]> {
+// Sweep terminator
+def Vyoma_YieldOp : Vyoma_Op<"yield", [Terminator]> {
   let summary = "terminator for a Vyoma sweep region";
   let assemblyFormat = "attr-dict";
 }
 
-def Vyoma_SatPositionOp : Vyoma_Op<"sat_position", [Pure]> {
+// Satellite position
+def Vyoma_SatPositionOp : Vyoma_Op<"sat_position"> {
   let summary = "propagate a satellite to an epoch";
-  let arguments = (ins AnyType:$satellite, AnyType:$epoch);
+
+  let arguments = (ins
+    AnyType:$satellite,
+    AnyType:$epoch
+  );
+
   let results = (outs AnyType:$position);
 }
 
-def Vyoma_StationPositionOp : Vyoma_Op<"station_position", [Pure]> {
-  let summary = "compute a ground asset position in ECEF";
-  let arguments = (ins AnyType:$station);
-  let results = (outs AnyType:$position);
-}
-
-def Vyoma_ElevationOp : Vyoma_Op<"elevation", [Pure]> {
+// Elevation: position + station + epoch
+def Vyoma_ElevationOp : Vyoma_Op<"elevation"> {
   let summary = "compute elevation above a ground asset";
-  let arguments = (ins AnyType:$position, AnyType:$station);
+
+  let arguments = (ins
+    AnyType:$position,
+    AnyType:$station,
+    AnyType:$epoch
+  );
+
   let results = (outs AnyType:$elevation);
 }
 
-def Vyoma_SinElevationOp : Vyoma_Op<"sin_elevation", [Pure]> {
+// Optimized elevation operation
+def Vyoma_SinElevationOp : Vyoma_Op<"sin_elevation"> {
   let summary = "compute sine of elevation without asin";
-  let arguments = (ins AnyType:$position, AnyType:$station);
+
+  let arguments = (ins
+    AnyType:$position,
+    AnyType:$station,
+    AnyType:$epoch
+  );
+
   let results = (outs AnyType:$elevation);
 }
 
-def Vyoma_HasLineOfSightOp : Vyoma_Op<"has_line_of_sight", [Pure]> {
-  let summary = "test whether a position is visible from a ground asset";
-  let arguments = (ins AnyType:$position, AnyType:$station, AnyType:$epoch);
-  let results = (outs AnyType:$visible);
-}
-
-def Vyoma_DistanceOp : Vyoma_Op<"distance", [Pure]> {
-  let summary = "compute distance between two positions";
-  let arguments = (ins AnyType:$lhs, AnyType:$rhs);
-  let results = (outs AnyType:$distance);
-}
-
-def Vyoma_TimeGridOp : Vyoma_Op<"timegrid", [Pure]> {
+// Time grid
+def Vyoma_TimeGridOp : Vyoma_Op<"timegrid"> {
   let summary = "construct a time grid";
-  let arguments = (ins AnyType:$start, AnyType:$end, AnyType:$step);
+
+  let arguments = (ins
+    AnyType:$start,
+    AnyType:$end,
+    AnyType:$step
+  );
+
   let results = (outs AnyType:$grid);
 }
 
-def Vyoma_MakeGridOp : Vyoma_Op<"make_grid", [Pure]> {
-  let summary = "construct a lowered time grid value";
-  let arguments = (ins AnyType:$start, AnyType:$end, AnyType:$step);
-  let results = (outs AnyType:$grid);
-}
-
+// Function and method calls
 def Vyoma_CallOp : Vyoma_Op<"call"> {
   let summary = "call a Vyoma builtin or domain method";
-  let arguments = (ins
-    Variadic<AnyType>:$operands,
-    StrAttr:$callee,
-    OptionalAttr<ArrayAttr>:$arg_names,
-    OptionalAttr<StrAttr>:$method
-  );
+
+  let arguments = (ins Variadic<AnyType>:$operands);
   let results = (outs Variadic<AnyType>:$results);
+
+  let attributes = (ins
+    StrAttr:$callee,
+    ArrayAttr:$arg_names,
+    OptionalAttr<UnitAttr>:$method,
+    OptionalAttr<I64Attr>:$ecc_class
+  );
 }
 
+// Domain object construction
 def Vyoma_ConstructOp : Vyoma_Op<"construct"> {
   let summary = "construct a Vyoma domain value";
-  let arguments = (ins
-    Variadic<AnyType>:$operands,
-    OptionalAttr<ArrayAttr>:$arg_names
-  );
+
+  let arguments = (ins Variadic<AnyType>:$operands);
   let results = (outs AnyType:$result);
+
+  let attributes = (ins ArrayAttr:$arg_names);
 }
 
-def Vyoma_GetFieldOp : Vyoma_Op<"get_field", [Pure]> {
+// Field access
+def Vyoma_GetFieldOp : Vyoma_Op<"get_field"> {
   let summary = "read a field from a Vyoma domain value";
-  let arguments = (ins AnyType:$object, StrAttr:$field);
+
+  let arguments = (ins AnyType:$object);
   let results = (outs AnyType:$result);
+
+  let attributes = (ins StrAttr:$field);
 }
 
-def Vyoma_SymbolOp : Vyoma_Op<"symbol", [Pure]> {
+// Named symbols
+def Vyoma_SymbolOp : Vyoma_Op<"symbol"> {
   let summary = "materialize a named Vyoma symbol";
+
   let results = (outs AnyType:$result);
-  let arguments = (ins StrAttr:$name);
+
+  let attributes = (ins StrAttr:$name);
 }
 
-def Vyoma_MakeArrayOp : Vyoma_Op<"make_array", [Pure]> {
+// Array construction
+def Vyoma_MakeArrayOp : Vyoma_Op<"make_array"> {
   let summary = "construct an array from its elements";
+
   let arguments = (ins Variadic<AnyType>:$elements);
   let results = (outs AnyType:$array);
 }
 
-def Vyoma_IndexOp : Vyoma_Op<"index", [Pure]> {
+// Array indexing
+def Vyoma_IndexOp : Vyoma_Op<"index"> {
   let summary = "index a Vyoma array";
-  let arguments = (ins AnyType:$array, AnyType:$index);
+
+  let arguments = (ins
+    AnyType:$array,
+    AnyType:$index
+  );
+
   let results = (outs AnyType:$element);
+
+  let attributes = (ins
+    OptionalAttr<UnitAttr>:$no_bounds_check
+  );
 }
 
-def Vyoma_ConstStringOp : Vyoma_Op<"const_string", [Pure]> {
+// String constant
+def Vyoma_ConstStringOp : Vyoma_Op<"const_string"> {
   let summary = "materialize an immutable string constant";
+
   let results = (outs AnyType:$string);
-  let arguments = (ins StrAttr:$value);
+
+  let attributes = (ins StrAttr:$value);
 }
 
-def Vyoma_CastOp : Vyoma_Op<"cast", [Pure]> {
+// Domain type conversion
+def Vyoma_CastOp : Vyoma_Op<"cast"> {
   let summary = "convert between compatible Vyoma domain types";
+
   let arguments = (ins AnyType:$input);
   let results = (outs AnyType:$output);
-}
-
-def Vyoma_OrbitPrepOp : Vyoma_Op<"orbit_prep", [Pure]> {
-  let summary = "prepare satellite orbit constants";
-  let arguments = (ins AnyType:$satellite);
-  let results = (outs AnyType:$prepared);
-}
-
-def Vyoma_OrbitEvalOp : Vyoma_Op<"orbit_eval", [Pure]> {
-  let summary = "evaluate a prepared orbit at an epoch";
-  let arguments = (ins AnyType:$prepared, AnyType:$epoch);
-  let results = (outs AnyType:$position);
-}
-
-def Vyoma_FrameMatrixOp : Vyoma_Op<"frame_matrix", [Pure]> {
-  let summary = "compute the time-dependent frame rotation";
-  let arguments = (ins AnyType:$epoch);
-  let results = (outs AnyType:$matrix);
-}
-
-def Vyoma_RotateOp : Vyoma_Op<"rotate", [Pure]> {
-  let summary = "rotate a spatial vector by a frame matrix";
-  let arguments = (ins AnyType:$matrix, AnyType:$vector);
-  let results = (outs AnyType:$result);
 }
