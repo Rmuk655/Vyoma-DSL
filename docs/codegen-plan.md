@@ -1,8 +1,12 @@
 # Vyoma Code Generation Plan
 
-**Deadline:** Tue Nov 3 (code generation + demo). Viva Mon Nov 9. Final Wed Nov 11 (strict).
+> **Schedule update (2026-11-03, user-stated):** the dates in this file are the original plan and are deferred. No demo on Nov 3; the **final presentation is Nov 20**. No other new dates are known yet (codegen submission, viva, final report). Treat every Nov 3 / Nov 7 / Nov 9 / Nov 10 / Nov 11 date below as superseded until the new dates are given.
+> **Backend status (2026-11-03, branch `feature/vyoma-mlir-codegen`, to be merged into `main`):** `src/mlirgen/mlirgen.cpp` walks the typed AST and emits MLIR; before the optimization commit all 38 positive fixtures emitted verified MLIR (ASan clean). The `vyoma` dialect (`src/dialect/Vyoma.td`) has 19 ops: `sweep`, `yield`, `sat_position`, `orbit_prep`, `orbit_eval`, `frame_matrix`, `rotate`, `station_position`, `elevation`, `sin_elevation`, `timegrid`, `call`, `construct`, `get_field`, `symbol`, `make_array`, `index`, `const_string`, `cast`; every op except `sweep` and `call` carries `Pure`; types are opaque `!vyoma.*`. Domain behaviour (`print`, `Keplerian`, ...) goes through `vyoma.call` / `vyoma.construct`; SpatialVector `+ - * / == !=` and scalar variable slots are handled in `mlirgen.cpp`. Domain optimizations are drafted inside `src/mlirgen/mlirgen.cpp` as rewrite patterns: `SweepInvariantHoisting` (O1), `OrbitPositionSplit` (O3, `sat_position` to `orbit_prep` + `orbit_eval`) and `ElevationStrengthReduction` (O4); they are registered through `registerDomainOptimizations`. As of commit `295b49c` that file does not compile against LLVM/MLIR 21 (three errors: the two `OpRewritePattern<mlir::Operation>` patterns override a `final` `matchAndRewrite`, and `getOperationName` is not a member of `mlir::Operation`), so these passes are untested. §3.5 below remains the target design: it has no `memref` layouts and the dialect has no `print_*` ops. Not started: `vyoma-opt`, lowering, runtime, native binaries, MLIR golden tests, examples.
+
+**Deadline:** Fri Nov 20 (code generation, viva and final presentation are one deliverable date). Internal code freeze Fri Nov 14.
 **Weight:** code generation + optimization = 25%, and the MLIR/LLVM link is the project's main USP.
 **Companion plans:** `semantic-plan.md` (front end, produces the facts codegen needs), `optimization-plan.md` (passes, lowering to LLVM, runtime, benchmarks).
+**Status note (2026-11-03):** MLIR generation (`src/mlirgen`), a draft `vyoma` dialect (`src/dialect/Vyoma.td`) and `--emit-mlir` exist; lowering, `vyoma-opt`, passes, runtime and native binaries do not. The implemented dialect is generic (`vyoma.call`, `construct`, `get_field`, `symbol`, `make_array`, `index`, `const_string`, `cast`, `timegrid`, `sweep`, `yield`, `sat_position`, `elevation`, `sin_elevation`) with opaque `!vyoma.*` types and no `Pure` traits, so §3.5 below is the target design, not what is built.
 **Status note (2026-10-26):** the lexer, AST-building parser, initial semantic checker, and first AST optimization passes are present on `main`. See `CHANGELOG.md` and `semantic-plan.md` for frontend evidence and limitations. This document remains the backend plan; do not interpret planned MLIR/codegen work below as implemented merely because it is specified here. Verify backend/toolchain status against the current repository before claiming completion. The master plan and team assignment are in `full-plan.md`.
 
 ---
@@ -14,7 +18,7 @@ Semantic analysis ends Tue Oct 27 and code generation is due 7 days later. If co
 1. **Decouples the backend from the front end with the MLIR file** (§3). The backend team writes and tests against hand-written `.mlir` files, starting now, without waiting for the AST or the checker.
 2. **Has 3 people on the backend from today** (Toolchain, Dialect, Kernels). The 4 on the semantic phase (Core, Expressions, Domain, Testing) join the backend after Oct 27 with MLIR generation from the typed AST (§6) and the AST optimizations (`semantic-plan.md` §5). The full assignment of all 7 people is in `full-plan.md` §5.
 3. **Defines a vertical slice first** (one tiny program all the way to a running binary), then widens. Anything not on the slice has a cut line (§9).
-4. **Pins the minimum that must work on Nov 3 and Nov 9**: the whitepaper §3.1 program (ground-station pass analysis) compiled and run, printing results. That is the viva "working example".
+4. **Pins the minimum that must work by the Nov 14 freeze and on Nov 20**: the whitepaper §3.1 program (ground-station pass analysis) compiled and run, printing results. That is the viva "working example".
 
 Roles are by letter, not by name; the team assigns people. Suggested match to whitepaper roles: Toolchain = a System Integrator, Dialect = a System Architect, Kernels = the other System Architect or Integrator.
 
@@ -135,16 +139,24 @@ Defaults from `semantic-plan.md` §4.6 are written by the constructor lowering (
 | Op | Signature | Purity | Meaning |
 |---|---|---|---|
 | `vyoma.sweep` | `(%sats: memref<?x16xf64>, %stations: memref<?x5xf64>, %grid: !vyoma.grid) { ^bb(%s: index, %g: index, %t: f64): ... vyoma.yield }` | none | the multi-axis iteration, 1+ asset axes, exactly 1 time axis; attribute `axes = ["sat", "station", "time"]` recording kinds and order |
-| `vyoma.sat_position` | `(%sat_row: memref<16xf64> or index+memref, %t: f64) -> !vyoma.vec<eci>` | Pure | Kepler + J2 propagation of one satellite to time `t` (the expensive op) |
+| `vyoma.sat_position` | `(%sat_row: memref<16xf64> or index+memref, %t: f64) -> !vyoma.vec<eci>` | Pure | two-body Kepler propagation of one satellite to time `t` (the expensive op) |
 | `vyoma.station_position` | `(%station) -> !vyoma.vec<ecef>` | Pure | geodetic to ECEF (WGS84) |
 | `vyoma.frame_matrix` | `(%t: f64) -> vector<9xf64>` | Pure | ECI to ECEF rotation at time `t` (depends only on `t`) |
 | `vyoma.rotate` | `(%m: vector<9xf64>, %v: !vyoma.vec<F>) -> !vyoma.vec<G>` | Pure | apply a frame matrix; the result frame is an attribute |
-| `vyoma.in_frame` | `(%v, %arg...) -> !vyoma.vec<G>` | Pure | high-level form of `v.in_frame(...)`; lowered by canonicalisation into `frame_matrix` + `rotate` (ECI to ECEF) or an ENU transform |
 | `vyoma.elevation` | `(%v: !vyoma.vec<ecef>, %station) -> f64` | Pure | elevation angle (rad) of `v` above the station horizon |
 | `vyoma.sin_elevation` | `(%v, %station) -> f64` | Pure | `sin(elevation)` without `asin` (introduced by the optimizer, optimization-plan §2.4) |
+| `vyoma.orbit_prep` | `(%sat) -> prep` | Pure | satellite-invariant constants (`n`, J2 rates, `sqrt(1-e^2)`, `cos i`, `sin i`); first half of the O3 split, produced by `OrbitPositionSplit` |
+| `vyoma.orbit_eval` | `(%prep, %t) -> !vyoma.vec<eci>` | Pure | position at epoch `t` from `orbit_prep` results; second half of the O3 split |
+| `vyoma.timegrid` | `(%start, %end, %step) -> !vyoma.timegrid` | Pure | time grid value used as the time axis of a `sweep` |
+| `vyoma.yield` | `()` | Terminator | ends a `sweep` body |
+| `vyoma.call` | `(%args...) {callee, arg_names}` | none | built-in or domain call by name (`print`, `Keplerian`, ...); not yet `Pure` |
+| `vyoma.construct` | `(%args...) {arg_names} -> domain value` | Pure | constructor of a domain value (`Satellite`, `GroundStation`, ...) |
+| `vyoma.get_field` | `(%v) {field} -> T` | Pure | attribute read such as `s.mass` |
+| `vyoma.symbol` | `() {name} -> enum` | Pure | enum constant such as `Frame::ECI` or `Sensor::None` |
+| `vyoma.make_array`, `vyoma.index` | `(%elems...) -> !vyoma.array<T>`, `(%a, %i) -> T` | Pure | array literal and element access |
+| `vyoma.const_string` | `() {value} -> !vyoma.string` | Pure | string literal |
+| `vyoma.cast` | `(%v) -> U` | Pure | type conversion between domain types (for example array to constellation) |
 | `vyoma.has_los` | `(%v, %station) -> i1` | Pure | geometric line of sight above the station's mask |
-| `vyoma.orbit_from_cartesian` | `(%pos, %vel) -> !vyoma.orbit` | Pure | state vectors to elements |
-| `vyoma.propagate` | `(%orbit, %start, %duration, %step) -> memref<?x...>` | none | `Orbit.propagate`: array of orbit states (Tier 2; cut line §9) |
 | `vyoma.print_*` | `print_f64`, `print_i64`, `print_bool`, `print_str` | side effect | lowered to runtime calls |
 
 Vector arithmetic (`+`, `-`, `*`, `dot`, `cross`, `magnitude`, `unit`, `distance`) is **not** dialect ops: it is emitted directly as `arith`/`math` on `vector<3xf64>` (`vector.extract` + arithmetic; helper functions generated once per module). This keeps the dialect small, and `canonicalize` + CSE + LICM then optimise vector math for free. `Pure` (`NoMemoryEffect`) on the domain ops is what enables hoisting.
@@ -193,7 +205,7 @@ The whitepaper's `...` placeholders (`SpatialVector<Frame::ECEF> sat_pos = ...;`
 * `Satellite.position(Epoch) -> SpatialVector<Frame::ECI>` (lowers to `vyoma.sat_position`).
 * `GroundStation.position() -> SpatialVector<Frame::ECEF>` and `Target.position()` (lowers to `vyoma.station_position`).
 
-The canonical sweep body then reads: `SpatialVector<Frame::ECEF> sat_pos = s.position(t).in_frame(Frame::ECEF, t);`.
+The canonical sweep body then reads: `SpatialVector<Frame::ECEF> sat_pos = s.position(t).in_frame(Frame::ECEF, t);`. MLIR generation emits `frame_matrix` + `rotate` directly for `in_frame`; there is no separate `in_frame` op.
 
 ---
 
@@ -204,14 +216,14 @@ The master table for all 7 people across every stage is **`full-plan.md` §5**. 
 * **Toolchain (toolchain, driver, runtime):** MLIR install and CMake, `vyoma-opt`, driver stages, C runtime, test runner, OpenMP linking.
 * **Dialect (dialect and lowering):** `Vyoma.td` (types, ops, verifiers), type converter, lowering patterns (`optimization-plan.md` §4), naive `SweepToLoops`, layout header, hand-written golden `.mlir` tests.
 * **Kernels (kernels and domain passes):** numeric kernels, O1 sweep scheduling, O2 tabulation, O3 expansion, O4 strength reduction (`optimization-plan.md` §2), benchmarks with Testing.
-* **Core, Expressions, Domain (from Oct 28; skeletons earlier):** MLIR generation from the typed AST (§6) and the AST optimizations (`semantic-plan.md` §5).
+* **Core, Expressions, Domain:** MLIR generation from the typed AST (§6) and the AST optimizations (`semantic-plan.md` §5).
 * **Testing:** end-to-end tests, Python reference, differential tests, benchmark harness, demo script.
 
 ### Toolchain: build, tool, runtime, driver (integrator)
 
 | Task | Files |
 |---|---|
-| Install and verify the MLIR toolchain, CMake integration (`VYOMA_BUILD_BACKEND`), `scripts/build-backend.sh` | `CMakeLists.txt`, `scripts/` |
+| Install and verify the MLIR toolchain, CMake integration (`VYOMA_BUILD_BACKEND`) | `CMakeLists.txt` |
 | `vyoma-opt` tool: registers the dialect + standard dialects, `MlirOptMain`, the named pipeline `--vyoma-pipeline` | `src/mlirtool/vyoma_opt.cpp` |
 | Driver glue: `vyoma file.vy` runs front end, backend passes, `mlir-translate`, `clang`; every stage can be dumped; exit codes; temp files | `src/driver/` |
 | Domain runtime `runtime/vyoma_rt.c` + `.h`: `main`, print functions, string table, ISO-8601 parser, bounds-failure handler, Cartesian-to-Keplerian conversion, `WalkerDelta`/`LoadTLE`/`LoadGroundStations` | `runtime/` |
@@ -222,15 +234,14 @@ The master table for all 7 people across every stage is **`full-plan.md` §5**. 
 | Task | Files |
 |---|---|
 | ODS definition of types and ops (§3.5), verifiers, assembly format, `NoMemoryEffect` traits | `src/dialect/Vyoma.td`, `.cpp` |
-| Layout tables (§3.3) and a header shared with the runtime | `include/vyoma/dialect/layout.h` |
 | Lowering patterns for every dialect op, type converter | `src/lowering/` |
-| Hand-written golden `.mlir` for every Vyoma feature (the backend's own test input, §7) | `tests/backend/` |
+| Hand-written golden `.mlir` for every Vyoma feature (the backend's own test input, §7) | `tests/codegen/` |
 
 ### Kernels: kernels and domain passes
 
 | Task | Files |
 |---|---|
-| Numeric kernels as MLIR builder helpers: Kepler solve, J2 rates, GMST, geodetic to ECEF, ENU, elevation (`optimization-plan.md` §4.2) | `src/lowering/kernels.cpp` |
+| Numeric kernels as MLIR builder helpers: Kepler solve, GMST, geodetic to ECEF, ENU, elevation (`optimization-plan.md` §4.2) | `src/lowering/kernels.cpp` |
 | Domain passes (`optimization-plan.md` §2): O1 to O4 first | `src/passes/` |
 | Benchmarks (with Testing) | `bench/` |
 
@@ -276,7 +287,7 @@ Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Cor
 
 ## 7. Tests (Testing leads, Toolchain provides the runner)
 
-* `tests/backend/*.mlir` + `.expected`: hand-written MLIR run through `vyoma-opt` and the rest of the chain; stdout compared. Written by Dialect/Kernels from Oct 19; **these keep the backend testable if MLIR generation is late**.
+* `tests/codegen/*.mlir` + `.expected`: hand-written MLIR run through `vyoma-opt` and the rest of the chain; stdout compared. Written by Dialect/Kernels from Oct 19; **these keep the backend testable if MLIR generation is late**.
 * `tests/codegen/pass/*.vy` + `.expected` (stdout): end-to-end programs. Number formatting fixed by §5.
 * `tests/codegen/mlir/*.vy` + `.mlir.expected`: golden `--emit-mlir` output for small programs (checks the §3 conventions and MLIRGen). Changing the contract means regenerating these in the same PR.
 * `tests/codegen/opt/*.mlir` + `FileCheck`-style expectation: for passes, run the pass and check the structure (loop order, op placement). `FileCheck` ships with `llvm-21-tools`; if unavailable use `grep`-based checks.
@@ -292,7 +303,7 @@ Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Cor
 | ID | Limitation |
 |---|---|
 | L1 | (removed: `&&`/`||` short-circuit, now that an AST exists) |
-| L2 | Propagation is two-body Kepler + J2 secular terms; no drag, no SGP4 (`LoadTLE` loads elements, no SGP4 model) |
+| L2 | Propagation is two-body Kepler, as in the whitepaper's §3 example; `orbit_prep` is documented in `Vyoma.td` as also computing J2 secular rates, but no J2 kernel exists (`LoadTLE` loads orbital elements only) |
 | L3 | Earth rotation uses GMST only (no precession/nutation/polar motion); good to a few hundred metres, enough for access analysis |
 | L4 | `Epoch` precision: f64 seconds since J2000 is about 1e-7 s at +30 years |
 | L5 | No `Frame::Body` conversions unless time permits (`in_frame(Frame::Body, ...)` is accepted by the checker but the backend rejects it with a clear message). Sensor FOV is circular only |
@@ -305,35 +316,28 @@ Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Cor
 | Tier | Must work by | Contents |
 |---|---|---|
 | **T0 (slice)** | **Wed Oct 21** | Hand-written `.mlir` with scalar arithmetic and `print` goes through `vyoma-opt` to a running binary. Proves the toolchain, CMake, driver, runtime |
-| **T1 (the demo)** | **Tue Nov 3** | Scalars, units, arrays, print; domain ops `sat_position`, `station_position`, `frame_matrix`, `rotate`, `elevation`, `distance`; `sweep` + `when` lowering; the whitepaper §3.1 and §3.2 programs run end to end; **O1 hoisting + O3 elevation strength reduction already applied** |
-| **T2** | Sat Nov 7 | Remaining optimisations (Kepler specialisation, constant orbit elements), benchmarks with numbers, §3.3 (conjunction) and §3.4 (eclipse) programs, `propagate`, matrix methods |
-| **T3** | Tue Nov 10 | OpenMP parallel sweep (needs the reduction rule, optimization-plan §2.6), affine tiling, SoA layout. Only if T1 and T2 are solid |
+| **T1 (the demo)** | **Fri Nov 14** | Scalars, units, arrays, print; domain ops `sat_position`, `station_position`, `frame_matrix`, `rotate`, `elevation`, `distance`; `sweep` + `when` lowering; the whitepaper §3.1 and §3.2 programs run end to end; **O1 hoisting + O3 elevation strength reduction already applied** |
+| **T2** | Tue Nov 17 | Remaining optimisations (Kepler specialisation, constant orbit elements), benchmarks with numbers, §3.3 (conjunction) and §3.4 (eclipse) programs, matrix methods |
+| **T3** | Thu Nov 19 | OpenMP parallel sweep (needs the reduction rule, optimization-plan §2.6), affine tiling, SoA layout. Only if T1 and T2 are solid |
 
-**If behind, cut in this order:** T3 entirely; matrix methods (`inverse`, `det`); `propagate` returning `Array<Orbit>`; `WalkerDelta`/`LoadTLE` real implementations (generate in the runtime from fixed parameters); Target/GroundAsset distinction. **Never cut:** the end-to-end §3.1 program, the MLIRGen-to-backend conventions (§3), and two optimisations with measured numbers (the grade depends on them).
+**If behind, cut in this order:** T3 entirely; matrix methods (`inverse`, `det`); `WalkerDelta`/`LoadTLE` real implementations (generate in the runtime from fixed parameters); Target/GroundAsset distinction. **Never cut:** the end-to-end §3.1 program, the MLIRGen-to-backend conventions (§3), and two optimisations with measured numbers (the grade depends on them).
 
 ---
 
-## 10. Schedule (today is Sat Oct 17)
+## 10. Schedule (updated 2026-11-03)
 
 | Date | Toolchain | Dialect | Kernels | Core / Expressions / Domain / Testing |
 |---|---|---|---|---|
-| Sat Oct 17 to Sun 18 | `apt install` MLIR 21; CMake `find_package(MLIR)`; Toy ch. 1 to 3 | Toy ch. 1 to 3; draft `Vyoma.td` (types, `sweep`, `sat_position`) | Toy ch. 1 to 3; write Python reference for Kepler + frames | AST (semantic-plan Part 1). **C: add `position()` built-ins (S-F8)** |
-| Mon Oct 19 | **Freeze §3 conventions with Core.** CMake option `VYOMA_BUILD_BACKEND` | Dialect builds, round-trips a hand-written `.mlir` | Kernel interface agreed with Dialect | AST merged and building (parser tests green); decisions D5, D6, D11 |
-| Tue Oct 20 | `vyoma-opt` + driver + runtime `main`/print | Lowering of standard-dialect program to LLVM (pipeline) | Hand-written §3.1 `.mlir` | |
-| **Wed Oct 21** | **T0 slice done** | | | |
-| Thu Oct 22 to Sat 24 | Driver stages, `tests/run_codegen_tests.sh`, runtime functions | Lower `sat_position`, `station_position`, `frame_matrix`, `rotate`, `elevation` | Kernels + hoisting pass v1 on hand-written sweep | Semantic integration (Oct 24) |
-| Sun Oct 25 to Mon 26 | `--emit-mlir` plumbing, golden tests | Lower `vyoma.sweep` (naive nest first), `when` | Strength reduction pass; benchmark harness | Core, Expressions: MLIRGen skeletons (statements, expressions) from Oct 25. Semantic freeze Oct 26 noon |
-| Tue Oct 27 | | | | **Semantic submitted.** Branch `codegen` created from it |
-| Oct 28 to Nov 1 | Integration, bug triage | | Passes on generated (not hand-written) IR | **Core, Expressions, Domain: MLIRGen (§6)** and AST optimizations O1b to O1j, 4 days. T: end-to-end tests |
-| Sun Nov 1 to Mon 2 | Clean-clone build test | Lowering bugs | Optimisation numbers for slides | Code freeze **Mon Nov 2 evening** |
-| **Tue Nov 3** | | **Submit codegen** | | slides PDF, 2-min design video, 5-min demo video, changelog, LOC per member |
-| Nov 4 to 8 | T2 items; viva rehearsal | | Benchmarks, T3 attempt | Viva packages (2 working, 2 failing) |
-| Mon Nov 9 | **Viva** | | | |
-| Nov 10 to 11 | Report sections (§11), final videos | | | **Final (strict) Nov 11** |
+| Oct 17 to Nov 3 (done) | MLIR toolchain, CMake option, dialect draft, `--emit-mlir` | Dialect draft, MLIR generation (38/38 fixtures) | | AST, semantic analysis, AST optimization 1 |
+| Nov 4 to 10 | `vyoma-opt`, runtime, driver stages, T0 slice; lowering patterns, naive `SweepToLoops`; end-to-end §3.1 | Lowering bugs | Kernels | T: golden and end-to-end tests |
+| Nov 11 to 13 | Passes on generated IR (O1 to O4), V0 to V3 numbers | | Benchmarks | Optimisation numbers for slides |
+| **Fri Nov 14** | **Code freeze**; clean-clone build test | | | |
+| Nov 15 to 19 | T2 items; viva rehearsal (2 working, 2 failing); report sections (§11), final videos | | Benchmarks, T3 attempt | Viva packages |
+| **Fri Nov 20** | **Submit codegen, viva, final presentation** | | | slides PDF, 2-min design video, 5-min demo video, changelog, LOC per member, tutorial, manual, report, 15-min video |
 
 ---
 
-## 11. How this feeds the final report (Nov 11)
+## 11. How this feeds the final report (Nov 20)
 
 | Report section | Source in the plans |
 |---|---|
@@ -356,4 +360,4 @@ Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Cor
 | Numeric disagreement hard to debug | medium | Independent Python reference (Testing), unit tests per kernel |
 | `/mnt/c` build slowness | high | Build in the Linux filesystem |
 | Three people editing MLIRGen | medium | One file per node family (Core statements, Expressions, Domain), shared header frozen early |
-| Everything lands on Nov 2 | high | T0 on Oct 21 and the Oct 23 integration day are non-negotiable |
+| Everything lands on Nov 14 | high | T0 slice (now Nov 6) and a mid-point integration day (Nov 10) are non-negotiable |

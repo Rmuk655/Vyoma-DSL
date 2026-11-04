@@ -1,6 +1,9 @@
 # Vyoma Semantic Analysis Plan (AST-based)
 
-**Deadline:** Tue Oct 27 (working semantic checker + demo). Code generation is due Tue Nov 3.
+> **Schedule update (2026-11-03, user-stated):** the dates in this file are the original plan and are deferred. No demo on Nov 3; the **final presentation is Nov 20**. No other new dates are known yet (codegen submission, viva, final report). Treat every Nov 3 / Nov 7 / Nov 9 / Nov 10 / Nov 11 date below as superseded until the new dates are given.
+> **Backend status (2026-11-03, branch `feature/vyoma-mlir-codegen`):** see `codegen-plan.md` and `full-plan.md` (status check 2026-11-03): MLIR generation exists; O1, O3, O4 are drafted in `src/mlirgen/mlirgen.cpp` but that file does not compile at `295b49c`; lowering, runtime and benchmarks are not started.
+
+**Deadline:** Tue Oct 27 (working semantic checker + demo, done). Code generation, viva and final are now all due Fri Nov 20.
 **Weight:** 30% of the grade, the largest single phase, and the main source of "USP" marks.
 **Team:** 3 implementers (Core, Expressions, Domain) + 1 tester (Testing) for this phase. The other three members start the MLIR backend in parallel (`full-plan.md`).
 **Revision (2026-10-17):** this plan supersedes the earlier "no AST, check inside grammar actions" design (decision I7). The parser will build an **AST**, and semantic analysis, AST optimization (optimization 1), MLIR generation and everything after it work on that tree. Reasons are in §1.
@@ -159,7 +162,7 @@ Run in this order by `semantic_check(Program*)`, only when there were no lexical
 ### 3.2 Order of work and independence
 
 * Core and Expressions can start the type system and symbol table on **Sunday Oct 18**, before the tree is finished (they only need `Type`, `Symbol`, `Scope`, `Diag`, which do not reference nodes).
-* From Tuesday Oct 20 everyone checks real trees. Until their grammar region is done, anyone can build trees for their tests by hand in C++ unit tests (`tests/semantic_unit/`), or by waiting for the partner region.
+* From Tuesday Oct 20 everyone checks real trees. Until their grammar region is done, anyone can build trees for their tests by hand in C++ unit tests, or by waiting for the partner region.
 
 ---
 
@@ -373,30 +376,30 @@ struct Diag   { void error(Loc, string msg); int count; };
 | Task | Files |
 |---|---|
 | Verify merged AST frontend; `kind` tag if wanted; ASan run of the AST tests (Part 1, mostly done) | `src/parser/ast.hpp`, `parser.y`, `lexer.l`, `src/driver/` |
-| `Type`, interning, `to_string`, `assignable`; `Symbol`, `Scope`, `Diag` | `src/semantic/type.cpp`, `symtab.cpp`, `diag.cpp` |
-| P1 built-in registration; P2 for declarations and assignment; P3 assignment targets | `src/semantic/stmt.cpp`, `flow.cpp` |
-| O1d dead-code elimination, O1e mutation analysis | `src/opt/dce.cpp`, `mutation.cpp` |
+| `Type`, interning, `to_string`, `assignable`; `Symbol`, `Scope`, `Diag` | `src/semantic/types.hpp`, `symtab.hpp`, `diag.hpp` |
+| P1 built-in registration; P2 for declarations and assignment; P3 assignment targets | `src/semantic/sema.hpp` |
+| O1d dead-code elimination, O1e mutation analysis | `src/semantic/ast_optimizer.hpp` |
 | Driver: `--check`, `--dump-typed-ast`, `--no-ast-opt`, exit codes; CMake/Makefile for the new directories | `src/driver/main.cpp`, build files |
 
 ### Expressions: operators, units, constants
 
 | Task | Files |
 |---|---|
-| Parser region for expressions and types (Part 1) | `parser.y`, `src/ast/` |
-| P2 for literals, unary/binary operators (§6.1 as data), `Range`, `Index`, `ArrayLit` with context typing, comparison, logical | `src/semantic/expr.cpp`, `ops.cpp`, `ops_table.h` |
-| Constant folding with unit normalisation (`ConstVal`) | `src/semantic/constfold.cpp` |
-| lvalue helpers: `root_symbol`, `is_readonly_path` | `src/semantic/lvalue.cpp` |
-| O1a to O1c, O1i, O1j | `src/opt/constprop.cpp`, `simplify.cpp` |
+| Parser region for expressions and types (Part 1) | `parser.y`, `src/parser/ast.hpp` |
+| P2 for literals, unary/binary operators (§6.1 as data), `Range`, `Index`, `ArrayLit` with context typing, comparison, logical | `src/semantic/sema.hpp` |
+| Constant folding with unit normalisation (`ConstVal`) | `src/semantic/sema.hpp`, `constant_propagation.hpp` |
+| lvalue helpers: `root_symbol`, `is_readonly_path` | `src/semantic/sema.hpp` |
+| O1a to O1c, O1i, O1j | `src/semantic/constant_propagation.hpp`, `ast_optimizer.hpp` |
 
 ### Domain: domain constructs, built-ins, sweep
 
 | Task | Files |
 |---|---|
-| Parser region for `sweep`, `when`, constructors, initialisers, scoped names, arguments (Part 1) | `parser.y`, `src/ast/` |
-| Attribute/member table (§6.3), block initialisers (S-D1, S-D2), attribute access (S-D6) | `src/semantic/domain_types.cpp`, `construct.cpp` |
-| Built-in registry (constructors, factories, `print`, `position()` methods) and one **argument matcher** (positional, named, mixed; missing/unknown/duplicate/too many/wrong type) | `builtins.cpp`, `callmatch.cpp` |
-| Methods (`dot`, `cross`, `magnitude`, `unit`, `distance`, `in_frame`, `elevation`, `has_line_of_sight`, `propagate`, matrix methods) and frame checks | `methods.cpp`, `frames.cpp` |
-| `sweep` and `when` rules (S-S*), purity (O1f), dependency analysis (O1g), reduction detection (O1h) | `sweep.cpp`, `src/opt/purity.cpp`, `deps.cpp` |
+| Parser region for `sweep`, `when`, constructors, initialisers, scoped names, arguments (Part 1) | `parser.y`, `src/parser/ast.hpp` |
+| Attribute/member table (§6.3), block initialisers (S-D1, S-D2), attribute access (S-D6) | `src/semantic/domain_schema.hpp`, `sema.hpp` |
+| Built-in registry (constructors, factories, `print`, `position()` methods) and one **argument matcher** (positional, named, mixed; missing/unknown/duplicate/too many/wrong type) | `src/semantic/sema.hpp` |
+| Methods (`dot`, `cross`, `magnitude`, `unit`, `distance`, `in_frame`, `elevation`, `has_line_of_sight`, `propagate`, matrix methods) and frame checks | `src/semantic/sema.hpp` |
+| `sweep` and `when` rules (S-S*), purity (O1f), dependency analysis (O1g), reduction detection (O1h) | `src/semantic/sema.hpp`, `ast_optimizer.hpp` |
 
 ### Testing
 
@@ -484,7 +487,7 @@ Whitepaper inconsistencies that matter: W1 (Quaternion), W2 (`tgt1` vs `target1`
 
 ## 11. Deliverables
 
-1. `include/vyoma/ast/*`, `src/ast/*`, `src/semantic/*`, `src/opt/*`, changes to `parser.y`, `lexer.l`, `main.cpp`, build files.
+1. `src/parser/ast.hpp`, `src/semantic/*`, changes to `parser.y`, `lexer.l`, `main.cpp`, build files.
 2. `docs/semantic-errors.md` (message catalog + rule-to-test table), written first.
 3. `docs/language-evolution.md`: rows for D1 to D12 (L20 onward, I10 onward), and mark L1 as changed (no control flow, no functions). **Fix the duplicate id `I7` in section 3** (two rows have it).
 4. `CHANGELOG.md` entry: AST, semantic phase, LOC per member.
@@ -493,5 +496,5 @@ Whitepaper inconsistencies that matter: W1 (Quaternion), W2 (`tgt1` vs `target1`
 ## 12. Notes that pay off later
 
 * **Optimizations need facts from the checker.** `deps`, `PURE`, `mutated`, `PARALLEL_SAFE` (O1e to O1h) are computed once here and consumed by MLIR generation and the sweep scheduling pass (`optimization-plan.md`). This is the "semantic awareness" argument for the final report.
-* **Viva live-change rehearsal.** The instructor may ask for a new feature live. Each implementer must add in under 10 minutes: a new unit (lexer + one table row), an operator rule (one row of §6.1), an attribute (one row of §6.3), a built-in (one registry row), a `Frame::X` constant. This is why the tables are data. T runs a rehearsal on Nov 6.
+* **Viva live-change rehearsal.** The instructor may ask for a new feature live. Each implementer must add in under 10 minutes: a new unit (lexer + one table row), an operator rule (one row of §6.1), an attribute (one row of §6.3), a built-in (one registry row), a `Frame::X` constant. This is why the tables are data. T runs a rehearsal between Nov 15 and 17.
 * **Reference manual.** Each rule ID becomes a sentence in the semantic-rules appendix; the error catalog doubles as its "diagnostics" section.

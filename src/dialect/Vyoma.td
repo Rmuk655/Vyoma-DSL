@@ -34,7 +34,7 @@ def Vyoma_YieldOp : Vyoma_Op<"yield", [Terminator]> {
   let assemblyFormat = "attr-dict";
 }
 
-// Satellite position
+// Satellite position (composite)
 def Vyoma_SatPositionOp : Vyoma_Op<"sat_position", [Pure]> {
   let summary = "propagate a satellite to an epoch";
 
@@ -46,7 +46,7 @@ def Vyoma_SatPositionOp : Vyoma_Op<"sat_position", [Pure]> {
   let results = (outs AnyType:$position);
 }
 
-// Orbit preparation: precomputes invariant orbital parameters (mean motion, J2 rates, etc.)
+// O3: Orbit preparation (satellite-invariant constants: n, J2 rates, e-trig)
 def Vyoma_OrbitPrepOp : Vyoma_Op<"orbit_prep", [Pure]> {
   let summary = "precompute orbit constants and J2 secular rates for a satellite";
 
@@ -54,7 +54,7 @@ def Vyoma_OrbitPrepOp : Vyoma_Op<"orbit_prep", [Pure]> {
   let results = (outs AnyType:$prep);
 }
 
-// Orbit evaluation: evaluates orbit position given precomputed parameters and epoch
+// O3: Orbit evaluation (time update and anomaly solve)
 def Vyoma_OrbitEvalOp : Vyoma_Op<"orbit_eval", [Pure]> {
   let summary = "evaluate satellite position from precomputed orbit constants at epoch t";
 
@@ -66,7 +66,7 @@ def Vyoma_OrbitEvalOp : Vyoma_Op<"orbit_eval", [Pure]> {
   let results = (outs AnyType:$position);
 }
 
-// Frame matrix: ECI to ECEF rotation matrix at epoch t
+// O1: Earth rotation matrix (depends ONLY on epoch t)
 def Vyoma_FrameMatrixOp : Vyoma_Op<"frame_matrix", [Pure]> {
   let summary = "compute ECI to ECEF rotation matrix at epoch t";
 
@@ -74,7 +74,7 @@ def Vyoma_FrameMatrixOp : Vyoma_Op<"frame_matrix", [Pure]> {
   let results = (outs AnyType:$matrix);
 }
 
-// Rotate: rotate a vector by a frame matrix
+// O1: Vector rotation
 def Vyoma_RotateOp : Vyoma_Op<"rotate", [Pure]> {
   let summary = "rotate a SpatialVector using a frame matrix";
 
@@ -86,7 +86,7 @@ def Vyoma_RotateOp : Vyoma_Op<"rotate", [Pure]> {
   let results = (outs AnyType:$result);
 }
 
-// Ground station / target position: static ECEF position
+// O2: Static ground station / target ECEF position
 def Vyoma_StationPositionOp : Vyoma_Op<"station_position", [Pure]> {
   let summary = "compute static ECEF position for a ground station or target";
 
@@ -94,7 +94,7 @@ def Vyoma_StationPositionOp : Vyoma_Op<"station_position", [Pure]> {
   let results = (outs AnyType:$position);
 }
 
-// Elevation: position + station + optional epoch
+// Elevation: position + station + epoch
 def Vyoma_ElevationOp : Vyoma_Op<"elevation", [Pure]> {
   let summary = "compute elevation above a ground asset";
 
@@ -107,7 +107,7 @@ def Vyoma_ElevationOp : Vyoma_Op<"elevation", [Pure]> {
   let results = (outs AnyType:$elevation);
 }
 
-// Optimized elevation operation (sine of elevation without asin)
+// O4: Optimized elevation operation (sine of elevation without asin)
 def Vyoma_SinElevationOp : Vyoma_Op<"sin_elevation", [Pure]> {
   let summary = "compute sine of elevation without asin";
 
@@ -144,6 +144,7 @@ def Vyoma_CallOp : Vyoma_Op<"call"> {
     OptionalAttr<UnitAttr>:$method,
     OptionalAttr<I64Attr>:$ecc_class
   );
+
   let results = (outs Variadic<AnyType>:$results);
 }
 
@@ -155,6 +156,7 @@ def Vyoma_ConstructOp : Vyoma_Op<"construct", [Pure]> {
     Variadic<AnyType>:$operands,
     ArrayAttr:$arg_names
   );
+
   let results = (outs AnyType:$result);
 }
 
@@ -166,6 +168,7 @@ def Vyoma_GetFieldOp : Vyoma_Op<"get_field", [Pure]> {
     AnyType:$object,
     StrAttr:$field
   );
+
   let results = (outs AnyType:$result);
 }
 

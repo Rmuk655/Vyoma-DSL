@@ -1,6 +1,9 @@
 # Vyoma Optimization and LLVM/MLIR Lowering Plan
 
-**Deadline:** the passes that matter ship with code generation on Tue Nov 3; the rest by the viva (Mon Nov 9) and final (Wed Nov 11).
+> **Schedule update (2026-11-03, user-stated):** the dates in this file are the original plan and are deferred. No demo on Nov 3; the **final presentation is Nov 20**. No other new dates are known yet (codegen submission, viva, final report). Treat every Nov 3 / Nov 7 / Nov 9 / Nov 10 / Nov 11 date below as superseded until the new dates are given.
+> **Backend status (2026-11-03, branch `feature/vyoma-mlir-codegen`):** see `codegen-plan.md` and `full-plan.md` (status check 2026-11-03): MLIR generation exists; O1, O3, O4 are drafted in `src/mlirgen/mlirgen.cpp` but that file does not compile at `295b49c`; lowering, runtime and benchmarks are not started.
+
+**Deadline:** all passes ship by the code freeze on Fri Nov 14 where possible; everything is submitted on Fri Nov 20 (codegen, viva and final presentation together).
 **Companion plans:** `codegen-plan.md` (pipeline, IR contract, dialect, front-end emission, **7-person split**, schedule), `semantic-plan.md` (the facts the optimizer uses).
 **Two optimization stages exist in the project.** *Optimization 1* works on the typed AST (constant folding and propagation, simplification, dead code, purity, sweep dependency analysis; `semantic-plan.md` §5). *Optimization 2*, this file, works on MLIR (`vyoma` dialect and standard dialects). Optimization 1 feeds optimization 2: it hands over `deps`, purity, `mutated` and constant-orbit hints through the generated IR.
 **Scope of this file:** (1) the domain-specific MLIR optimizations, (2) lowering from the `vyoma` dialect through the standard dialects to LLVM IR, (3) the numeric kernels and runtime they need, (4) benchmarks that prove the optimizations, (5) who does what.
@@ -38,7 +41,7 @@ Closing that gap is the optimizer's job. Expected ratio for a realistic case (`S
 
 ## 2. Domain optimizations (all in `vyoma-opt`, on the `vyoma` dialect, before lowering)
 
-Each pass is an MLIR pass over `ModuleOp`, written as rewrite patterns where possible. Rows O1 to O4 are **Tier 1** (required for Nov 3); O5 to O7 Tier 2; O8 Tier 3.
+Each pass is an MLIR pass over `ModuleOp`, written as rewrite patterns where possible. Rows O1 to O4 are **Tier 1** (required for the Nov 14 freeze); O5 to O7 Tier 2; O8 Tier 3.
 
 ### 2.0 Prerequisite: purity and dependency facts
 
@@ -93,8 +96,8 @@ Done as a single `matchAndRewrite` on `SweepOp`. Output is ordinary `scf.for`, s
 The front end emits one `vyoma.sat_position %sat, %t`. A canonicalization pattern **expands** it into
 
 ```
-%p = vyoma.orbit_prep %sat_row            // Pure, deps {s}: n, J2 rates (raan_dot, argp_dot, M_dot), sqrt(1-e^2), cos/sin i, ...
-%r = vyoma.orbit_eval %p, %t              // Pure, deps {s,t}: M(t), Newton solve, perifocal vector, rotate by the three angles
+%p = vyoma.orbit_prep %sat_row            // Pure, deps {s}: n, J2 secular rates, sqrt(1-e^2), cos/sin i, ...
+%r = vyoma.orbit_eval %p, %t              // Pure, deps {s,t}: M(t), Newton solve, perifocal vector, rotate by the orbit angles
 ```
 
 so that O1/O2 hoist `orbit_prep` out of the time loop automatically. This is where most of the speed-up comes from, and it needs no knowledge of the numerical values. Add both ops to `Vyoma.td`; they are never emitted by the front end.
@@ -139,7 +142,6 @@ Inside `orbit_eval` (and in `orbit_prep` for classification):
 ### O7. Cheap pre-filters and loop-invariant `when` (Tier 2; Kernels, optional)
 
 * `when (cond)` where `cond` depends only on outer axes (for example `when (range_s_t <= limit)` before the `g` loop in §3.2) is moved outside the loops it does not depend on, turning the inner iteration into a skipped one. Only valid because `when` bodies are free of ordered side effects other than `print`, which stays in order; if the body contains `print`, the guard is still hoisted (a `when` that is false prints nothing in either version).
-* Whitepaper §4.3 "predictive step skipping" (Lipschitz bounds) is **not** implemented: scope cut, listed as future work.
 
 ### O8. Parallel sweep, tiling, layout (Tier 3; only if Tier 1 and 2 are solid)
 
@@ -151,9 +153,9 @@ Inside `orbit_eval` (and in `orbit_prep` for classification):
 
 ---
 
-## 3. What is deliberately not optimized
+## 3. What is not optimized
 
-Trajectory sharing/interpolation (§4.6), compile-time visibility pruning (§4.5), Lipschitz step skipping (§4.3), GPU, Chebyshev interpolation. Mentioned in the report as future work; the semantic facts are in place for them.
+Whitepaper §4.3 (predictive step skipping), §4.5 (visibility pruning) and §4.6 (trajectory sharing and interpolation) are not implemented as passes beyond O2 and O7 above.
 
 ---
 
@@ -190,11 +192,11 @@ Pass names are those of the MLIR 21 toolchain; if a name differs, `vyoma-opt --h
 
 ### 4.2 Numeric kernels (Kernels writes, Testing cross-checks against the Python reference)
 
-These are the formulas. Units: metres, radians, seconds. Constants: `mu = 3.986004418e14`, `J2 = 1.08262668e-3`, `Re = 6378137.0`, `omega_E = 7.2921150e-5`, WGS84 `f = 1/298.257223563`, `e2 = f(2-f)`.
+These are the formulas. Units: metres, radians, seconds. Constants: `mu = 3.986004418e14`, `Re = 6378137.0`, `omega_E = 7.2921150e-5`, WGS84 `f = 1/298.257223563`, `e2 = f(2-f)`.
 
-**`orbit_prep` (per satellite):** `n = sqrt(mu/a^3)`, `p = a(1-e^2)`, `k = 0.75 J2 (Re/p)^2 n`, `raan_dot = -2 k cos i`, `argp_dot = k (5 cos^2 i - 1)`, `M_dot = n + k sqrt(1-e^2)(3 cos^2 i - 1)`, `sqrt(1-e^2)`, `cos i`, `sin i`. (`raan_dot = -1.5 n J2 (Re/p)^2 cos i`, same as `-2k cos i`.)
+**`orbit_prep` (per satellite):** `n = sqrt(mu/a^3)`, `sqrt(1-e^2)`, `cos i`, `sin i` (two-body: `raan`, `argp` and `i` stay fixed, only the mean anomaly advances).
 
-**`orbit_eval(prep, t)`:** `dt = t - t0`; `M = M0 + M_dot dt` (reduced to [-pi, pi]); `raan = raan0 + raan_dot dt`; `argp = argp0 + argp_dot dt`. Solve `E - e sin E = M` by Newton `E <- E - (E - e sin E - M)/(1 - e cos E)` from `E0 = M + e sin M`. Perifocal: `x_p = a(cos E - e)`, `y_p = a sqrt(1-e^2) sin E` (no true anomaly needed, no `atan2`). Rotate `R3(-raan) R1(-i) R3(-argp)` to ECI.
+**`orbit_eval(prep, t)`:** `dt = t - t0`; `M = M0 + n dt` (reduced to [-pi, pi]). Solve `E - e sin E = M` by Newton `E <- E - (E - e sin E - M)/(1 - e cos E)` from `E0 = M + e sin M`. Perifocal: `x_p = a(cos E - e)`, `y_p = a sqrt(1-e^2) sin E` (no true anomaly needed, no `atan2`). Rotate `R3(-raan) R1(-i) R3(-argp)` to ECI.
 
 **GMST and the frame matrix:** `d = t / 86400` (days since J2000, `t` is seconds since J2000), `theta = 280.46061837 deg + 360.98564736629 deg * d` (mod 2 pi). `frame_matrix(t) = Rz(theta)`; `ECEF = Rz(theta) * ECI`.
 
@@ -202,7 +204,7 @@ These are the formulas. Units: metres, radians, seconds. Constants: `mu = 3.9860
 
 **Elevation:** `d = r_sat_ecef - r_stn_ecef`, `el = asin( (u.d) / |d| )`. `has_los` = `el >= min_elevation`. `distance` = `|d|`.
 
-Accuracy statement for the report: two-body + J2 secular, GMST rotation, WGS84 station. No drag, precession, nutation, polar motion (limitations L2, L3). Cross-checked against the independent Python reference to 1e-6 relative.
+Accuracy statement for the report: two-body Kepler, GMST rotation, WGS84 station. No precession, nutation or polar motion (limitations L2, L3). Cross-checked against the independent Python reference to 1e-6 relative.
 
 ### 4.3 What each lowering pattern becomes
 
@@ -210,7 +212,7 @@ Accuracy statement for the report: two-body + J2 secular, GMST rotation, WGS84 s
 |---|---|
 | `vyoma.make_grid` | `vector<3xf64>` constant/insert |
 | `vyoma.orbit_prep`, `orbit_eval`, `frame_matrix`, `station_position`, `elevation`, `sin_elevation`, `has_los`, `rotate` | **inline arithmetic** (`arith`, `math`, `vector`), generated by C++ builder helpers in `kernels.cpp`, so LLVM can optimise and vectorise them. Not runtime calls. |
-| `vyoma.orbit_from_cartesian`, `ISO-8601 epoch parse`, `WalkerDelta`, `LoadTLE`, `LoadGroundStations` | `func.call` to `runtime/vyoma_rt.c` (not performance sensitive) |
+| `ISO-8601 epoch parse`, `WalkerDelta`, `LoadTLE`, `LoadGroundStations` | `func.call` to `runtime/vyoma_rt.c` (not performance sensitive) |
 | `vyoma.print_*` | `func.call @vy_print_*` (private decls added by the lowering) |
 | `vyoma.string` | global constant + `(ptr, len)` pair |
 | `vyoma.sweep` | after O1, already `scf.for` nest. If the scheduling pass is disabled (`--no-domain-opts`), the naive lowering in `SweepToLoops.cpp` emits the same canonical nest with **every op left at the innermost level** — this is the benchmark baseline |
@@ -220,7 +222,7 @@ Types: `!vyoma.vec<F>` becomes `vector<3xf64>`; `!vyoma.orbit` becomes `vector<7
 ### 4.4 Verification of the lowering
 
 * Every dialect op has a verifier (`verify()` in ODS) so a bad emission fails at `vyoma-opt` with a message naming the op, not as an LLVM crash.
-* `mlir-opt --verify-diagnostics` style tests for the verifiers (`tests/backend/invalid/*.mlir`).
+* `mlir-opt --verify-diagnostics` style tests for the verifiers (`tests/codegen/invalid/*.mlir`).
 * After lowering, `mlir-translate` and then `llvm-as`/`opt -verify` on the `.ll` as part of the test script.
 
 ---
@@ -266,30 +268,26 @@ Types: `!vyoma.vec<F>` becomes `vector<3xf64>`; `!vyoma.orbit` becomes `vector<7
 | **Toolchain** (integrator) | Toolchain install, `vyoma-opt` tool and `--vyoma-pipeline`, driver, runtime C file, OpenMP linking, pass-statistics plumbing, build scripts |
 | **Dialect** (architect) | `Vyoma.td` (incl. `orbit_prep/eval`, `sin_elevation`), type converter, lowering patterns (§4.3), naive `SweepToLoops`, verifiers, layout header |
 | **Kernels** | Numeric kernels (§4.2), O1 sweep scheduling, O2 tabulation, O3 expansion, O4 strength reduction |
-| **Core** (from Oct 28) | O6: `mem2reg-lite`, standard pipeline wiring; AST dead-code elimination; MLIRGen for statements |
-| **Expressions** (from Oct 28) | O5 Kepler specialisation (consumes AST hint O1i), AST constant propagation/simplification; MLIRGen for expressions |
-| **Domain** (from Oct 28) | O7 `when` hoisting, O8 parallel lowering, AST dependency/purity/reduction analyses (O1f to O1h), MLIRGen for domain constructs and `sweep`. The reduction rule itself is decision D6 in `semantic-plan.md` |
+| **Core**  | O6: `mem2reg-lite`, standard pipeline wiring; AST dead-code elimination; MLIRGen for statements |
+| **Expressions**  | O5 Kepler specialisation (consumes AST hint O1i), AST constant propagation/simplification; MLIRGen for expressions |
+| **Domain**  | O7 `when` hoisting, O8 parallel lowering, AST dependency/purity/reduction analyses (O1f to O1h), MLIRGen for domain constructs and `sweep`. The reduction rule itself is decision D6 in `semantic-plan.md` |
 | **Testing** (tester) | Benchmarks, reference implementation, differential/numeric/edge tests, speed-up table, demo script |
 
 Everyone must be able to explain every line (viva rule). Pair reviews on every PR: the author explains the change to the reviewer in a 5-minute call.
 
 ---
 
-## 8. Schedule (today is Sat Oct 17)
+## 8. Schedule (updated 2026-11-03)
 
 | Date | Milestone |
 |---|---|
-| Oct 17 to 19 | Toolchain installed; Toy tutorial; `Vyoma.td` skeleton; **Python reference** for kernels; IR contract frozen Oct 19 |
-| Oct 20 to 21 | **T0 slice:** hand-written `.mlir` with `arith` + `print` runs to a binary |
-| Oct 22 to 24 | Kernels as MLIR builder helpers; lowering of `station_position`, `frame_matrix`, `rotate`, `elevation`; naive `SweepToLoops`; V0 benchmark running on a hand-written §3.1-style `.mlir` |
-| Oct 25 to 27 | O1 + O3 working on hand-written IR (V1 number); O4 prototype |
-| Oct 28 to Nov 1 | Front-end emission (Core, Expressions, Domain); O2 and O4 final; V1 to V3 numbers on **emitted** IR |
-| **Mon Nov 2** | Freeze. `make test` and `bench/run.sh` from a clean clone |
-| **Tue Nov 3** | **Submit** codegen: end-to-end §3.1 and §3.2 programs; O1 to O4 with V0 to V3 numbers in the slides |
-| Nov 4 to 7 | O5, O6, O7; §3.3 and §3.4 programs; V4 number |
-| Nov 8 | Viva rehearsal (live change: a new unit, operator or built-in) |
-| Mon Nov 9 | Viva |
-| Nov 10 to 11 | O8 only if everything above is green; report; final videos |
+| Oct 17 to Nov 3 (done) | Toolchain, dialect draft and MLIR generation (38/38 fixtures); no optimization code yet |
+| Nov 4 to 10 | Toolchain, lowering, kernels; V0 benchmark on emitted IR |
+| Nov 11 to 13 | O1 to O4 on emitted IR with V0 to V3 numbers |
+| **Fri Nov 14** | Freeze. `make test` and `bench/run.sh` from a clean clone |
+| Nov 15 to 17 | O5, O6, O7; §3.3 and §3.4 programs; V4 number; viva rehearsal (live change: a new unit, operator or built-in) |
+| Nov 18 to 19 | O8 only if everything above is green; report; final videos |
+| **Fri Nov 20** | **Submit** codegen, viva and final presentation: end-to-end §3.1 and §3.2 programs; O1 to O4 with V0 to V3 numbers in the slides |
 
 **Cut order:** O8, then O7, bounds-check elimination, O5 (keep only fixed iteration count), then SoA/tiling. **Never cut:** O1, O2, O3, O4 and the V0 to V3 table. (O1/O2 etc. here are the MLIR passes of this file; the AST passes are named O1a to O1j in the semantic plan.)
 

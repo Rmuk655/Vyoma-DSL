@@ -173,7 +173,7 @@ Rows 2 and 4 are needed now. Rows 1 and 3 only matter once the parser reads toke
 | `a to b` without `step` | | `syntax error, unexpected ;` |
 
 **Recovery:** `error` productions at statement level resynchronise on `;` and `}`.
-Use `%define parse.error verbose` for the "expecting ..." text. Stop after 50 errors (`MAX_ERRORS` in `parser.y`; checked by `tests/vyoma_parser_tests/fail/vy/27_error_cap_50.vy`).
+Use `%define parse.error verbose` for the "expecting ..." text. Stop after 50 errors (`MAX_ERRORS` in `parser.y`; checked by `tests/vyoma_parser_tests/fail/vy/34_error_cap_50.vy`).
 A lexical error counts too: if the lexer reported any, the driver exits non-zero even when the
 parse itself succeeded, and the semantic phase must not run.
 

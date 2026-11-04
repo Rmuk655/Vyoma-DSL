@@ -8,6 +8,7 @@
 
 #include "parser/ast.hpp"
 #include "parser/visitor.hpp"
+#include "semantic/symtab.hpp"
 #include "semantic/types.hpp"
 
 #include "dialect/VyomaDialect.h"
@@ -22,6 +23,7 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/Verifier.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "llvm/ADT/ScopedHashTable.h"
 #include "llvm/ADT/SmallVector.h"
@@ -34,33 +36,18 @@ using K = semantic::TypeKind;
 
 namespace {
 
-// check this for reference guys, I added a trivial exampple for optimizations from whitepaper as well.
-
 // ===========================================================================
-// Vyoma "dialect" contract (generic ops, opaque types).
-//
-//   !vyoma.<name>           opaque domain types: satellite, ground_station, orbit,
-//                           timegrid, string, array<satellite>, vector<eci>, ...
-//
-//   vyoma.sweep   (axes..., [time]) {n_axes, has_time?, parallel_safe?, has_reduction?, has_print?}
-//                 one region; block args = one per axis (element type), then time (f64)
-//   vyoma.yield   region terminator
-//   vyoma.sat_position(sat, epoch) -> vector<..>
-//   vyoma.elevation(vector, station, epoch) -> f64 (radians, in [-pi/2, pi/2])
-//   vyoma.sin_elevation(vector, station, epoch) -> f64 (created by the O3 pass)
-//   vyoma.timegrid(start, end, step) -> !vyoma.timegrid
-//   vyoma.call(args...) {callee, arg_names, method?}  free functions + other methods
-//   vyoma.construct(args...) {arg_names}              Type(...) and Type{...}
-//   vyoma.get_field(obj) {field}
-//   vyoma.symbol() {name}                             Frame::ECI, Sensor::None, ...
-//   vyoma.make_array(elems...) / vyoma.index(arr, i)
-//   vyoma.const_string() {value}
-//   vyoma.cast(x)                                     implicit domain conversions
+// Vyoma dialect operation names
 // ===========================================================================
 namespace opname {
 inline constexpr llvm::StringLiteral Sweep("vyoma.sweep");
 inline constexpr llvm::StringLiteral Yield("vyoma.yield");
 inline constexpr llvm::StringLiteral SatPosition("vyoma.sat_position");
+inline constexpr llvm::StringLiteral OrbitPrep("vyoma.orbit_prep");
+inline constexpr llvm::StringLiteral OrbitEval("vyoma.orbit_eval");
+inline constexpr llvm::StringLiteral FrameMatrix("vyoma.frame_matrix");
+inline constexpr llvm::StringLiteral Rotate("vyoma.rotate");
+inline constexpr llvm::StringLiteral StationPosition("vyoma.station_position");
 inline constexpr llvm::StringLiteral Elevation("vyoma.elevation");
 inline constexpr llvm::StringLiteral SinElevation("vyoma.sin_elevation");
 inline constexpr llvm::StringLiteral TimeGrid("vyoma.timegrid");
@@ -73,7 +60,6 @@ inline constexpr llvm::StringLiteral Index("vyoma.index");
 inline constexpr llvm::StringLiteral ConstString("vyoma.const_string");
 inline constexpr llvm::StringLiteral Cast("vyoma.cast");
 }  // namespace opname
-
 
 const char* domainName(K k) {
     switch (k) {
@@ -121,7 +107,6 @@ std::string mnemonicOf(const semantic::Type* t) {
         }
         case K::SpatialVector: {
             std::string frame = lowered(semantic::frame_to_string(t->frame));
-
             if (frame != "eci" && frame != "ecef" &&
                 frame != "enu" && frame != "body")
                 return "unknown";
@@ -204,7 +189,10 @@ bool parseQuantity(llvm::StringRef lexeme, K kind, double& out) {
     struct Entry { const char* unit; double scale; };
     static const Entry distance[] = {{"m", 1.0}, {"km", 1e3}, {"cm", 1e-2}, {"mm", 1e-3}};
     static const Entry angle[] = {{"rad", 1.0}, {"deg", llvm::numbers::pi / 180.0}};
-    static const Entry duration[] = {{"s", 1.0}, {"ms", 1e-3}, {"min", 60.0}, {"hours", 3600.0}, {"days", 86400.0}};
+    static const Entry duration[] = {
+        {"s", 1.0}, {"ms", 1e-3}, {"min", 60.0},
+        {"h", 3600.0}, {"hours", 3600.0},
+        {"d", 86400.0}, {"days", 86400.0}};
 
     auto lookup = [&](const Entry* table, size_t n) {
         for (size_t k = 0; k < n; ++k) {
@@ -221,6 +209,12 @@ bool parseQuantity(llvm::StringRef lexeme, K kind, double& out) {
         case K::Duration: return lookup(duration, std::size(duration));
         default: return false;
     }
+}
+
+bool isSpatialVectorType(mlir::Type ty) {
+    auto opq = mlir::dyn_cast<mlir::OpaqueType>(ty);
+    return opq && opq.getDialectNamespace() == "vyoma" &&
+           opq.getTypeData().starts_with("vector<");
 }
 
 class IdentifierProbe final : public ASTVisitor {
@@ -258,7 +252,6 @@ IdentifierNode* findIdentifier(ASTNode* node) {
     node->accept(&probe);
     return probe.result;
 }
-
 
 class Generator : public ASTVisitor {
 public:
@@ -307,7 +300,10 @@ public:
         mlir::Type ty = lowerTypeNode(node->type, l);
         if (!ty) return;
 
-        if (!mlir::isa<mlir::MemRefElementTypeInterface>(ty)) {
+        // Domain types (OpaqueType) cannot be stored in a standard MemRef.
+        // Scalars (Int, Double, Boolean, Duration, Angle, Distance, Epoch) are valid MemRef element types
+        // and get allocated a stack slot so they can be reassigned.
+        if (!mlir::MemRefType::isValidElementType(ty)) {
             if (!node->initializer) {
                 fail(l) << "variable '" << node->var_name << "' of type " << node->type->type_name
                         << " requires an initializer";
@@ -414,10 +410,14 @@ public:
             fail(l) << "'when' condition must be Boolean";
             return;
         }
-        auto ifOp = builder.create<mlir::scf::IfOp>(l, cond,false);
+        auto ifOp = builder.create<mlir::scf::IfOp>(l, cond, false);
         {
             mlir::OpBuilder::InsertionGuard guard(builder);
-            builder.setInsertionPoint(ifOp.thenBlock()->getTerminator());
+            if (ifOp.thenBlock()->mightHaveTerminator())
+                builder.setInsertionPoint(ifOp.thenBlock()->getTerminator());
+            else
+                builder.setInsertionPointToEnd(ifOp.thenBlock());
+
             if (node->body) node->body->accept(this);
         }
     }
@@ -490,6 +490,11 @@ public:
             } else if (ty.isSignlessInteger() && !ty.isInteger(1)) {
                 auto zero = builder.create<mlir::arith::ConstantIntOp>(l, 0, ty.getIntOrFloatBitWidth());
                 returnValue = builder.create<mlir::arith::SubIOp>(l, zero, v);
+            } else if (isSpatialVectorType(ty)) {
+                returnValue = emit1(
+                    opname::Call, l, ty, {v},
+                    {builder.getNamedAttr("callee", builder.getStringAttr("vec_neg")),
+                     builder.getNamedAttr("arg_names", builder.getArrayAttr({builder.getStringAttr("")}))});
             } else {
                 fail(l) << "cannot negate a value of type " << ty;
             }
@@ -519,21 +524,19 @@ public:
                 l, mlir::TypeRange{builder.getI1Type()}, lhs, true);
 
             auto buildBranch = [&](mlir::Block* block, bool evaluateRhs,
-                                bool constantValue) -> bool {
+                                   bool constantValue) -> bool {
                 mlir::OpBuilder::InsertionGuard guard(builder);
 
-                if (block->getTerminator())
+                // Fix: Check mightHaveTerminator() to avoid dereferencing empty sentinel in Block::getTerminator()
+                if (block->mightHaveTerminator())
                     block->getTerminator()->erase();
 
                 builder.setInsertionPointToEnd(block);
 
                 mlir::Value result;
-
                 if (evaluateRhs) {
                     result = evalValue(node->right);
-
                     if (!result) return false;
-
                     if (!result.getType().isInteger(1)) {
                         fail(l) << "logical operators require Boolean operands";
                         return false;
@@ -561,6 +564,58 @@ public:
 
         mlir::Value rhs = evalValue(node->right);
         if (!rhs) return;
+
+        // Support SpatialVector binary operations (+, -, *, /, ==, !=)
+        const bool lhsVec = isSpatialVectorType(lhs.getType());
+        const bool rhsVec = isSpatialVectorType(rhs.getType());
+        if (lhsVec || rhsVec) {
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
+            if (lhsVec && rhsVec && lhs.getType() == rhs.getType()) {
+                if (node->op == BinOp::Add || node->op == BinOp::Sub) {
+                    llvm::StringRef callee = node->op == BinOp::Add ? "vec_add" : "vec_sub";
+                    returnValue = emit1(opname::Call, l, lhs.getType(), {lhs, rhs},
+                                        {builder.getNamedAttr("callee", builder.getStringAttr(callee)),
+                                         builder.getNamedAttr("arg_names", emptyNames)});
+                    return;
+                }
+                if (node->op == BinOp::Eq || node->op == BinOp::Neq) {
+                    llvm::StringRef callee = node->op == BinOp::Eq ? "vec_eq" : "vec_neq";
+                    returnValue = emit1(opname::Call, l, builder.getI1Type(), {lhs, rhs},
+                                        {builder.getNamedAttr("callee", builder.getStringAttr(callee)),
+                                         builder.getNamedAttr("arg_names", emptyNames)});
+                    return;
+                }
+            }
+            if (node->op == BinOp::Mul && lhsVec != rhsVec) {
+                mlir::Value vec = lhsVec ? lhs : rhs;
+                mlir::Value scale = coerce(l, lhsVec ? rhs : lhs, builder.getF64Type());
+                if (!scale) return;
+                returnValue = emit1(opname::Call, l, vec.getType(), {vec, scale},
+                                    {builder.getNamedAttr("callee", builder.getStringAttr("vec_scale")),
+                                     builder.getNamedAttr("arg_names", emptyNames)});
+                return;
+            }
+            if (node->op == BinOp::Div && lhsVec && !rhsVec) {
+                mlir::Value scale = coerce(l, rhs, builder.getF64Type());
+                if (!scale) return;
+                returnValue = emit1(opname::Call, l, lhs.getType(), {lhs, scale},
+                                    {builder.getNamedAttr("callee", builder.getStringAttr("vec_div")),
+                                     builder.getNamedAttr("arg_names", emptyNames)});
+                return;
+            }
+            fail(l) << "unsupported vector binary operator";
+            return;
+        }
+
+        if (mlir::isa<mlir::OpaqueType>(lhs.getType()) && lhs.getType() == rhs.getType() &&
+            (node->op == BinOp::Eq || node->op == BinOp::Neq)) {
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
+            llvm::StringRef callee = node->op == BinOp::Eq ? "domain_eq" : "domain_neq";
+            returnValue = emit1(opname::Call, l, builder.getI1Type(), {lhs, rhs},
+                                {builder.getNamedAttr("callee", builder.getStringAttr(callee)),
+                                 builder.getNamedAttr("arg_names", emptyNames)});
+            return;
+        }
 
         if (!unify(l, lhs, rhs)) return;
 
@@ -596,17 +651,7 @@ public:
             case BinOp::Ge: returnValue = cmp(FP::OGE, IP::sge); break;
             case BinOp::Eq: returnValue = cmp(FP::OEQ, IP::eq); break;
             case BinOp::Neq: returnValue = cmp(FP::UNE, IP::ne); break;
-            case BinOp::And:
-            case BinOp::Or:
-              
-                if (!ty.isInteger(1)) {
-                    fail(l) << "logical operators require Boolean operands";
-                    return;
-                }
-                returnValue = node->op == BinOp::And
-                                  ? builder.create<mlir::arith::AndIOp>(l, lhs, rhs).getResult()
-                                  : builder.create<mlir::arith::OrIOp>(l, lhs, rhs).getResult();
-                break;
+            default: break;
         }
     }
 
@@ -639,7 +684,6 @@ public:
         if (!arr || !idx || !ty) return;
 
         llvm::SmallVector<mlir::NamedAttribute, 1> attrs;
-
         if (node->no_bounds_check) {
             attrs.push_back(
                 builder.getNamedAttr("no_bounds_check", builder.getUnitAttr()));
@@ -647,6 +691,7 @@ public:
 
         returnValue = emit1(opname::Index, l, ty, {arr, idx}, attrs);
     }
+
     void visit(AttributeAccessNode* node) override {
         mlir::Location l = locOf(node);
         mlir::Value obj = evalValue(node->object);
@@ -668,22 +713,48 @@ public:
         llvm::SmallVector<mlir::Type, 1> results;
         if (!resultTypes(node->semantic_type, l, results)) return;
 
-      
+        // 1. Static GroundStation/Target position() (0 arguments) -> vyoma.station_position
+        if (node->method_name == "position" && args.empty()) {
+            if (results.size() != 1) return;
+            returnValue = emit1(opname::StationPosition, l, results[0], {obj});
+            return;
+        }
+
+        // 2. Satellite.position(Epoch) -> vyoma.sat_position
         if (node->method_name == "position" && args.size() == 1) {
             mlir::Value t = coerce(l, args[0], builder.getF64Type());
             if (!t || results.size() != 1) return;
             returnValue = emit1(opname::SatPosition, l, results[0], {obj, t});
             return;
         }
-        if (node->method_name == "elevation" && args.size() == 2) {
+
+        // 3. Coordinate Transformation: pos.in_frame(Frame::ECEF, epoch) -> frame_matrix + rotate
+        if (node->method_name == "in_frame" && results.size() == 1) {
+            mlir::Value epochVal;
+            if (args.size() >= 2) {
+                epochVal = coerce(l, args.back(), builder.getF64Type());
+            }
+            if (epochVal) {
+                mlir::Type matTy = opaque("matrix");
+                mlir::Value mat = emit1(opname::FrameMatrix, l, matTy, {epochVal});
+                returnValue = emit1(opname::Rotate, l, results[0], {mat, obj});
+                return;
+            }
+        }
+
+        // 4. Elevation: 1 argument (sat_ecef, station) or 2 arguments (sat_pos, station, epoch)
+        if (node->method_name == "elevation") {
             if (results.size() != 1) return;
-
-            mlir::Value epoch = coerce(l, args[1], builder.getF64Type());
-            if (!epoch) return;
-
-            returnValue = emit1(
-                opname::Elevation, l, results[0], {obj, args[0], epoch});
-            return;
+            if (args.size() == 1) {
+                returnValue = emit1(opname::Elevation, l, results[0], {obj, args[0]});
+                return;
+            }
+            if (args.size() == 2) {
+                mlir::Value epoch = coerce(l, args[1], builder.getF64Type());
+                if (!epoch) return;
+                returnValue = emit1(opname::Elevation, l, results[0], {obj, args[0], epoch});
+                return;
+            }
         }
 
         llvm::SmallVector<mlir::Value, 5> operands{obj};
@@ -731,8 +802,13 @@ public:
         llvm::SmallVector<mlir::Value, 4> args;
         llvm::SmallVector<mlir::Attribute, 4> names;
         if (!ty || !lowerArgs(l, node->args, args, names)) return;
-        returnValue = emit1(opname::Construct, l, ty, args,
-                            {builder.getNamedAttr("arg_names", builder.getArrayAttr(names))});
+        llvm::SmallVector<mlir::NamedAttribute, 2> attrs{
+            builder.getNamedAttr("arg_names", builder.getArrayAttr(names))};
+        if (node->orbit_eccentricity_class >= 0) {
+            attrs.push_back(builder.getNamedAttr(
+                "ecc_class", builder.getI64IntegerAttr(node->orbit_eccentricity_class)));
+        }
+        returnValue = emit1(opname::Construct, l, ty, args, attrs);
     }
 
     void visit(StructInitNode* node) override {
@@ -765,14 +841,12 @@ public:
         returnValue = emit1(opname::TimeGrid, l, opaque("timegrid"), {s, e, d});
     }
 
-
     void visit(TypeNode*) override {}
     void visit(Argument*) override {}
     void visit(FieldInit*) override {}
     void visit(SweepAxis*) override {}
 
 private:
-
     mlir::InFlightDiagnostic fail(mlir::Location l) {
         hadError = true;
         return mlir::emitError(l);
@@ -791,14 +865,12 @@ private:
         return v;
     }
 
-   
     template <typename NodeT>
     mlir::Value evalValue(NodeT* n) {
         mlir::Value v = eval(n);
         if (!v && !hadError) fail(locOf(n)) << "expression does not produce a value";
         return v;
     }
-
 
     mlir::Operation* emit(llvm::StringRef name, mlir::Location l, llvm::ArrayRef<mlir::Type> results,
                           llvm::ArrayRef<mlir::Value> operands,
@@ -831,7 +903,6 @@ private:
         return builder.create<mlir::memref::AllocaOp>(l, mlir::MemRefType::get({}, elemTy));
     }
 
-   
     mlir::Type lowerScalarOrOpaque(K kind, const std::string& mnemonic, mlir::Location l) {
         switch (kind) {
             case K::Int: return builder.getI64Type();
@@ -887,7 +958,6 @@ private:
         }
     }
 
-
     bool resultTypes(const semantic::Type* t, mlir::Location l, llvm::SmallVectorImpl<mlir::Type>& out) {
         if (!t) {
             fail(l) << "call has no semantic type (did the semantic pass run?)";
@@ -921,11 +991,11 @@ private:
         mlir::Type src = v.getType();
         if (src == target) return v;
 
-
         if (mlir::isa<mlir::FloatType>(target) && src.isSignlessInteger() && !src.isInteger(1))
             return builder.create<mlir::arith::SIToFPOp>(l, target, v);
 
-        if (mlir::isa<mlir::OpaqueType>(src) && mlir::isa<mlir::OpaqueType>(target)) return emit1(opname::Cast, l, target, {v});
+        if (mlir::isa<mlir::OpaqueType>(src) && mlir::isa<mlir::OpaqueType>(target))
+            return emit1(opname::Cast, l, target, {v});
 
         fail(l) << "cannot implicitly convert " << src << " to " << target;
         return nullptr;
@@ -940,7 +1010,6 @@ private:
         b = coerce(l, b, common);
         return a && b;
     }
-
 
     mlir::MLIRContext& context;
     mlir::OpBuilder builder;
@@ -957,6 +1026,10 @@ bool isOpNamed(mlir::Value v, llvm::StringRef name) {
     return d && d->getName().getStringRef() == name;
 }
 
+// ===========================================================================
+// Optimization 1: Elevation Strength Reduction (Whitepaper §4.3 & Plan O4)
+// Replaces asin + sqrt with quadratic dot-product comparison.
+// ===========================================================================
 struct ElevationStrengthReduction : public mlir::OpRewritePattern<mlir::arith::CmpFOp> {
     using OpRewritePattern<mlir::arith::CmpFOp>::OpRewritePattern;
 
@@ -978,7 +1051,9 @@ struct ElevationStrengthReduction : public mlir::OpRewritePattern<mlir::arith::C
 
         mlir::Operation* elev = (lhsIsEl ? cmp.getLhs() : cmp.getRhs()).getDefiningOp();
         mlir::Value mask = lhsIsEl ? cmp.getRhs() : cmp.getLhs();
-        if (elev->getNumResults() != 1 || elev->getNumOperands() != 3) return mlir::failure();
+        if (elev->getNumResults() != 1 ||
+            (elev->getNumOperands() != 2 && elev->getNumOperands() != 3))
+            return mlir::failure();
 
         mlir::FloatAttr maskAttr;
         if (!mlir::matchPattern(mask, mlir::m_Constant(&maskAttr))) return mlir::failure();
@@ -997,13 +1072,102 @@ struct ElevationStrengthReduction : public mlir::OpRewritePattern<mlir::arith::C
         rewriter.replaceOpWithNewOp<mlir::arith::CmpFOp>(
             cmp, cmp.getPredicate(), lhsIsEl ? sinEl : sinMask, lhsIsEl ? sinMask : sinEl);
 
-
         if (elev->use_empty()) rewriter.eraseOp(elev);
         return mlir::success();
     }
 };
 
-}
+// ===========================================================================
+// Optimization 2: Orbit Position Split (Whitepaper §4.6 & Plan O3)
+// Splits sat_position into orbit_prep(sat) and orbit_eval(prep, epoch)
+// ===========================================================================
+struct OrbitPositionSplit : public mlir::RewritePattern {
+    OrbitPositionSplit(mlir::MLIRContext* context)
+        : RewritePattern(MatchAnyOpTypeTag(), /*benefit=*/1, context) {}
+
+    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
+                                        mlir::PatternRewriter& rewriter) const override {
+        if (op->getName().getStringRef() != opname::SatPosition)
+            return mlir::failure();
+        if (op->getNumOperands() != 2 || op->getNumResults() != 1)
+            return mlir::failure();
+
+        mlir::Location loc = op->getLoc();
+        mlir::Value sat = op->getOperand(0);
+        mlir::Value epoch = op->getOperand(1);
+
+        // 1. Create vyoma.orbit_prep(%sat)
+        mlir::Type prepTy = mlir::OpaqueType::get(
+            rewriter.getStringAttr("vyoma"), "orbit_prep");
+        mlir::OperationState prepState(loc, opname::OrbitPrep);
+        prepState.addOperands({sat});
+        prepState.addTypes({prepTy});
+        mlir::Value prep = rewriter.create(prepState)->getResult(0);
+
+        // 2. Create vyoma.orbit_eval(%prep, %epoch)
+        mlir::OperationState evalState(loc, opname::OrbitEval);
+        evalState.addOperands({prep, epoch});
+        evalState.addTypes(op->getResultTypes());
+        mlir::Value pos = rewriter.create(evalState)->getResult(0);
+
+        rewriter.replaceOp(op, pos);
+        return mlir::success();
+    }
+};
+
+// ===========================================================================
+// Optimization 3: Sweep Invariant Hoisting (Whitepaper §4.1, §4.2 & Plan O1)
+// Hoists pure loop-invariant domain computations out of vyoma.sweep regions.
+// ===========================================================================
+struct SweepInvariantHoisting : public mlir::RewritePattern {
+    SweepInvariantHoisting(mlir::MLIRContext* context)
+        : RewritePattern(MatchAnyOpTypeTag(), /*benefit=*/1, context) {}
+
+    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
+                                        mlir::PatternRewriter& rewriter) const override {
+        if (op->getName().getStringRef() != opname::Sweep)
+            return mlir::failure();
+        if (op->getNumRegions() != 1 || op->getRegion(0).empty())
+            return mlir::failure();
+
+        mlir::Block& body = op->getRegion(0).front();
+        bool changed = false;
+
+        for (auto it = body.begin(); it != body.end();) {
+            mlir::Operation& innerOp = *it++;
+            if (innerOp.getName().getStringRef() == opname::Yield)
+                continue;
+
+            llvm::StringRef name = innerOp.getName().getStringRef();
+            bool isPureDomainOp = (name == opname::OrbitPrep ||
+                                   name == opname::StationPosition ||
+                                   name == opname::ConstString ||
+                                   name == opname::Symbol ||
+                                   name == opname::FrameMatrix);
+
+            if (!isPureDomainOp && !mlir::isMemoryEffectFree(&innerOp))
+                continue;
+
+            bool allOperandsOutside = true;
+            for (mlir::Value operand : innerOp.getOperands()) {
+                if (!op->isProperAncestor(operand.getParentRegion()->getParentOp())) {
+                    continue;
+                }
+                allOperandsOutside = false;
+                break;
+            }
+
+            if (allOperandsOutside) {
+                rewriter.moveOpBefore(&innerOp, op);
+                changed = true;
+            }
+        }
+
+        return changed ? mlir::success() : mlir::failure();
+    }
+};
+
+}  // namespace
 
 void prepareContext(mlir::MLIRContext& ctx) {
     ctx.loadDialect<mlir::arith::ArithDialect, mlir::func::FuncDialect,
@@ -1021,6 +1185,8 @@ mlir::OwningOpRef<mlir::ModuleOp> generate(mlir::MLIRContext& ctx, ProgramNode* 
 
 void registerDomainOptimizations(mlir::RewritePatternSet& patterns) {
     patterns.add<ElevationStrengthReduction>(patterns.getContext());
+    patterns.add<OrbitPositionSplit>(patterns.getContext());
+    patterns.add<SweepInvariantHoisting>(patterns.getContext());
 }
 
 mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module) {

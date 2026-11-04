@@ -1,5 +1,21 @@
 # Changelog
 
+## MLIR generation (2026-11-03, branch feature/vyoma-mlir-codegen)
+
+### Added
+- `src/mlirgen/mlirgen.{h,cpp}`: typed-AST to MLIR walk, verified with `mlir::verify`; SpatialVector operators (`+ - * / == !=`) and stack slots for reassignable scalars.
+- `src/dialect/`: `vyoma` dialect (TableGen `Vyoma.td`, `VyomaDialect.{h,cpp}`) for LLVM/MLIR 21, 14 generic ops, opaque types, no `Pure` traits.
+- Driver mode `--emit-mlir` (needs `-DVYOMA_BUILD_BACKEND=ON`).
+- GitHub Actions: frontend build and suites, backend build, ASan MLIR integration over every positive fixture (38/38 pass).
+
+### Domain optimizations (draft, same branch)
+- Dialect gains `orbit_prep`, `orbit_eval`, `frame_matrix`, `rotate`, `station_position` and `Pure` traits (19 ops).
+- `mlirgen.cpp` drafts O1 sweep-invariant hoisting, O3 orbit split and O4 elevation strength reduction. Known problem at `295b49c`: the file does not compile (3 errors), so these are untested and unmeasured.
+
+### Known gaps
+- No lowering, `vyoma-opt`, C runtime or native binary; no MLIR golden tests or benchmarks.
+- Dialect still differs from `docs/codegen-plan.md` §3.5 (no `print_*` ops, no `memref` layouts). Submission date for everything: 2026-11-20.
+
 ## AST optimization 1 (2026-10-26)
 
 ### Added
