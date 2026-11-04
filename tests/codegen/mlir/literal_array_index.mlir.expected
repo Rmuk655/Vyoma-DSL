@@ -1,0 +1,10 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %alloca = memref.alloca() : memref<i64>
+    %c20_i64 = arith.constant 20 : i64
+    memref.store %c20_i64, %alloca[] : memref<i64>
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

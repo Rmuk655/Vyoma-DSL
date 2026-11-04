@@ -1,12 +1,12 @@
 # Vyoma Code Generation Plan
 
 > **Schedule update (2026-11-03, user-stated):** the dates in this file are the original plan and are deferred. No demo on Nov 3; the **final presentation is Nov 20**. No other new dates are known yet (codegen submission, viva, final report). Treat every Nov 3 / Nov 7 / Nov 9 / Nov 10 / Nov 11 date below as superseded until the new dates are given.
-> **Backend status (2026-11-03, branch `feature/vyoma-mlir-codegen`, to be merged into `main`):** `src/mlirgen/mlirgen.cpp` walks the typed AST and emits MLIR; before the optimization commit all 38 positive fixtures emitted verified MLIR (ASan clean). The `vyoma` dialect (`src/dialect/Vyoma.td`) has 19 ops: `sweep`, `yield`, `sat_position`, `orbit_prep`, `orbit_eval`, `frame_matrix`, `rotate`, `station_position`, `elevation`, `sin_elevation`, `timegrid`, `call`, `construct`, `get_field`, `symbol`, `make_array`, `index`, `const_string`, `cast`; every op except `sweep` and `call` carries `Pure`; types are opaque `!vyoma.*`. Domain behaviour (`print`, `Keplerian`, ...) goes through `vyoma.call` / `vyoma.construct`; SpatialVector `+ - * / == !=` and scalar variable slots are handled in `mlirgen.cpp`. Domain optimizations are drafted inside `src/mlirgen/mlirgen.cpp` as rewrite patterns: `SweepInvariantHoisting` (O1), `OrbitPositionSplit` (O3, `sat_position` to `orbit_prep` + `orbit_eval`) and `ElevationStrengthReduction` (O4); they are registered through `registerDomainOptimizations`. As of commit `295b49c` that file does not compile against LLVM/MLIR 21 (three errors: the two `OpRewritePattern<mlir::Operation>` patterns override a `final` `matchAndRewrite`, and `getOperationName` is not a member of `mlir::Operation`), so these passes are untested. §3.5 below remains the target design: it has no `memref` layouts and the dialect has no `print_*` ops. Not started: `vyoma-opt`, lowering, runtime, native binaries, MLIR golden tests, examples.
+> **Backend status (2026-11-05, branch `feature/vyoma-mlir-codegen`, to be merged into `main`):** `src/mlirgen`, `src/dialect` (31 op definitions, including `print` and typed print ops; opaque `!vyoma.*` types), `src/passes` (O1 to O8 and `--vyoma-pipeline`), `src/lowering` (`--convert-vyoma-sweep-to-loops`, `--convert-vyoma-to-std`), `src/mlirtool` (`vyoma-opt`), `runtime/vyoma_rt.c` and `bench/` build with MLIR 21; `--emit-mlir` and `--emit-opt-mlir` work on all 38 positive fixtures (also under AddressSanitizer), and `bench/run.sh` runs (V0 to V5, 24x to 26x end to end). Backend tests: `tests/run_pass_tests.sh`, `tests/run_codegen_tests.sh`, `tests/run_optimization_tests.sh` (see README.md "Testing and Optimizations"). To do: `--convert-vyoma-sweep-to-loops` ("cannot infer dynamic collection bound") and `--convert-vyoma-to-std` (crash), assigned to Jeshwanth; MLIR O4 (required) and O6 to O8 (optional) are not implemented in the pipeline; the driver ignores `-O0/-O1/-O2`, `--parallel` and `--no-domain-opts`; there is no LLVM-dialect conversion, `--emit-llvm` or `-o`, so no program runs to a binary and T0 is still open; `examples/` is empty. §3.5 below remains the target design: it has `memref` layouts that the implemented dialect lacks.
 
 **Deadline:** Fri Nov 20 (code generation, viva and final presentation are one deliverable date). Internal code freeze Fri Nov 14.
 **Weight:** code generation + optimization = 25%, and the MLIR/LLVM link is the project's main USP.
 **Companion plans:** `semantic-plan.md` (front end, produces the facts codegen needs), `optimization-plan.md` (passes, lowering to LLVM, runtime, benchmarks).
-**Status note (2026-11-03):** MLIR generation (`src/mlirgen`), a draft `vyoma` dialect (`src/dialect/Vyoma.td`) and `--emit-mlir` exist; lowering, `vyoma-opt`, passes, runtime and native binaries do not. The implemented dialect is generic (`vyoma.call`, `construct`, `get_field`, `symbol`, `make_array`, `index`, `const_string`, `cast`, `timegrid`, `sweep`, `yield`, `sat_position`, `elevation`, `sin_elevation`) with opaque `!vyoma.*` types and no `Pure` traits, so §3.5 below is the target design, not what is built.
+**Status note (2026-11-05):** see the backend status at the top of this file. The implemented dialect is generic (`vyoma.call`, `construct`, `get_field`, `symbol`, `make_array`, `index`, `const_string`, `cast`, `timegrid`, `sweep`, `yield`, `sat_position`, `elevation`, `sin_elevation`, plus the domain, orbit, print and tabulation ops) with opaque `!vyoma.*` types, so §3.5 below is the target design, not exactly what is built.
 **Status note (2026-10-26):** the lexer, AST-building parser, initial semantic checker, and first AST optimization passes are present on `main`. See `CHANGELOG.md` and `semantic-plan.md` for frontend evidence and limitations. This document remains the backend plan; do not interpret planned MLIR/codegen work below as implemented merely because it is specified here. Verify backend/toolchain status against the current repository before claiming completion. The master plan and team assignment are in `full-plan.md`.
 
 ---
@@ -134,7 +134,7 @@ Defaults from `semantic-plan.md` §4.6 are written by the constructor lowering (
 * `sweep` is **one `vyoma.sweep` operation with a single region**, not a loop nest (§3.5). This is what lets the middle end choose the loop order.
 * `when (c) { ... }` inside a sweep body: `scf.if %c { ... }`.
 
-### 3.5 The `vyoma` dialect (about 10 ops; Dialect owns the ODS file, `src/dialect/Vyoma.td`)
+### 3.5 The `vyoma` dialect (31 op definitions today, including the print ops; Dialect owns the ODS file, `src/dialect/Vyoma.td`)
 
 | Op | Signature | Purity | Meaning |
 |---|---|---|---|
@@ -355,7 +355,7 @@ Budget **4 days** (Oct 28 to Nov 1). The statement and expression skeletons (Cor
 | Risk | Likelihood | Mitigation |
 |---|---|---|
 | MLIR install or version mismatch costs days | medium | Install on Oct 17 to 18; one major version team-wide; source-build fallback run overnight |
-| ODS/tablegen learning curve | high | Toy tutorial first; keep the dialect to about 10 ops; copy the Toy tutorial's CMake |
+| ODS/tablegen learning curve | high | Toy tutorial first; the dialect grew to 31 op definitions; copy the Toy tutorial's CMake |
 | AST or semantic phase late | medium | Backend is tested with hand-written MLIR; MLIRGen is about one line per node; cut line in §9 keeps the demo to §3.1 |
 | Numeric disagreement hard to debug | medium | Independent Python reference (Testing), unit tests per kernel |
 | `/mnt/c` build slowness | high | Build in the Linux filesystem |

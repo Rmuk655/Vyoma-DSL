@@ -1,0 +1,32 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %alloca = memref.alloca() : memref<i64>
+    %alloca_0 = memref.alloca() : memref<i64>
+    %alloca_1 = memref.alloca() : memref<i64>
+    %alloca_2 = memref.alloca() : memref<i64>
+    %c10_i64 = arith.constant 10 : i64
+    %c20_i64 = arith.constant 20 : i64
+    %c30_i64 = arith.constant 30 : i64
+    %0 = "vyoma.make_array"(%c10_i64, %c20_i64, %c30_i64) : (i64, i64, i64) -> !vyoma.array<i64>
+    %c1_i64 = arith.constant 1 : i64
+    %1 = "vyoma.index"(%0, %c1_i64) <{no_bounds_check}> : (!vyoma.array<i64>, i64) -> i64
+    memref.store %1, %alloca_2[] : memref<i64>
+    %c7_i64 = arith.constant 7 : i64
+    %2 = "vyoma.index"(%0, %c7_i64) : (!vyoma.array<i64>, i64) -> i64
+    memref.store %2, %alloca_1[] : memref<i64>
+    %c2_i64 = arith.constant 2 : i64
+    memref.store %c2_i64, %alloca_0[] : memref<i64>
+    %c2_i64_3 = arith.constant 2 : i64
+    %3 = "vyoma.index"(%0, %c2_i64_3) <{no_bounds_check}> : (!vyoma.array<i64>, i64) -> i64
+    memref.store %3, %alloca[] : memref<i64>
+    %4 = memref.load %alloca_2[] : memref<i64>
+    %5 = memref.load %alloca_1[] : memref<i64>
+    %6 = memref.load %alloca[] : memref<i64>
+    "vyoma.print"(%4) <{type_name = "val"}> : (i64) -> ()
+    "vyoma.print"(%5) <{type_name = "val"}> : (i64) -> ()
+    "vyoma.print"(%6) <{type_name = "val"}> : (i64) -> ()
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

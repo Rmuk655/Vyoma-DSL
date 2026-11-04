@@ -1,0 +1,4 @@
+# enable-domain-opts=false is the V0 baseline (what driver --no-domain-opts should forward)
+-"vyoma.tabulate"
+-"vyoma.orbit_prep"
++"vyoma.sat_position"

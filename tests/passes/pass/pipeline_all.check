@@ -1,0 +1,4 @@
+# full pipeline: O2 + O3 + O5 effects together
++"vyoma.tabulate"
++"vyoma.orbit_eval"
++solver_mode = "unrolled_fixed8"

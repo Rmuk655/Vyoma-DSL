@@ -1,0 +1,49 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %alloca = memref.alloca() : memref<f64>
+    %alloca_0 = memref.alloca() : memref<f64>
+    %alloca_1 = memref.alloca() : memref<f64>
+    %alloca_2 = memref.alloca() : memref<f64>
+    %cst = arith.constant 7.000000e+06 : f64
+    %cst_3 = arith.constant 1.000000e-03 : f64
+    %cst_4 = arith.constant 0.000000e+00 : f64
+    %cst_5 = arith.constant 0.000000e+00 : f64
+    %cst_6 = arith.constant 0.000000e+00 : f64
+    %cst_7 = arith.constant 0.000000e+00 : f64
+    %0 = "vyoma.call"(%cst, %cst_3, %cst_4, %cst_5, %cst_6, %cst_7) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %1 = "vyoma.const_string"() <{value = "sat"}> : () -> !vyoma.string
+    %cst_8 = arith.constant 1.000000e+02 : f64
+    %cst_9 = arith.constant 2.200000e+00 : f64
+    %2 = "vyoma.symbol"() <{name = "Sensor::None"}> : () -> !vyoma.sensor
+    %3 = "vyoma.symbol"() <{name = "AttitudeLaw::NadirPointing"}> : () -> !vyoma.attitude_law
+    %4 = "vyoma.construct"(%0, %1, %cst_8, %cst_9, %2, %3) <{arg_names = ["orbit", "label", "mass", "drag_coefficient", "primary_sensor", "attitude"]}> : (!vyoma.orbit, !vyoma.string, f64, f64, !vyoma.sensor, !vyoma.attitude_law) -> !vyoma.satellite
+    %cst_10 = arith.constant 0.90757121103705141 : f64
+    %cst_11 = arith.constant 0.22689280275926285 : f64
+    %cst_12 = arith.constant 0.000000e+00 : f64
+    %cst_13 = arith.constant 0.17453292519943295 : f64
+    %5 = "vyoma.const_string"() <{value = "station"}> : () -> !vyoma.string
+    %6 = "vyoma.construct"(%cst_10, %cst_11, %cst_12, %cst_13, %5) <{arg_names = ["latitude", "longitude", "altitude", "min_elevation", "label"]}> : (f64, f64, f64, f64, !vyoma.string) -> !vyoma.ground_station
+    %7 = "vyoma.const_string"() <{value = "2026-01-01T00:00:00Z"}> : () -> !vyoma.string
+    %8 = "vyoma.construct"(%7) <{arg_names = [""]}> : (!vyoma.string) -> f64
+    memref.store %8, %alloca_2[] : memref<f64>
+    %9 = memref.load %alloca_2[] : memref<f64>
+    %10 = "vyoma.sat_position"(%4, %9) : (!vyoma.satellite, f64) -> !vyoma.vector<eci>
+    %cst_14 = arith.constant 0.000000e+00 : f64
+    %cst_15 = arith.constant 7.000000e+00 : f64
+    %cst_16 = arith.constant 0.000000e+00 : f64
+    %11 = "vyoma.construct"(%cst_14, %cst_15, %cst_16) <{arg_names = ["x", "y", "z"]}> : (f64, f64, f64) -> !vyoma.vector<eci>
+    %12 = "vyoma.call"(%10, %11) <{arg_names = ["", ""], callee = "vec_dot"}> : (!vyoma.vector<eci>, !vyoma.vector<eci>) -> f64
+    memref.store %12, %alloca_1[] : memref<f64>
+    %13 = "vyoma.call"(%10, %11) <{arg_names = ["", ""], callee = "vec_cross"}> : (!vyoma.vector<eci>, !vyoma.vector<eci>) -> !vyoma.vector<eci>
+    %14 = "vyoma.call"(%10) <{arg_names = [""], callee = "vec_mag"}> : (!vyoma.vector<eci>) -> f64
+    memref.store %14, %alloca_0[] : memref<f64>
+    %15 = "vyoma.call"(%10) <{arg_names = [""], callee = "vec_unit"}> : (!vyoma.vector<eci>) -> !vyoma.vector<eci>
+    %16 = "vyoma.station_position"(%6) : (!vyoma.ground_station) -> !vyoma.vector<ecef>
+    %17 = memref.load %alloca_2[] : memref<f64>
+    %18 = "vyoma.elevation"(%16, %6, %17) : (!vyoma.vector<ecef>, !vyoma.ground_station, f64) -> f64
+    memref.store %18, %alloca[] : memref<f64>
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

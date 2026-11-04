@@ -1,0 +1,35 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %cst = arith.constant 7.000000e+06 : f64
+    %cst_0 = arith.constant 0.000000e+00 : f64
+    %cst_1 = arith.constant 0.000000e+00 : f64
+    %cst_2 = arith.constant 0.000000e+00 : f64
+    %cst_3 = arith.constant 0.000000e+00 : f64
+    %cst_4 = arith.constant 0.000000e+00 : f64
+    %0 = "vyoma.call"(%cst, %cst_0, %cst_1, %cst_2, %cst_3, %cst_4) <{arg_names = ["", "", "", "", "", ""], callee = "Keplerian", ecc_class = 0 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %cst_5 = arith.constant 7.000000e+06 : f64
+    %cst_6 = arith.constant 5.000000e-02 : f64
+    %cst_7 = arith.constant 0.000000e+00 : f64
+    %cst_8 = arith.constant 0.000000e+00 : f64
+    %cst_9 = arith.constant 0.000000e+00 : f64
+    %cst_10 = arith.constant 0.000000e+00 : f64
+    %1 = "vyoma.call"(%cst_5, %cst_6, %cst_7, %cst_8, %cst_9, %cst_10) <{arg_names = ["", "", "", "", "", ""], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %cst_11 = arith.constant 7.000000e+06 : f64
+    %cst_12 = arith.constant 3.000000e-01 : f64
+    %cst_13 = arith.constant 0.000000e+00 : f64
+    %cst_14 = arith.constant 0.000000e+00 : f64
+    %cst_15 = arith.constant 0.000000e+00 : f64
+    %cst_16 = arith.constant 0.000000e+00 : f64
+    %2 = "vyoma.call"(%cst_11, %cst_12, %cst_13, %cst_14, %cst_15, %cst_16) <{arg_names = ["", "", "", "", "", ""], callee = "Keplerian", ecc_class = 2 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %cst_17 = arith.constant 7.000000e+06 : f64
+    %cst_18 = arith.constant 8.000000e-01 : f64
+    %cst_19 = arith.constant 0.000000e+00 : f64
+    %cst_20 = arith.constant 0.000000e+00 : f64
+    %cst_21 = arith.constant 0.000000e+00 : f64
+    %cst_22 = arith.constant 0.000000e+00 : f64
+    %3 = "vyoma.call"(%cst_17, %cst_18, %cst_19, %cst_20, %cst_21, %cst_22) <{arg_names = ["", "", "", "", "", ""], callee = "Keplerian", ecc_class = 3 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

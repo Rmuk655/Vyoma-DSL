@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Backend driver tests. usage: run_codegen_tests.sh [-b path/to/vyoma]  (backend build required)
+#  1. tests/codegen/mlir/NAME.vy: `--emit-mlir` output equals NAME.mlir.expected (golden)
+#  2. `--emit-mlir` is deterministic (two runs identical)
+#  3. `--emit-opt-mlir` differs from `--emit-mlir` on a sweep program (pipeline runs)
+#  4. `--emit-opt-mlir` is accepted for every positive semantic/optimized-AST fixture
+#  5. flag behaviour as of today (documented, so a change is noticed):
+#     -O0/-O1/-O2, --parallel, --no-domain-opts are accepted and do not change the output
+#  6. bad input exits non-zero: unknown flag, missing file, semantic error with --emit-mlir
+#  7. tests/codegen/opt/NAME.vy: `--no-ast-opt --emit-opt-mlir` output equals NAME.opt.expected (golden)
+#  8. tests/codegen/ecc/ecc_class_N_*.vy: Keplerian call carries `ecc_class = N` in `--emit-mlir`
+#  10. emitted MLIR re-parses with vyoma-opt and re-prints identically, for all 38 fixtures
+#  9. every semantic/parser fail fixture is rejected by `--emit-mlir` (no MLIR emitted for bad programs)
+# Regenerate goldens only after reviewing the diff:
+#   for f in tests/codegen/mlir/*.vy; do ./build-backend/vyoma --emit-mlir $f > ${f%.vy}.mlir.expected; done
+set -u
+BIN=./build-backend/vyoma
+[ "${1:-}" = "-b" ] && BIN=$2
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+[ -x "$BIN" ] || { echo "no binary $BIN"; exit 2; }
+pass=0; fail=0
+ok()  { echo "PASS $1"; pass=$((pass+1)); }
+bad() { echo "FAIL $1"; fail=$((fail+1)); }
+t=$(mktemp)
+for vy in tests/codegen/mlir/*.vy; do
+  if timeout 30 "$BIN" --emit-mlir "$vy" > "$t" 2>/dev/null && diff -q "$t" "${vy%.vy}.mlir.expected" >/dev/null; then ok "golden $vy"; else bad "golden $vy"; fi
+done
+V=tests/codegen/mlir/visibility_sweep.vy
+"$BIN" --emit-mlir $V > "$t"; "$BIN" --emit-mlir $V | cmp -s - "$t" && ok "deterministic --emit-mlir" || bad "deterministic --emit-mlir"
+"$BIN" --emit-mlir $V > "$t"; "$BIN" --emit-opt-mlir $V | cmp -s - "$t" && bad "--emit-opt-mlir identical to --emit-mlir" || ok "--emit-opt-mlir changes the IR"
+n=0; f=0
+for vy in tests/semantic/pass/vy/*.vy tests/optimized-ast/pass/vy/*.vy; do
+  if timeout 30 "$BIN" --emit-opt-mlir "$vy" 2>/dev/null | grep -q module; then n=$((n+1)); else f=$((f+1)); echo "  rejected $vy"; fi
+done
+[ $f -eq 0 ] && ok "--emit-opt-mlir on $n fixtures" || bad "--emit-opt-mlir ($f of $((n+f)) failed)"
+ref=$("$BIN" --emit-opt-mlir $V | md5sum)
+for fl in -O0 -O1 -O2 --parallel --no-domain-opts; do
+  [ "$("$BIN" --emit-opt-mlir $fl $V 2>/dev/null | md5sum)" = "$ref" ] && ok "flag $fl accepted, output unchanged (currently a no-op)" || bad "flag $fl changed output or failed: update docs/tests if intended"
+done
+"$BIN" --bogus-flag $V >/dev/null 2>&1 && bad "unknown flag accepted" || ok "unknown flag rejected"
+"$BIN" --emit-mlir /nonexistent.vy >/dev/null 2>&1 && bad "missing file accepted" || ok "missing file rejected"
+"$BIN" --emit-mlir tests/semantic/fail/vy/01_undeclared_identifier.vy >/dev/null 2>&1 && bad "semantic error accepted by --emit-mlir" || ok "semantic error rejected by --emit-mlir"
+for vy in tests/codegen/opt/*.vy; do
+  if timeout 30 "$BIN" --no-ast-opt --emit-opt-mlir "$vy" > "$t" 2>/dev/null && diff -q "$t" "${vy%.vy}.opt.expected" >/dev/null; then ok "opt golden $vy"; else bad "opt golden $vy"; fi
+done
+for vy in tests/codegen/ecc/ecc_class_*.vy; do
+  want=$(basename "$vy" | sed -E 's/^ecc_class_([0-9]+)_.*/\1/')
+  "$BIN" --emit-mlir "$vy" 2>/dev/null | grep -q "callee = \"Keplerian\", ecc_class = $want " && ok "ecc_class $want $vy" || bad "ecc_class $want $vy"
+done
+n=0; f=0
+for vy in tests/semantic/fail/vy/*.vy tests/parser/fail/vy/*.vy; do
+  if timeout 30 "$BIN" --emit-mlir "$vy" >/dev/null 2>&1; then f=$((f+1)); echo "  accepted $vy"; else n=$((n+1)); fi
+done
+[ $f -eq 0 ] && ok "$n bad programs rejected by --emit-mlir" || bad "$f bad programs accepted by --emit-mlir"
+OPT=$(dirname "$BIN")/vyoma-opt
+if [ -x "$OPT" ]; then
+  n=0; f=0
+  for vy in tests/semantic/pass/vy/*.vy tests/optimized-ast/pass/vy/*.vy; do
+    "$BIN" --emit-mlir "$vy" > "$t" 2>/dev/null
+    if "$OPT" "$t" > "$t.1" 2>/dev/null && "$OPT" "$t.1" 2>/dev/null | cmp -s - "$t.1"; then n=$((n+1)); else f=$((f+1)); echo "  no round-trip $vy"; fi
+  done
+  rm -f "$t.1"
+  [ $f -eq 0 ] && ok "vyoma-opt round-trip on $n fixtures" || bad "vyoma-opt round-trip ($f failed)"
+fi
+rm -f "$t"
+echo "------------------------------------------"
+echo "passed $pass / $((pass+fail))"
+[ $fail -eq 0 ] && echo "all tests passed"
+[ $fail -eq 0 ]

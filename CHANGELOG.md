@@ -37,7 +37,7 @@
   constructor, array, scoped-name, argument, field, axis, and type nodes.
 - Source locations, expression annotation slots, explicit assignment operators,
   AST visitors, deterministic `--dump-ast` output, and `--dump-typed-ast`.
-- 35 AST golden tests, split into `tests/ast/pass/{core,parser}` with matching
+- AST golden tests (34 today), split into `tests/ast/pass/{core,parser}` with matching
   expected output directories.
 - Initial semantic checking infrastructure and pass/fail semantic fixtures (14 at the time, 40 now) under
   `tests/semantic`, covering basic types, units, time arithmetic, domain values,
@@ -71,9 +71,8 @@
   50 syntax errors, then abort. Positions come from `yylloc` (`line:col`).
 - `--parse` mode (also the default) in `src/driver/main.cpp`: silent and exit 0 for a valid program; syntax
   errors on stderr, then `N syntax error(s)`, exit 1; lexical errors also give exit 1.
-- Tests: `tests/parser` (17 smoke tests) and `tests/vyoma_parser_tests` (65 requirement tests: 31 pass,
-  34 fail). Runners `tests/run_parser_tests.sh` and `tests/run_vyoma_parser_tests.sh`; `make test` and the
-  CMake `test` target run all three suites (102 tests).
+- Tests: `tests/parser` (17 smoke tests) and `tests/vyoma_parser_tests` (65 requirement tests at the time: 31 pass, 34 fail; 56 on 2026-11-05). Runners `tests/run_parser_tests.sh` and `tests/run_vyoma_parser_tests.sh`; `make test` and the
+  CMake `test` target run all three suites (102 tests at the time; 196 across six suites on 2026-11-05).
 - `docs/parser-plan.md`, `docs/language-evolution.md` (decision log, rows L1–L15, I1–I9).
 
 ### Changed (lexer)

@@ -1,0 +1,11 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %alloca = memref.alloca() : memref<f64>
+    %0 = "vyoma.const_string"() <{value = "2024-02-29T00:00:00Z"}> : () -> !vyoma.string
+    %1 = "vyoma.construct"(%0) <{arg_names = [""]}> : (!vyoma.string) -> f64
+    memref.store %1, %alloca[] : memref<f64>
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

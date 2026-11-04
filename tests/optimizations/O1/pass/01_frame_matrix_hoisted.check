@@ -1,0 +1,4 @@
+# O1/O2: epoch-only frame_matrix leaves the sweep body and is tabulated before it
++"vyoma.tabulate"
+-"vyoma.frame_matrix"\(
+<vyoma.tabulate|"vyoma.sweep"

@@ -1,0 +1,39 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %cst = arith.constant 7.000000e+06 : f64
+    %cst_0 = arith.constant 1.000000e-03 : f64
+    %cst_1 = arith.constant 0.000000e+00 : f64
+    %cst_2 = arith.constant 0.000000e+00 : f64
+    %cst_3 = arith.constant 0.000000e+00 : f64
+    %cst_4 = arith.constant 0.000000e+00 : f64
+    %0 = "vyoma.call"(%cst, %cst_0, %cst_1, %cst_2, %cst_3, %cst_4) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %1 = "vyoma.const_string"() <{value = "satellite"}> : () -> !vyoma.string
+    %cst_5 = arith.constant 1.000000e+02 : f64
+    %cst_6 = arith.constant 2.200000e+00 : f64
+    %2 = "vyoma.symbol"() <{name = "Sensor::None"}> : () -> !vyoma.sensor
+    %3 = "vyoma.symbol"() <{name = "AttitudeLaw::NadirPointing"}> : () -> !vyoma.attitude_law
+    %4 = "vyoma.construct"(%0, %1, %cst_5, %cst_6, %2, %3) <{arg_names = ["orbit", "label", "mass", "drag_coefficient", "primary_sensor", "attitude"]}> : (!vyoma.orbit, !vyoma.string, f64, f64, !vyoma.sensor, !vyoma.attitude_law) -> !vyoma.satellite
+    %5 = "vyoma.make_array"(%4) : (!vyoma.satellite) -> !vyoma.array<satellite>
+    %6 = "vyoma.cast"(%5) : (!vyoma.array<satellite>) -> !vyoma.constellation
+    %7 = "vyoma.const_string"() <{value = "2026-01-01T00:00:00Z"}> : () -> !vyoma.string
+    %8 = "vyoma.construct"(%7) <{arg_names = [""]}> : (!vyoma.string) -> f64
+    %9 = "vyoma.const_string"() <{value = "2026-01-02T00:00:00Z"}> : () -> !vyoma.string
+    %10 = "vyoma.construct"(%9) <{arg_names = [""]}> : (!vyoma.string) -> f64
+    %cst_7 = arith.constant 3.600000e+03 : f64
+    %11 = "vyoma.timegrid"(%8, %10, %cst_7) : (f64, f64, f64) -> !vyoma.timegrid
+    "vyoma.sweep"(%6, %11) <{has_print, has_time, n_axes = 1 : i64}> ({
+    ^bb0(%arg0: !vyoma.satellite, %arg1: f64):
+      %12 = "vyoma.get_field"(%arg0) <{field = "mass"}> : (!vyoma.satellite) -> f64
+      %cst_8 = arith.constant 0.000000e+00 : f64
+      %13 = arith.cmpf ogt, %12, %cst_8 : f64
+      scf.if %13 {
+        %14 = "vyoma.get_field"(%arg0) <{field = "mass"}> : (!vyoma.satellite) -> f64
+        "vyoma.print"(%14) <{type_name = "val"}> : (f64) -> ()
+      }
+      vyoma.yield
+    }) : (!vyoma.constellation, !vyoma.timegrid) -> ()
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

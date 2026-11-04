@@ -1,0 +1,4 @@
+# O5: fixed 8-iteration unroll is used for this eccentricity; no per-class solver mode yet
++solver_mode = "unrolled_fixed8"
+-solver_mode = "circular"
+-solver_mode = "low_e"

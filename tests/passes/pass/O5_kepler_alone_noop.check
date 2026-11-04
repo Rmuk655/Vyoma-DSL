@@ -1,0 +1,3 @@
+# O5 alone, no orbit_eval present: must not invent a solver mode
+-solver_mode
++"vyoma.sat_position"

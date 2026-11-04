@@ -1,0 +1,4 @@
+# O8 safety: a sweep with print must not be parallelized
+-parallelized
+-parallel_runtime
++has_print

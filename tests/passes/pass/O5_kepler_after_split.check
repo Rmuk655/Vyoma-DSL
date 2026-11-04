@@ -1,0 +1,2 @@
+# O5 needs orbit_eval, so it runs after O3
++solver_mode = "unrolled_fixed8"

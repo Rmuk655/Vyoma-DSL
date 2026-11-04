@@ -1,0 +1,6 @@
+# O2: tabulation buffer built before the sweep, looked up inside it
++"vyoma.tabulate"
++"vyoma.lookup"
++vyoma.tabulation_buffer
+<vyoma.tabulate|"vyoma.sweep"
+<"vyoma.sweep"|"vyoma.lookup"

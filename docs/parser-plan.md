@@ -2,7 +2,7 @@
 
 **Deadline:** Thu, Oct 15 (working parser + demo)
 **Update (2026-10-18):** this plan describes the validating parser delivered on Oct 15. Since then (Praneeth, `56f0097`, `ef8707c`, `c190716`) the language lost `if/else/while/for/break/continue/return` and function definitions (L20 in `language-evolution.md`), `sweep` gained a one-axis form (L21), and the parser builds an AST (I10). Sections 2 to 4 and decisions 1, 3, 7 and 13 below describe the old grammar and are kept as history. The current grammar is `src/parser/parser.y`; the status of the AST work is in `semantic-plan.md` §0.
-**Status (2026-10-15):** implemented. `bison -Wall` reports no conflicts (`%expect 0`), and `make test` passes 102 / 102 (20 lexer, 17 parser smoke, 65 parser requirement tests)
+**Status (2026-10-15):** implemented. `bison -Wall` reports no conflicts (`%expect 0`), and `make test` passes 102 / 102 on that date (20 lexer, 17 parser smoke, 65 parser requirement tests; on 2026-11-05 the parser requirement suite has 56 tests and the six suites total 196)
 **Tool:** bison with its default C skeleton (`yyparse`, `%union`), compiled as C++. No AST: the parser only validates, and semantic checking is done later by actions plus a symbol table (decision 13). See decision 12
 **Source of truth:** the whitepaper (`Whitepaper.pdf`), plus the decisions in §9 below
 **Input:** the token stream from the flex lexer (`lexer-plan.md`)

@@ -1,0 +1,5 @@
+# O3: every orbit gets an orbit_prep, evaluation stays in the sweep body
++"vyoma.orbit_prep"
++"vyoma.orbit_eval"
+-"vyoma.sat_position"
+<"vyoma.orbit_prep"|"vyoma.orbit_eval"

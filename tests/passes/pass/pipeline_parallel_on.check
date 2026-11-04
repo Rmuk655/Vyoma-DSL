@@ -1,0 +1,3 @@
+# pipeline option enable-parallel=true turns O8 on (driver --parallel does not forward it yet)
++parallelized
++parallel_runtime = "openmp"

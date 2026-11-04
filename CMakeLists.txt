@@ -198,3 +198,17 @@ add_custom_target(test
     DEPENDS vyoma
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
+
+# Backend-only tests (need -DVYOMA_BUILD_BACKEND=ON): MLIR goldens and optimization effects.
+if(VYOMA_BUILD_BACKEND)
+    add_custom_target(test-backend
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_pass_tests.sh
+                -b $<TARGET_FILE:vyoma-opt>
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_codegen_tests.sh
+                -b $<TARGET_FILE:vyoma>
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_optimization_tests.sh
+                -b $<TARGET_FILE:vyoma>
+        DEPENDS vyoma vyoma-opt
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+endif()

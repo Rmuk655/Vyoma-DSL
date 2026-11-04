@@ -1,0 +1,3 @@
+# opt-level=0 runs no domain pass (what driver -O0 should forward)
+-"vyoma.tabulate"
+-"vyoma.orbit_prep"

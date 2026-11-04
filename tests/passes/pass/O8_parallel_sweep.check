@@ -1,0 +1,3 @@
+# O8 alone: parallel-safe sweep gets parallelized + openmp (the full pipeline leaves it serial; see PipelineOptions)
++parallelized
++parallel_runtime = "openmp"

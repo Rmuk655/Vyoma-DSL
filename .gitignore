@@ -2,6 +2,7 @@ Pasted text(20261001-130029).txt
 CS3423_ Project Schedule_ Aug26.pdf
 build/
 build-backend/
+build-asan/
 src/lexer/lex.yy.c
 test_results.txt
 
@@ -12,3 +13,4 @@ graphify-out/
 .graphify/
 .vscode/
 .tools/
+docs/dialect-type-parser-fix.md

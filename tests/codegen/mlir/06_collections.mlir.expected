@@ -1,0 +1,27 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %alloca = memref.alloca() : memref<i64>
+    %cst = arith.constant 7.000000e+06 : f64
+    %cst_0 = arith.constant 1.000000e-03 : f64
+    %cst_1 = arith.constant 0.000000e+00 : f64
+    %cst_2 = arith.constant 0.000000e+00 : f64
+    %cst_3 = arith.constant 0.000000e+00 : f64
+    %cst_4 = arith.constant 0.000000e+00 : f64
+    %0 = "vyoma.call"(%cst, %cst_0, %cst_1, %cst_2, %cst_3, %cst_4) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %1 = "vyoma.const_string"() <{value = "satellite"}> : () -> !vyoma.string
+    %cst_5 = arith.constant 1.000000e+02 : f64
+    %cst_6 = arith.constant 2.200000e+00 : f64
+    %2 = "vyoma.symbol"() <{name = "Sensor::None"}> : () -> !vyoma.sensor
+    %3 = "vyoma.symbol"() <{name = "AttitudeLaw::NadirPointing"}> : () -> !vyoma.attitude_law
+    %4 = "vyoma.construct"(%0, %1, %cst_5, %cst_6, %2, %3) <{arg_names = ["orbit", "label", "mass", "drag_coefficient", "primary_sensor", "attitude"]}> : (!vyoma.orbit, !vyoma.string, f64, f64, !vyoma.sensor, !vyoma.attitude_law) -> !vyoma.satellite
+    %5 = "vyoma.make_array"(%4, %4) : (!vyoma.satellite, !vyoma.satellite) -> !vyoma.array<satellite>
+    %6 = "vyoma.cast"(%5) : (!vyoma.array<satellite>) -> !vyoma.constellation
+    %7 = "vyoma.get_field"(%6) <{field = "size"}> : (!vyoma.constellation) -> i64
+    memref.store %7, %alloca[] : memref<i64>
+    %c0_i64 = arith.constant 0 : i64
+    %8 = "vyoma.index"(%6, %c0_i64) <{no_bounds_check}> : (!vyoma.constellation, i64) -> !vyoma.satellite
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

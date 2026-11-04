@@ -1,0 +1,19 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %alloca = memref.alloca() : memref<f64>
+    %cst = arith.constant 1.000000e+00 : f64
+    %cst_0 = arith.constant 0.000000e+00 : f64
+    %cst_1 = arith.constant 0.000000e+00 : f64
+    %0 = "vyoma.construct"(%cst, %cst_0, %cst_1) <{arg_names = ["x", "y", "z"]}> : (f64, f64, f64) -> !vyoma.vector<eci>
+    %cst_2 = arith.constant 0.000000e+00 : f64
+    %cst_3 = arith.constant 1.000000e+00 : f64
+    %cst_4 = arith.constant 0.000000e+00 : f64
+    %1 = "vyoma.construct"(%cst_2, %cst_3, %cst_4) <{arg_names = ["x", "y", "z"]}> : (f64, f64, f64) -> !vyoma.vector<eci>
+    %2 = "vyoma.call"(%0, %1) <{arg_names = ["", ""], callee = "vec_add"}> : (!vyoma.vector<eci>, !vyoma.vector<eci>) -> !vyoma.vector<eci>
+    %3 = "vyoma.call"(%2) <{arg_names = [""], callee = "vec_mag"}> : (!vyoma.vector<eci>) -> f64
+    memref.store %3, %alloca[] : memref<f64>
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+

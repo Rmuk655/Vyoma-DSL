@@ -1,7 +1,7 @@
 # Vyoma Full Plan: from today to the final submission
 
 > **Schedule update (2026-11-03, user-stated):** codegen, viva and final are all re-planned to a single deliverable date, **Nov 20** (final presentation). Dates before Nov 3 are history; every later date in this file was rewritten to fit Nov 3 to Nov 20. Original dates (Nov 3 / 9 / 11) are retired.
-> **Backend status (2026-11-03, branch `feature/vyoma-mlir-codegen`):** see the status check in §2 and `codegen-plan.md`: MLIR generation works; optimizations O1, O3, O4 are drafted but `mlirgen.cpp` does not compile at `295b49c`; lowering, runtime and binaries do not exist.
+> **Backend status (2026-11-05, branch `feature/vyoma-mlir-codegen`):** see the status check in §2 and `codegen-plan.md`: MLIR generation, the O1 to O8 passes, `vyoma-opt`, the lowering passes, the runtime and `bench/` exist and build; two lowering passes fail and there is no native binary yet.
 
 **Written:** Sat 2026-10-17. **Final (strict):** Wed 2026-11-11. **Viva:** Mon 2026-11-09.
 **Team:** 7 members. **This file is the master plan.** Details live in the stage plans:
@@ -19,7 +19,7 @@
 | MLIR optimization, lowering to LLVM, benchmarks | `optimization-plan.md` | **Nov 20** (internal freeze Nov 14) |
 | Core language decision | `language-evolution.md` | log every change |
 
-Approximate dates for the whole flow: AST Oct 19 (done) · semantic analysis Oct 27 (done) · AST optimization v0 Oct 27 (done) · MLIR generation (emits verified MLIR, Nov 3) · lowering, runtime, native binary Nov 4 to 10 · MLIR optimization with measured numbers Nov 11 to 13 · code freeze **Nov 14** · codegen submission, viva and final presentation (report, tutorial, manual, videos) all **Nov 20**.
+Approximate dates for the whole flow: AST Oct 19 (done) · semantic analysis Oct 27 (done) · AST optimization v0 Oct 27 (done) · MLIR generation (emits verified MLIR, Nov 10) · lowering, runtime, native binary Nov 4 to 10 · MLIR optimization with measured numbers Nov 11 to 13 · code freeze **Nov 14** · codegen submission, viva and final presentation (report, tutorial, manual, videos) all **Nov 20**.
 
 Legend: ✅ done and verified in the repo · 🟡 partly done · ❌ not started · 📝 planned in writing, no code.
 
@@ -50,14 +50,14 @@ Legend: ✅ done and verified in the repo · 🟡 partly done · ❌ not started
  MLIR module (domain level)
    |  [S7] OPTIMIZATION 2 on MLIR: sweep scheduling and hoisting,
    |       per-axis tabulation, elevation strength reduction,
-   |       Kepler specialisation, canonicalize/CSE/LICM         ❌ Nov 11-13
+   |       Kepler specialisation, canonicalize/CSE/LICM         🟡 O1, O2, O3, O5 fire; O4 and O6 to O8 not implemented
    v
  optimized MLIR module
    |  [S8] lowering: `vyoma` ops -> arith/math/vector/scf/memref/func,
-   |       then -> `llvm` dialect                               ❌ Nov 4-10
+   |       then -> `llvm` dialect                               🟡 two lowering passes fail, no llvm conversion
    v
  LLVM-dialect MLIR
-   |  [S9] mlir-translate -> LLVM IR -> clang -O2 + C runtime -> binary   ❌ Nov 4-10
+   |  [S9] mlir-translate -> LLVM IR -> clang -O2 + C runtime -> binary   ❌ not started (C runtime exists)
    v
  native executable
 ```
@@ -74,7 +74,7 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 |---|---|
 | Whitepaper (language design, 20% of marks) | `Whitepaper.pdf`, submitted about Oct 1 |
 | **S1 Lexer** | `src/lexer/lexer.l` (253 lines), 20 lexer tests, units, error recovery, overflow check; demo `--dump-tokens` |
-| **S2 Parser** | Validating parser delivered Oct 15 (`41a4864`, 102/102 tests). Since then the parser builds an AST (Praneeth `c190716`, Nehith, `Xen00n`); the AST parser is merged on `main` and builds the AST; see the current parser and AST tests. Control flow and functions were removed on Oct 18, restored briefly on Oct 23 and removed again on Oct 24 (L20 confirmed) |
+| **S2 Parser** | Validating parser delivered Oct 15 (`41a4864`, 102/102 tests on that date; 196 across six suites on 2026-11-05). Since then the parser builds an AST (Praneeth `c190716`, Nehith, `Xen00n`); the AST parser is merged on `main` and builds the AST; see the current parser and AST tests. Control flow and functions were removed on Oct 18, restored briefly on Oct 23 and removed again on Oct 24 (L20 confirmed) |
 | Driver (lex, parse) | `src/driver/main.cpp`: `--dump-tokens`, `--parse` |
 | Build | `CMakeLists.txt` and fallback `Makefile` for flex/bison; `make test` and CMake `test` target; `Makefile.tests` |
 | Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, `run_ast_tests.sh` (34 goldens), `run_semantic_tests.sh` (40 tests), `run_optimized_ast_tests.sh` (29 tests), expected files |
@@ -92,7 +92,33 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 
 ### 2.3 Not done
 
-**Status check 2026-11-03 (supersedes the 2026-10-26 check below; describes branch `feature/vyoma-mlir-codegen`, to be merged into `main`):** `src/mlirgen`, `src/dialect` and `--emit-mlir` exist; the dialect has 19 ops, all but `sweep` and `call` `Pure`. Before the optimization commit all 38 positive fixtures emitted verified MLIR, also under AddressSanitizer; CI has frontend, backend-build and ASan MLIR-integration jobs. MLIR optimizations O1 (hoisting), O3 (orbit split) and O4 (elevation strength reduction) are drafted in `mlirgen.cpp` but, as of commit `295b49c`, that file does not compile (3 errors), so they are untested and unmeasured. Still absent: `src/lowering`, `src/mlirtool` (`vyoma-opt`), `runtime/`, `tests/codegen`, `bench/`, `examples/*.vy`, so no program runs to a binary and T0 is still open. All deliverables are due Fri Nov 20.
+**Status check 2026-11-05 (supersedes the 2026-11-03 and 2026-10-26 checks; describes branch `feature/vyoma-mlir-codegen`, to be merged into `main`):** `src/mlirgen`, `src/dialect` (31 op definitions, including `print` and typed print ops; opaque `!vyoma.*` types), `src/passes` (O1 to O8 and `--vyoma-pipeline`), `src/lowering` (`--convert-vyoma-sweep-to-loops`, `--convert-vyoma-to-std`), `src/mlirtool` (`vyoma-opt`), `runtime/vyoma_rt.c` and `bench/` build with MLIR 21; `--emit-mlir` and `--emit-opt-mlir` work on all 38 positive fixtures (also under AddressSanitizer), and `bench/run.sh` runs (V0 to V5, 24x to 26x end to end). Backend tests: `tests/run_pass_tests.sh`, `tests/run_codegen_tests.sh`, `tests/run_optimization_tests.sh` (see README.md "Testing and Optimizations"). To do: `--convert-vyoma-sweep-to-loops` ("cannot infer dynamic collection bound") and `--convert-vyoma-to-std` (crash), assigned to Jeshwanth; MLIR O4 (required) and O6 to O8 (optional) are not implemented in the pipeline; the driver ignores `-O0/-O1/-O2`, `--parallel` and `--no-domain-opts`; there is no LLVM-dialect conversion, `--emit-llvm` or `-o`, so no program runs to a binary and T0 is still open; `examples/` is empty. CI has frontend, backend-build and ASan MLIR-integration jobs. All deliverables are due Fri Nov 20.
+
+**To do (backend), removed from the test suites until implemented:**
+
+| Item | Owner | Note |
+|---|---|---|
+| `--convert-vyoma-sweep-to-loops` | Jeshwanth | stops with "cannot infer dynamic collection bound for sweep axis 0" |
+| `--convert-vyoma-to-std` | Jeshwanth | segmentation fault in `vyoma-opt` |
+| O4 strength reduction (required, Tier 1) | Dialect | `vyoma.elevation` is never rewritten to `vyoma.sin_elevation` |
+| O6, O7, O8 (optional) | Dialect | do not fire through the driver (O8 is off by default) |
+| Driver flags `-O0/-O1/-O2`, `--parallel`, `--no-domain-opts` | Core | next: `--parallel` and `--no-domain-opts` are accepted but not forwarded to the pass pipeline; `-O*` is not handled |
+| `--emit-llvm`, LLVM-dialect conversion, `-o`, native binary | Core | next: not started |
+| `tests/reference/vyoma_ref.py` | Testing | needed: independent numeric check of positions and elevations once programs run end to end |
+| ISSUE: `Sensor` attributes `fov`, `boresight`, `range_limit` not readable | Semantic | whitepaper §2.5 and §3.2 (`s.primary_sensor.range_limit`) fail with `type 'Sensor' has no attribute 'range_limit'`; `boresight` is also missing from `src/semantic/domain_schema.hpp`; the §3.2 program does not compile |
+| ISSUE: `in_frame(Frame::ENU, GroundStation or Target)` rejected | Semantic | whitepaper §2.8; `src/semantic/sema.hpp` ~1008 accepts only an Epoch or AttitudeLaw as second argument; `semantic-plan.md` §6.2 says it is supported |
+| ISSUE: mixed `GroundNetwork [gs, target]` rejected | Semantic | whitepaper §2.4 allows it; error `array elements must have consistent types: GroundStation vs Target`; `semantic-plan.md` D5 (`GroundAsset`) says it is supported |
+| ISSUE: `semantic-plan.md` §6.2, D5 and the `Sensor` table (~339) describe the three items above as working | Semantic | update the doc once the code is fixed |
+| ISSUE: `Quaternion` form `v.in_frame(Frame::Body, quaternion)` | Language | whitepaper §2.8 uses it but defines no `Quaternion` type; docs D7/W1 say "not a type"; decide to add the type or get the whitepaper corrected |
+| ISSUE: whitepaper uses `target1` in §2.4 `GroundNetwork` but declares `tgt1` | Language | docs W2; tests use `tgt1`; whitepaper typo to confirm |
+| ISSUE: `Bool` (whitepaper §2.6, §2.8) vs `Boolean` (§2.1, §3.4) | Language | docs W-note; the lexer accepts only `Boolean`; decide on one spelling or accept both |
+| ISSUE: `Void` as a function return type (whitepaper §2.1) vs no function definitions (docs L20, 2026-10-18) | Language | `void f() {}` is a syntax error today; the whitepaper never shows a function declaration; confirm with the team whether functions are in scope |
+| TODO: driver `--emit-llvm`, `-O0/-O1/-O2`, `-o`, `--dump-passes` | Core | `codegen-plan.md` ~60 lists them; none exist |
+| TODO: dialect op names in `codegen-plan.md` (185, 187) and `optimization-plan.md` (213) | Dialect | `make_grid`, `make_sat`, `orbit_from_cartesian` are not ops; the dialect uses `timegrid` and `construct`; align the docs with `Vyoma.td` |
+| TODO: whitepaper §3.1 and §3.2 programs end to end (Tier 1 demo) | Testing | blocked by the Sensor and lowering issues above; no native binary yet |
+| O4 on MLIR (required) | Dialect | next in line; the V3 benchmark row uses a hand-written kernel until then |
+| `bench/results.md`, `examples/` | Testing | filled in when the benchmarks and viva programs are run (not a mismatch) |
+
 
 **Status check 2026-10-26 (historical):** the backend has not started. `src/mlirgen`, `src/dialect`, `src/passes`, `src/lowering`, `src/mlirtool`, `runtime/`, `tests/backend`, `tests/codegen` and `bench/` do not exist on `main` or any remote branch, so T0 (due Oct 21) is still open. The MLIR/LLVM 21 toolchain (flex, bison, cmake, clang-21, `mlir-opt`, `mlir-translate`, `mlir-tblgen`, FileCheck, libomp) is installed on the Linux side; configure with `-DMLIR_DIR=/usr/lib/llvm-21/lib/cmake/mlir`. The dates in §7 for Oct 20 to Oct 25 were not met. The plan and deadlines (Nov 3, Nov 9, Nov 11) are unchanged; the §7.1 minimal vertical slice is the Nov 3 target.
 
@@ -125,11 +151,11 @@ Marks: language design 20% (done), lexer 15% (done), parser 10% (done), semantic
 | S3 | AST construction | tokens to AST; `--dump-ast`; golden fixtures | `semantic-plan.md` Part 1 (§2) | Oct 19 | ✅ merged on `main` |
 | S4 | Semantic analysis | AST to typed AST + diagnostics | `semantic-plan.md` Part 2 (§3, §4) | Oct 27 | ✅ Semantic checker and regression fixtures implemented; 40/40 semantic tests passed. See `semantic-plan.md` §0 for explicitly deferred scope |
 | S5 | **Optimization 1** (AST) | typed AST to optimized typed AST | `semantic-plan.md` Part 3 (§5) | v0 Oct 27, full Nov 1 | ✅ Initial AST optimization passes and annotation logic implemented; optimized-AST regression tests passed. Program-output differential testing awaits codegen |
-| S6 | MLIR generation | optimized AST to MLIR module (`vyoma` dialect + standard) | `codegen-plan.md` §3, §6 | Nov 3 | 🟡 `src/mlirgen`, 19-op `vyoma` dialect, `--emit-mlir`; 38/38 positive fixtures emitted verified MLIR before the optimization commit |
-| S7 | **Optimization 2** (MLIR) | MLIR to optimized MLIR | `optimization-plan.md` §2 | Tier 1 Nov 13, rest Nov 17 | 🟡 O1, O3, O4 drafted in `mlirgen.cpp`; does not compile yet, no numbers |
-| S8 | Lowering to LLVM dialect | MLIR to `llvm` dialect | `optimization-plan.md` §4 | Nov 10 | ❌ |
+| S6 | MLIR generation | optimized AST to MLIR module (`vyoma` dialect + standard) | `codegen-plan.md` §3, §6 | Nov 10 | ✅ `src/mlirgen`, 31-op `vyoma` dialect, `--emit-mlir` and `--emit-opt-mlir` on 38/38 positive fixtures (ASan clean); `vyoma-opt` reads the output (dialect `parseType`/`printType` added) |
+| S7 | **Optimization 2** (MLIR) | MLIR to optimized MLIR | `optimization-plan.md` §2 | Tier 1 Nov 13, rest Nov 17 | 🟡 O1, O2, O3, O5 fire (pipeline and alone), O8 fires alone; O4 (required) not implemented; O6, O7 optional, not implemented; V0 to V5 benchmark runs (`bench/run.sh`) |
+| S8 | Lowering to LLVM dialect | MLIR to `llvm` dialect | `optimization-plan.md` §4 | Nov 10 | 🟡 `src/lowering` builds; sweep-to-loops and to-std not implemented yet (see the To do table); no LLVM-dialect conversion |
 | S9 | LLVM IR and native code | `mlir-translate`, `clang`, C runtime | `codegen-plan.md` §1, §5 | Nov 10 | ❌ |
-| S0 | Build, driver, tests, benchmarks | all of the above | `codegen-plan.md` §2, §7; `optimization-plan.md` §5 | continuous | 🟡 CI: frontend, backend build, ASan MLIR integration (`.github/workflows/ci.yml`); no codegen/golden/bench runners yet |
+| S0 | Build, driver, tests, benchmarks | all of the above | `codegen-plan.md` §2, §7; `optimization-plan.md` §5 | continuous | 🟡 CI: frontend, backend build, ASan MLIR integration (`.github/workflows/ci.yml`); codegen, per-pass and optimization runners exist (`make test-backend`); CI does not run them yet, no golden/bench runner |
 | S10 | Docs, slides, videos, report | final submission | §9 below | Nov 20 | 🟡 |
 
 Naming in the stage plans: AST optimizations are `O1a` to `O1j` (semantic plan §5); MLIR optimizations are `O1` to `O8` (optimization plan §2). Say "AST O1b" or "MLIR O1" to avoid confusion.
@@ -152,15 +178,15 @@ Vyoma-DSL/
 │   ├── mlirgen/      mlirgen.h  mlirgen.cpp                            ✅
 │   ├── dialect/      Vyoma.td  VyomaDialect.h/.cpp                     ✅
 │   ├── driver/       main.cpp  lexer_adapter.cpp  ast_printer.hpp      ✅ (--emit-llvm, -o still ❌)
-│   ├── passes/       hoisting, strength reduction (+ tabulation if time)  ❌
-│   ├── lowering/     vyoma dialect to llvm dialect (patterns, kernels)    ❌
-│   └── mlirtool/     vyoma_opt.cpp                                     ❌
-├── runtime/          vyoma_rt.c  vyoma_rt.h  (print, bounds, TLE/JSON)    ❌
+│   ├── passes/       O1 to O8 (sweep-schedule, tabulate, orbit-split, ...)  🟡 O4, O6 to O8 not firing
+│   ├── lowering/     vyoma dialect to std (patterns, kernels)            🟡 to-std crashes, sweep-to-loops errors
+│   └── mlirtool/     vyoma_opt.cpp                                     ✅
+├── runtime/          vyoma_rt.c  vyoma_rt.h  (print, bounds, TLE/JSON)    🟡 builds, not linked to a binary yet
 ├── tests/
 │   ├── lexer/ parser/ vyoma_parser_tests/ ast/ semantic/ optimized-ast/  ✅
-│   ├── codegen/      .vy programs + expected output + run script       ❌
+│   ├── codegen/ passes/ optimizations/  MLIR goldens, per-pass, O1-O8 effects   ✅ (run scripts: run_codegen/pass/optimization_tests.sh)
 │   └── reference/    vyoma_ref.py (independent numeric reference)      ❌
-├── bench/            sweep generator, run.sh, results.md               ❌
+├── bench/            gen_sweep.py, run.sh, bench_optimizations.cpp  ✅ (results.md still to write)
 └── examples/         viva programs (2 working, 2 failing), §3.1 and §3.2 ❌
 ```
 

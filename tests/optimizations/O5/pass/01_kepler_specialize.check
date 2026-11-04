@@ -1,0 +1,2 @@
+# O5: low-eccentricity orbit gets a specialised solver mode
++solver_mode = "unrolled_fixed8"

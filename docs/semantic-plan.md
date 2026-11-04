@@ -1,7 +1,7 @@
 # Vyoma Semantic Analysis Plan (AST-based)
 
 > **Schedule update (2026-11-03, user-stated):** the dates in this file are the original plan and are deferred. No demo on Nov 3; the **final presentation is Nov 20**. No other new dates are known yet (codegen submission, viva, final report). Treat every Nov 3 / Nov 7 / Nov 9 / Nov 10 / Nov 11 date below as superseded until the new dates are given.
-> **Backend status (2026-11-03, branch `feature/vyoma-mlir-codegen`):** see `codegen-plan.md` and `full-plan.md` (status check 2026-11-03): MLIR generation exists; O1, O3, O4 are drafted in `src/mlirgen/mlirgen.cpp` but that file does not compile at `295b49c`; lowering, runtime and benchmarks are not started.
+> **Backend status (2026-11-05, branch `feature/vyoma-mlir-codegen`):** see `codegen-plan.md` and `full-plan.md` (status check 2026-11-05): MLIR generation, the O1 to O8 passes, `vyoma-opt`, lowering passes, runtime and benchmarks exist and build. O4 (required) and O6 to O8 are not implemented in the pipeline; the two lowering passes (assigned to Jeshwanth) still fail; there is no native binary yet.
 
 **Deadline:** Tue Oct 27 (working semantic checker + demo, done). Code generation, viva and final are now all due Fri Nov 20.
 **Weight:** 30% of the grade, the largest single phase, and the main source of "USP" marks.
@@ -138,9 +138,9 @@ Rules: node name, then the attributes that identify it, then children indented b
 | **Core** | `program`, `stmt_list`, `stmt`, `var_decl`, `block`, `assign`, `lvalue` | `ProgramNode`, `BlockNode`, `VarDeclNode`, `AssignNode`, `ExprStmtNode` |
 | **Expressions** | `expr` and its levels, `unary_expr`, `postfix_expr` (member/index/call), `primary_expr` literals and `( expr )`, `type` rule (TypeRef) | all expression nodes except those owned by Domain |
 | **Domain** | `sweep_stmt`, `axis`, `when_stmt`, `primary_expr` forms `type ( args )`, `type { fields }`, `[ ... ]`, `scoped_name`, `args`, `arg`, `field` | Sweep, When, Axis, Construct, BlockInit, ArrayLit, Scoped, Arg, Field |
-| **Testing** | `--dump-ast` golden tests: one per grammar rule family, at least 35, including every whitepaper program from `tests/vyoma_parser_tests/pass`. Also checks that all 102 existing tests still pass and ASan/LSan is clean | |
+| **Testing** | `--dump-ast` golden tests: one per grammar rule family, at least 35, including every whitepaper program from `tests/vyoma_parser_tests/pass`. Also checks that all existing tests still pass (196 across the six suites on 2026-11-05) and ASan/LSan is clean | |
 
-Sequence (updated Oct 24): `ast.hpp`, the parser actions, positions, the printer and 35 goldens are done on `comp-front-end`. The AST frontend is merged on `main`; sanitizer and current test results should be checked separately. **Done when:** Mon Oct 19 night, all remaining parser tests pass and `--dump-ast` golden tests pass. Fallback: Tue morning, then semantic starts on whatever subtree is finished (Core and Expressions can begin the symbol table and type system on Sunday since they do not need the tree).
+Sequence (updated Oct 24): `ast.hpp`, the parser actions, positions, the printer and the AST goldens (34 on 2026-11-05) are done on `comp-front-end`. The AST frontend is merged on `main`; sanitizer and current test results should be checked separately. **Done when:** Mon Oct 19 night, all remaining parser tests pass and `--dump-ast` golden tests pass. Fallback: Tue morning, then semantic starts on whatever subtree is finished (Core and Expressions can begin the symbol table and type system on Sunday since they do not need the tree).
 
 ---
 
@@ -409,7 +409,7 @@ struct Diag   { void error(Loc, string msg); int count; };
 | `--dump-ast` golden tests (at least 35), runner updated for stdout comparison | Oct 17 to 19 |
 | `tests/semantic/pass|fail/vy/*.vy` with `expected/*.expected`, `tests/run_semantic_tests.sh` cloned from the parser runner, wired into `Makefile`, `CMakeLists.txt`, `Makefile.tests` | Oct 18 to 24 |
 | Every whitepaper program converted to a semantically valid test (reuse `tests/vyoma_parser_tests/pass`, minus the files that use removed constructs, replace `...` using the new `position()` built-ins) | Oct 18 to 21 |
-| Regression: all existing 102 tests green on every merge | continuous |
+| Regression: all existing tests green on every merge (196 across six suites: lexer 20, parser 17, vyoma-parser 56, AST 34, semantic 40, optimized-AST 29) | continuous |
 | Differential test for optimization 1: outputs of `--dump-typed-ast` constants and, later, program output identical with and without `--no-ast-opt` | Oct 27 on |
 | Fuzz: one-line mutations of passing programs (wrong unit, swapped frame, deleted mandatory field) must give errors, never a crash | Oct 22 to 24 |
 | ASan + UBSan + LSan on every test in all modes | Oct 21, 24, 26 |

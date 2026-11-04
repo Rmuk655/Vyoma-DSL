@@ -1,7 +1,7 @@
 # Vyoma Optimization and LLVM/MLIR Lowering Plan
 
 > **Schedule update (2026-11-03, user-stated):** the dates in this file are the original plan and are deferred. No demo on Nov 3; the **final presentation is Nov 20**. No other new dates are known yet (codegen submission, viva, final report). Treat every Nov 3 / Nov 7 / Nov 9 / Nov 10 / Nov 11 date below as superseded until the new dates are given.
-> **Backend status (2026-11-03, branch `feature/vyoma-mlir-codegen`):** see `codegen-plan.md` and `full-plan.md` (status check 2026-11-03): MLIR generation exists; O1, O3, O4 are drafted in `src/mlirgen/mlirgen.cpp` but that file does not compile at `295b49c`; lowering, runtime and benchmarks are not started.
+> **Backend status (2026-11-05, branch `feature/vyoma-mlir-codegen`):** see `codegen-plan.md` and `full-plan.md` (status check 2026-11-05): the O1 to O8 passes, `vyoma-opt` and `bench/` exist and build. O1, O2, O3 and O5 fire; O4 (required) is not implemented; O6 to O7 are optional and not implemented; O8 fires only when run alone or with `--vyoma-pipeline=enable-parallel=true`.
 
 **Deadline:** all passes ship by the code freeze on Fri Nov 14 where possible; everything is submitted on Fri Nov 20 (codegen, viva and final presentation together).
 **Companion plans:** `codegen-plan.md` (pipeline, IR contract, dialect, front-end emission, **7-person split**, schedule), `semantic-plan.md` (the facts the optimizer uses).
@@ -41,7 +41,7 @@ Closing that gap is the optimizer's job. Expected ratio for a realistic case (`S
 
 ## 2. Domain optimizations (all in `vyoma-opt`, on the `vyoma` dialect, before lowering)
 
-Each pass is an MLIR pass over `ModuleOp`, written as rewrite patterns where possible. Rows O1 to O4 are **Tier 1** (required for the Nov 14 freeze); O5 to O7 Tier 2; O8 Tier 3.
+Each pass is an MLIR pass over `ModuleOp`, written as rewrite patterns where possible. Rows O1 to O4 are **Tier 1** (required for the Nov 14 freeze). **Optional** (cut first, in this order: O8, O7, O6, then O5 down to a fixed iteration count): O5 to O7 Tier 2, O8 Tier 3. O6 was moved from Tier 1 to optional on 2026-11-05: the generated IR keeps `memref.alloca` slots only for mutated variables, and slot promotion is not on the path to the V0 to V3 numbers.
 
 ### 2.0 Prerequisite: purity and dependency facts
 
@@ -132,18 +132,18 @@ Inside `orbit_eval` (and in `orbit_prep` for classification):
 * **Circular orbit path (`e == 0`):** `E = M`, perifocal vector `a(cos M, sin M, 0)`; no solve. Selected statically when the constant is visible, otherwise via `scf.if %e == 0` guarded in `orbit_prep` (the test is per satellite after O2, so it is a one-time branch).
 * Statistics: the test scenarios include `e = 0`, `e = 0.001` (whitepaper), `e = 0.3`, `e = 0.7`.
 
-### O6. Standard pipeline and unit/constant folding (Tier 1; A)
+### O6. Standard pipeline and unit/constant folding (Optional, Tier 2; A)
 
 * `canonicalize`, `cse`, `inline`, `symbol-dce`, `loop-invariant-code-motion` between and after the domain passes. These come free from MLIR.
 * The front end already folds unit literals to base units and constant expressions (semantic S-U7), so `arith.constant` operands appear directly; `canonicalize` handles the rest.
 * **Slot promotion:** with the AST, variables that are never reassigned are generated as SSA values (`semantic-plan.md` O1e), so sweep bodies already have clean data flow. Mutated variables are `memref.alloca` slots. A small `mem2reg-lite` (about 100 lines, Core writes it: forward stores to loads of the same slot within a region, remove slots whose address does not escape) simplifies those before the domain passes; LLVM's `mem2reg`/SROA does the rest after lowering. MLIR's own `mem2reg` is used instead if it supports `memref.alloca` in the installed version (check in week one). This is Tier 2: the Tier 1 passes do not depend on it.
 * **Bounds-check elimination:** with no `for`/`while`, indices are constants or come from expressions; only a constant index into an array of known size can be proven in range (Tier 2, cut first; this is semantic pass O1j).
 
-### O7. Cheap pre-filters and loop-invariant `when` (Tier 2; Kernels, optional)
+### O7. Cheap pre-filters and loop-invariant `when` (Optional, Tier 2; Kernels)
 
 * `when (cond)` where `cond` depends only on outer axes (for example `when (range_s_t <= limit)` before the `g` loop in §3.2) is moved outside the loops it does not depend on, turning the inner iteration into a skipped one. Only valid because `when` bodies are free of ordered side effects other than `print`, which stays in order; if the body contains `print`, the guard is still hoisted (a `when` that is false prints nothing in either version).
 
-### O8. Parallel sweep, tiling, layout (Tier 3; only if Tier 1 and 2 are solid)
+### O8. Parallel sweep, tiling, layout (Optional, Tier 3; only if Tier 1 and 2 are solid)
 
 * **Reduction rule (decision D6 of `semantic-plan.md`, needs Language Guru approval by Oct 19):** `x += expr;` / `x *= expr;` on a scalar `Int`/`Double` variable declared **outside** the sweep, and nowhere else outside (semantic S-S4 has this one exception). This is the only way a sweep can produce a result in parallel without ordered output, and it is exactly what coverage and access-count programs need (`Int hits = 0; ... when (...) { hits += 1; }`). `print` inside a sweep stays allowed but marks it **ordered**.
 * **Legality for parallel execution:** no `print`, only the above reductions, no writes to assets. The semantic phase already computes this (S-S3, S-S4 and the `pure` flag); the backend re-derives it from the IR and refuses to parallelise anything else.
@@ -165,16 +165,23 @@ Whitepaper §4.3 (predictive step skipping), §4.5 (visibility pruning) and §4.
 
 ```
 vyoma-opt in.mlir
-  # --- domain level ---
-  --vyoma-expand-composites          # sat_position -> orbit_prep + orbit_eval; in_frame -> frame_matrix + rotate
-  --mem2reg-lite                     # slot promotion (O6)
-  --canonicalize --cse
-  --vyoma-sweep-schedule             # O1 + O2: nest, hoist, tabulate
-  --vyoma-strength-reduce            # O4
+  # --- domain level: one flag per pass, or --vyoma-pipeline for the whole sequence ---
+  --vyoma-orbit-split                # O3: sat_position -> orbit_prep + orbit_eval
+  --vyoma-mem2reg-lite               # O6 (optional): slot promotion
+  --vyoma-sweep-schedule             # O1: sweep dependency analysis, scheduling, invariant hoisting
+  --vyoma-strength-reduce            # O4: elevation strength reduction (not firing yet, next to do)
+  --vyoma-tabulate                   # O2: per-axis tabulation and lookup
   --vyoma-kepler-specialize          # O5
-  --canonicalize --cse --loop-invariant-code-motion
+  --vyoma-when-hoist                 # O7 (optional)
+  --vyoma-parallel-sweep             # O8 (optional)
+  # --vyoma-pipeline runs the passes in this order: orbit-split, [mem2reg-lite + canonicalize + cse],
+  # sweep-schedule, strength-reduce, tabulate, kepler-specialize, when-hoist, then
+  # canonicalize + cse + loop-invariant-code-motion + symbol-dce, then parallel-sweep if enabled.
+  # canonicalize, cse and LICM are not separate vyoma-opt flags; they run inside the pipeline.
   # --- lowering ---
+  --convert-vyoma-sweep-to-loops     # sweep -> scf loops (fails today, to do)
   --convert-vyoma-to-std             # remaining domain ops -> arith/math/vector/memref/func (dialect conversion)
+  # The standard MLIR conversions below are not registered in vyoma-opt yet (to do, with the LLVM-dialect step):
   --convert-scf-to-cf
   --convert-vector-to-llvm
   --convert-math-to-llvm --convert-math-to-libm   # sin, cos, atan2, asin, sqrt
@@ -237,7 +244,7 @@ Types: `!vyoma.vec<F>` becomes `vector<3xf64>`; `!vyoma.orbit` becomes `vector<7
 | V0 naive | `--no-domain-opts`, `clang -O2` | baseline: every op innermost |
 | V1 +O1/O3 | hoist, orbit split | recomputation removed |
 | V2 +O2 | tabulation | per-station and per-satellite constants |
-| V3 +O4 | strength reduction | `asin`/`sqrt` removed |
+| V3 +O4 | strength reduction | `asin`/`sqrt` removed (until the MLIR O4 pass fires, `bench/` measures V0 to V5 with hand-written kernels in `src/lowering/kernels.cpp`, not the compiler output) |
 | V4 +O5 | Kepler specialisation | fewer iterations/branches |
 | V5 +O8 | OpenMP, `-t 8` | scaling (Tier 3) |
 

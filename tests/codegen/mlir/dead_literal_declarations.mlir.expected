@@ -1,0 +1,14 @@
+module {
+  func.func @vyoma_main() -> i32 {
+    %c1_i64 = arith.constant 1 : i64
+    %c2_i64 = arith.constant 2 : i64
+    %0 = "vyoma.make_array"(%c1_i64, %c2_i64) : (i64, i64) -> !vyoma.array<i64>
+    "vyoma.sweep"(%0) <{n_axes = 1 : i64, parallel_safe}> ({
+    ^bb0(%arg0: i64):
+      vyoma.yield
+    }) : (!vyoma.array<i64>) -> ()
+    %c0_i32 = arith.constant 0 : i32
+    return %c0_i32 : i32
+  }
+}
+
