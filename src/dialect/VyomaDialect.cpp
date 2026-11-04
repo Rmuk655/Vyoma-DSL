@@ -2,14 +2,59 @@
 
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/DialectImplementation.h"
 #include "mlir/IR/OpDefinition.h"
 #include "mlir/IR/OpImplementation.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "llvm/Support/raw_ostream.h"
 
 #define GET_OP_CLASSES
 #include "VyomaOps.cpp.inc"
 
 namespace vyoma::dialect {
+
+namespace {
+
+mlir::ParseResult parseVyomaTypeString(mlir::DialectAsmParser &parser, std::string &typeStr) {
+    llvm::StringRef keyword;
+    if (succeeded(parser.parseOptionalKeyword(&keyword))) {
+        typeStr += keyword.str();
+        if (succeeded(parser.parseOptionalLess())) {
+            typeStr += "<";
+            bool first = true;
+            do {
+                if (!first) typeStr += ", ";
+                first = false;
+                std::string inner;
+                if (failed(parseVyomaTypeString(parser, inner)))
+                    return mlir::failure();
+                typeStr += inner;
+            } while (succeeded(parser.parseOptionalComma()));
+            if (failed(parser.parseGreater()))
+                return mlir::failure();
+            typeStr += ">";
+        }
+        return mlir::success();
+    }
+
+    mlir::Type mlirType;
+    mlir::OptionalParseResult typeResult = parser.parseOptionalType(mlirType);
+    if (typeResult.has_value()) {
+        if (failed(*typeResult))
+            return mlir::failure();
+        if (auto opq = mlir::dyn_cast<mlir::OpaqueType>(mlirType)) {
+            typeStr += opq.getTypeData().str();
+        } else {
+            llvm::raw_string_ostream os(typeStr);
+            os << mlirType;
+        }
+        return mlir::success();
+    }
+
+    return parser.emitError(parser.getCurrentLocation(), "expected Vyoma type or keyword");
+}
+
+}  // namespace
 
 VyomaDialect::VyomaDialect(mlir::MLIRContext* context)
     : Dialect(getDialectNamespace(), context, mlir::TypeID::get<VyomaDialect>()) {
@@ -17,6 +62,22 @@ VyomaDialect::VyomaDialect(mlir::MLIRContext* context)
 #define GET_OP_LIST
 #include "VyomaOps.cpp.inc"
         >();
+    allowUnknownTypes();
+}
+
+mlir::Type VyomaDialect::parseType(mlir::DialectAsmParser &parser) const {
+    std::string typeStr;
+    if (failed(parseVyomaTypeString(parser, typeStr)))
+        return mlir::Type();
+    return mlir::OpaqueType::get(mlir::StringAttr::get(parser.getContext(), getDialectNamespace()), typeStr);
+}
+
+void VyomaDialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const {
+    if (auto o = mlir::dyn_cast<mlir::OpaqueType>(type)) {
+        printer << o.getTypeData();
+    } else {
+        printer << "unknown";
+    }
 }
 
 mlir::LogicalResult SweepOp::verify() {

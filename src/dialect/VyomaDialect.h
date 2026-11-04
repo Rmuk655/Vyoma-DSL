@@ -15,6 +15,9 @@ public:
     explicit VyomaDialect(mlir::MLIRContext* context);
 
     static llvm::StringRef getDialectNamespace() { return "vyoma"; }
+
+    mlir::Type parseType(mlir::DialectAsmParser &parser) const override;
+    void printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const override;
 };
 
 }  // namespace vyoma::dialect
