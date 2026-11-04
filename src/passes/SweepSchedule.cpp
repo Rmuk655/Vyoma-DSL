@@ -31,6 +31,11 @@ bool isDefinedInsideOp(mlir::Value val, mlir::Operation* op) {
     return false;
 }
 
+// Forward declaration of computeOpDeps for mutual recursion with computeValueDeps
+uint32_t computeOpDeps(mlir::Operation* op, mlir::Operation* sweepOp,
+                       const llvm::DenseMap<mlir::Value, uint32_t>& argToAxisBit,
+                       llvm::DenseMap<mlir::Operation*, uint32_t>& opDepsCache);
+
 // Compute bitmask of sweep axis dependencies for a value, recursively inspecting nested regions
 uint32_t computeValueDeps(mlir::Value val, mlir::Operation* sweepOp,
                           const llvm::DenseMap<mlir::Value, uint32_t>& argToAxisBit,

@@ -1,8 +1,9 @@
 #include "Passes.h"
 
-#include <unordered_map>
-#include <unordered_set>
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include <vector>
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
@@ -26,8 +27,8 @@ struct Mem2RegLitePass
         module.walk([&](mlir::func::FuncOp func) {
             for (mlir::Block& block : func.getBlocks()) {
                 // Track allocas whose addresses do not escape
-                std::unordered_set<mlir::Value> safeSlots;
-                std::unordered_map<mlir::Value, mlir::Value> currentValues;
+                llvm::DenseSet<mlir::Value> safeSlots;
+                llvm::DenseMap<mlir::Value, mlir::Value> currentValues;
                 std::vector<mlir::Operation*> deadOps;
 
                 for (mlir::Operation& op : block) {

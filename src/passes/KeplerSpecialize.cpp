@@ -51,7 +51,7 @@ struct KeplerSpecializePattern : public mlir::RewritePattern {
             mode = "unrolled_fixed8";
         }
 
-        rewriter.updateRootInPlace(op, [&]() {
+        rewriter.modifyOpInPlace(op, [&]() {
             op->setAttr("solver_mode", rewriter.getStringAttr(mode));
         });
 

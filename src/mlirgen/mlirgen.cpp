@@ -263,6 +263,78 @@ IdentifierNode* findIdentifier(ASTNode* node) {
     return probe.result;
 }
 
+class ArrayIndexProbe final : public ASTVisitor {
+public:
+    ArrayIndexNode* result = nullptr;
+
+    void visit(ArrayIndexNode* node) override { result = node; }
+    void visit(ProgramNode*) override {}
+    void visit(BlockNode*) override {}
+    void visit(VarDeclNode*) override {}
+    void visit(AssignNode*) override {}
+    void visit(ExprStmtNode*) override {}
+    void visit(SweepStmtNode*) override {}
+    void visit(WhenStmtNode*) override {}
+    void visit(LiteralNode*) override {}
+    void visit(IdentifierNode*) override {}
+    void visit(BinaryExprNode*) override {}
+    void visit(UnaryExprNode*) override {}
+    void visit(ArrayLiteralNode*) override {}
+    void visit(AttributeAccessNode*) override {}
+    void visit(MethodCallNode*) override {}
+    void visit(FunctionCallNode*) override {}
+    void visit(TypeConstructorNode*) override {}
+    void visit(StructInitNode*) override {}
+    void visit(TimeGridNode*) override {}
+    void visit(TypeNode*) override {}
+    void visit(Argument*) override {}
+    void visit(FieldInit*) override {}
+    void visit(SweepAxis*) override {}
+};
+
+ArrayIndexNode* findArrayIndex(ASTNode* node) {
+    if (!node) return nullptr;
+    ArrayIndexProbe probe;
+    node->accept(&probe);
+    return probe.result;
+}
+
+class AttributeAccessProbe final : public ASTVisitor {
+public:
+    AttributeAccessNode* result = nullptr;
+
+    void visit(AttributeAccessNode* node) override { result = node; }
+    void visit(ProgramNode*) override {}
+    void visit(BlockNode*) override {}
+    void visit(VarDeclNode*) override {}
+    void visit(AssignNode*) override {}
+    void visit(ExprStmtNode*) override {}
+    void visit(SweepStmtNode*) override {}
+    void visit(WhenStmtNode*) override {}
+    void visit(LiteralNode*) override {}
+    void visit(IdentifierNode*) override {}
+    void visit(BinaryExprNode*) override {}
+    void visit(UnaryExprNode*) override {}
+    void visit(ArrayLiteralNode*) override {}
+    void visit(ArrayIndexNode*) override {}
+    void visit(MethodCallNode*) override {}
+    void visit(FunctionCallNode*) override {}
+    void visit(TypeConstructorNode*) override {}
+    void visit(StructInitNode*) override {}
+    void visit(TimeGridNode*) override {}
+    void visit(TypeNode*) override {}
+    void visit(Argument*) override {}
+    void visit(FieldInit*) override {}
+    void visit(SweepAxis*) override {}
+};
+
+AttributeAccessNode* findAttributeAccess(ASTNode* node) {
+    if (!node) return nullptr;
+    AttributeAccessProbe probe;
+    node->accept(&probe);
+    return probe.result;
+}
+
 class Generator : public ASTVisitor {
 public:
     Generator(mlir::MLIRContext& ctx, llvm::StringRef source)
@@ -387,7 +459,7 @@ public:
         mlir::Location l = locOf(node);
 
         // 1. Array element assignment: arr[idx] = rhs
-        if (auto* idxNode = dynamic_cast<ArrayIndexNode*>(node->lvalue)) {
+        if (auto* idxNode = findArrayIndex(node->lvalue)) {
             mlir::Value arr = evalValue(idxNode->array_obj);
             mlir::Value idx = coerce(l, evalValue(idxNode->index), builder.getI64Type());
             if (!arr || !idx) return;
@@ -409,7 +481,7 @@ public:
         }
 
         // 2. Field assignment: obj.field = rhs
-        if (auto* attrNode = dynamic_cast<AttributeAccessNode*>(node->lvalue)) {
+        if (auto* attrNode = findAttributeAccess(node->lvalue)) {
             mlir::Value obj = evalValue(attrNode->object);
             if (!obj) return;
             mlir::Type fieldTy = lowerType(node->lvalue->semantic_type, l);
@@ -417,13 +489,13 @@ public:
             mlir::Value rhs = coerce(l, evalValue(node->rvalue), fieldTy);
             if (!rhs) return;
             mlir::Value finalVal = rhs;
+            llvm::SmallVector<mlir::NamedAttribute, 1> fieldAttrs = {
+                builder.getNamedAttr("field", builder.getStringAttr(attrNode->field))};
             if (node->op != AssignOp::Set) {
-                mlir::Value cur = emit1(opname::GetField, l, fieldTy, {obj},
-                                        {builder.getNamedAttr("field", builder.getStringAttr(attrNode->field))});
+                mlir::Value cur = emit1(opname::GetField, l, fieldTy, {obj}, fieldAttrs);
                 finalVal = computeAssignedValue(l, node->op, cur, rhs);
             }
-            emit(opname::SetField, l, {}, {obj, finalVal},
-                 {builder.getNamedAttr("field", builder.getStringAttr(attrNode->field))});
+            emit(opname::SetField, l, {}, {obj, finalVal}, fieldAttrs);
             return;
         }
 

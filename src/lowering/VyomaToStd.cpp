@@ -10,24 +10,23 @@
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
+#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
 namespace vyoma::lowering {
 
 namespace {
 
 // Lowers vyoma.distance to Euclidean distance: sqrt(sum((a - b)^2))
-struct DistanceOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
+struct DistanceOpLowering : public mlir::OpConversionPattern<vyoma::dialect::DistanceOp> {
     explicit DistanceOpLowering(mlir::MLIRContext* context)
-        : OpRewritePattern<mlir::Operation>(context, /*benefit=*/1) {}
+        : OpConversionPattern<vyoma::dialect::DistanceOp>(context, /*benefit=*/1) {}
 
-    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
-                                        mlir::PatternRewriter& rewriter) const override {
-        if (op->getName().getStringRef() != "vyoma.distance")
-            return mlir::failure();
-
-        mlir::Location loc = op->getLoc();
-        mlir::Value a = op->getOperand(0);
-        mlir::Value b = op->getOperand(1);
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::DistanceOp op,
+                                        OpAdaptor adaptor,
+                                        mlir::ConversionPatternRewriter& rewriter) const override {
+        mlir::Location loc = op.getLoc();
+        mlir::Value a = adaptor.getLhs();
+        mlir::Value b = adaptor.getRhs();
 
         // Vector sub
         mlir::Value diff = rewriter.create<mlir::arith::SubFOp>(loc, a, b);
@@ -50,17 +49,15 @@ struct DistanceOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
 };
 
 // Lowers vyoma.print to runtime call @vy_print_*
-struct PrintOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
+struct PrintOpLowering : public mlir::OpConversionPattern<vyoma::dialect::PrintOp> {
     explicit PrintOpLowering(mlir::MLIRContext* context)
-        : OpRewritePattern<mlir::Operation>(context, /*benefit=*/1) {}
+        : OpConversionPattern<vyoma::dialect::PrintOp>(context, /*benefit=*/1) {}
 
-    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
-                                        mlir::PatternRewriter& rewriter) const override {
-        if (op->getName().getStringRef() != "vyoma.print")
-            return mlir::failure();
-
-        mlir::Location loc = op->getLoc();
-        mlir::Value val = op->getOperand(0);
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::PrintOp op,
+                                        OpAdaptor adaptor,
+                                        mlir::ConversionPatternRewriter& rewriter) const override {
+        mlir::Location loc = op.getLoc();
+        mlir::Value val = adaptor.getValue();
         mlir::Type ty = val.getType();
 
         llvm::StringRef funcName = "vy_print_f64";
@@ -87,18 +84,16 @@ struct PrintOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
 };
 
 // Lowers vyoma.lookup to memref.load
-struct LookupOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
+struct LookupOpLowering : public mlir::OpConversionPattern<vyoma::dialect::LookupOp> {
     explicit LookupOpLowering(mlir::MLIRContext* context)
-        : OpRewritePattern<mlir::Operation>(context, /*benefit=*/1) {}
+        : OpConversionPattern<vyoma::dialect::LookupOp>(context, /*benefit=*/1) {}
 
-    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
-                                        mlir::PatternRewriter& rewriter) const override {
-        if (op->getName().getStringRef() != "vyoma.lookup")
-            return mlir::failure();
-
-        mlir::Location loc = op->getLoc();
-        mlir::Value buf = op->getOperand(0);
-        mlir::Value idx = op->getOperand(1);
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::LookupOp op,
+                                        OpAdaptor adaptor,
+                                        mlir::ConversionPatternRewriter& rewriter) const override {
+        mlir::Location loc = op.getLoc();
+        mlir::Value buf = adaptor.getBuffer();
+        mlir::Value idx = adaptor.getIndex();
 
         if (!idx.getType().isIndex()) {
             idx = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getIndexType(), idx);
@@ -114,16 +109,14 @@ struct LookupOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
 };
 
 // Lowers vyoma.tabulate buffer allocation
-struct TabulateOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
+struct TabulateOpLowering : public mlir::OpConversionPattern<vyoma::dialect::TabulateOp> {
     explicit TabulateOpLowering(mlir::MLIRContext* context)
-        : OpRewritePattern<mlir::Operation>(context, /*benefit=*/1) {}
+        : OpConversionPattern<vyoma::dialect::TabulateOp>(context, /*benefit=*/1) {}
 
-    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
-                                        mlir::PatternRewriter& rewriter) const override {
-        if (op->getName().getStringRef() != "vyoma.tabulate")
-            return mlir::failure();
-
-        mlir::Location loc = op->getLoc();
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::TabulateOp op,
+                                        OpAdaptor adaptor,
+                                        mlir::ConversionPatternRewriter& rewriter) const override {
+        mlir::Location loc = op.getLoc();
         mlir::Type resTy = op->getResult(0).getType();
         if (mlir::isa<mlir::MemRefType>(resTy))
             return mlir::failure();
@@ -139,9 +132,9 @@ struct TabulateOpLowering : public mlir::OpRewritePattern<mlir::Operation> {
             auto allocOp = rewriter.create<mlir::memref::AllocOp>(loc, memTy);
             rewriter.replaceOp(op, allocOp.getResult());
             return mlir::success();
-        } else if (op->getNumOperands() > 1 && op->getOperand(1).getType().isIndex()) {
+        } else if (adaptor.getOperands().size() > 1 && adaptor.getOperands()[1].getType().isIndex()) {
             memTy = mlir::MemRefType::get({mlir::ShapedType::kDynamic}, rewriter.getF64Type());
-            auto allocOp = rewriter.create<mlir::memref::AllocOp>(loc, memTy, mlir::ValueRange{op->getOperand(1)});
+            auto allocOp = rewriter.create<mlir::memref::AllocOp>(loc, memTy, mlir::ValueRange{adaptor.getOperands()[1]});
             rewriter.replaceOp(op, allocOp.getResult());
             return mlir::success();
         }

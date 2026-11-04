@@ -3,6 +3,7 @@
 #include <memory>
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
+#include "mlir/Pass/PassOptions.h"
 
 namespace mlir {
 class RewritePatternSet;
@@ -47,11 +48,11 @@ void populateDomainOptimizationPatterns(mlir::RewritePatternSet& patterns);
 void registerVyomaPasses();
 
 // Pipeline configuration options
-struct PipelineOptions {
-    bool enableDomainOpts = true;
-    bool enableStandardOpts = true;
-    bool enableParallel = false;
-    int optLevel = 2; // 0, 1, 2
+struct PipelineOptions : public mlir::PassPipelineOptions<PipelineOptions> {
+    Option<bool> enableDomainOpts{*this, "enable-domain-opts", llvm::cl::desc("Enable domain optimizations (O1-O5, O7)"), llvm::cl::init(true)};
+    Option<bool> enableStandardOpts{*this, "enable-standard-opts", llvm::cl::desc("Enable standard MLIR optimizations (O6)"), llvm::cl::init(true)};
+    Option<bool> enableParallel{*this, "enable-parallel", llvm::cl::desc("Enable parallel sweep loop execution (O8)"), llvm::cl::init(false)};
+    Option<int> optLevel{*this, "opt-level", llvm::cl::desc("Optimization level (0, 1, 2)"), llvm::cl::init(2)};
 };
 
 // Build the complete optimization pipeline

@@ -113,9 +113,9 @@ mlir::Value emitQuadraticComparison(mlir::PatternRewriter& rewriter, mlir::Locat
 
     const double sin2M = sinM * sinM;
     mlir::Value sin2Val = rewriter.create<mlir::arith::ConstantFloatOp>(
-        loc, llvm::APFloat(sin2M), rewriter.getF64Type());
+        loc, rewriter.getF64Type(), llvm::APFloat(sin2M));
     mlir::Value zeroF = rewriter.create<mlir::arith::ConstantFloatOp>(
-        loc, llvm::APFloat(0.0), rewriter.getF64Type());
+        loc, rewriter.getF64Type(), llvm::APFloat(0.0));
     mlir::Value rhs = rewriter.create<mlir::arith::MulFOp>(loc, sin2Val, d2);
 
     // Non-degenerate distance check (satellite cannot be at the station)
@@ -242,14 +242,12 @@ struct ElevationStrengthReductionPattern : public mlir::OpRewritePattern<mlir::a
 };
 
 // O4: Line of Sight (has_los) Strength Reduction Pattern
-struct HasLosStrengthReductionPattern : public mlir::OpRewritePattern<mlir::Operation> {
+struct HasLosStrengthReductionPattern : public mlir::OpRewritePattern<vyoma::dialect::HasLosOp> {
     explicit HasLosStrengthReductionPattern(mlir::MLIRContext* context)
-        : OpRewritePattern<mlir::Operation>(context, /*benefit=*/2) {}
+        : OpRewritePattern<vyoma::dialect::HasLosOp>(context, /*benefit=*/2) {}
 
-    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::HasLosOp op,
                                         mlir::PatternRewriter& rewriter) const override {
-        if (op->getName().getStringRef() != "vyoma.has_los")
-            return mlir::failure();
         if (op->getNumResults() != 1 || op->getNumOperands() < 2)
             return mlir::failure();
 

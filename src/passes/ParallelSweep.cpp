@@ -31,7 +31,7 @@ struct ParallelSweepPattern : public mlir::RewritePattern {
         }
 
         // Mark as parallelized with target execution model
-        rewriter.updateRootInPlace(op, [&]() {
+        rewriter.modifyOpInPlace(op, [&]() {
             op->setAttr("parallelized", rewriter.getUnitAttr());
             op->setAttr("parallel_runtime", rewriter.getStringAttr("openmp"));
         });
