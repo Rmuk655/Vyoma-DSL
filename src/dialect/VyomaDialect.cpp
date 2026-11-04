@@ -37,4 +37,26 @@ mlir::LogicalResult SweepOp::verify() {
     return mlir::success();
 }
 
+mlir::LogicalResult TimeGridOp::verify() {
+    if (getOperation()->getNumOperands() != 3)
+        return emitOpError("requires 3 operands (start, end, step)");
+    return mlir::success();
+}
+
+mlir::LogicalResult TabulateOp::verify() {
+    if (getAxisIndex() < 0)
+        return emitOpError("axis_index must be non-negative");
+    if (getElementCount().has_value() && getElementCount().value() <= 0)
+        return emitOpError("element_count must be positive");
+    return mlir::success();
+}
+
+mlir::LogicalResult LookupOp::verify() {
+    if (getOperation()->getNumOperands() != 2)
+        return emitOpError("requires 2 operands (buffer, index)");
+    if (getUpperBound().has_value() && getUpperBound().value() <= 0)
+        return emitOpError("upper_bound must be positive");
+    return mlir::success();
+}
+
 }  // namespace vyoma::dialect

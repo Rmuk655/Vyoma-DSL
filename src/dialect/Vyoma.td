@@ -20,7 +20,8 @@ def Vyoma_SweepOp : Vyoma_Op<"sweep"> {
     OptionalAttr<UnitAttr>:$has_time,
     OptionalAttr<UnitAttr>:$parallel_safe,
     OptionalAttr<UnitAttr>:$has_reduction,
-    OptionalAttr<UnitAttr>:$has_print
+    OptionalAttr<UnitAttr>:$has_print,
+    OptionalAttr<I64ArrayAttr>:$schedule_order
   );
 
   let regions = (region AnyRegion:$body);
@@ -40,7 +41,9 @@ def Vyoma_SatPositionOp : Vyoma_Op<"sat_position", [Pure]> {
 
   let arguments = (ins
     AnyType:$satellite,
-    AnyType:$epoch
+    AnyType:$epoch,
+    OptionalAttr<I64Attr>:$ecc_class,
+    OptionalAttr<StrAttr>:$solver_mode
   );
 
   let results = (outs AnyType:$position);
@@ -50,7 +53,10 @@ def Vyoma_SatPositionOp : Vyoma_Op<"sat_position", [Pure]> {
 def Vyoma_OrbitPrepOp : Vyoma_Op<"orbit_prep", [Pure]> {
   let summary = "precompute orbit constants and J2 secular rates for a satellite";
 
-  let arguments = (ins AnyType:$satellite);
+  let arguments = (ins
+    AnyType:$satellite,
+    OptionalAttr<I64Attr>:$ecc_class
+  );
   let results = (outs AnyType:$prep);
 }
 
@@ -60,7 +66,8 @@ def Vyoma_OrbitEvalOp : Vyoma_Op<"orbit_eval", [Pure]> {
 
   let arguments = (ins
     AnyType:$prep,
-    AnyType:$epoch
+    AnyType:$epoch,
+    OptionalAttr<StrAttr>:$solver_mode
   );
 
   let results = (outs AnyType:$position);
@@ -92,6 +99,14 @@ def Vyoma_StationPositionOp : Vyoma_Op<"station_position", [Pure]> {
 
   let arguments = (ins AnyType:$station);
   let results = (outs AnyType:$position);
+}
+
+// O4: Static ground station / target local vertical unit vector
+def Vyoma_StationUpVectorOp : Vyoma_Op<"station_up_vector", [Pure]> {
+  let summary = "compute static local vertical unit vector for a ground station or target";
+
+  let arguments = (ins AnyType:$station);
+  let results = (outs AnyType:$up_vector);
 }
 
 // Elevation: position + station + epoch
@@ -131,6 +146,7 @@ def Vyoma_TimeGridOp : Vyoma_Op<"timegrid", [Pure]> {
   );
 
   let results = (outs AnyType:$grid);
+  let hasVerifier = 1;
 }
 
 // Function and method calls
@@ -215,4 +231,113 @@ def Vyoma_CastOp : Vyoma_Op<"cast", [Pure]> {
 
   let arguments = (ins AnyType:$input);
   let results = (outs AnyType:$output);
+}
+
+// Field assignment / mutation
+def Vyoma_SetFieldOp : Vyoma_Op<"set_field"> {
+  let summary = "write a field to a Vyoma domain aggregate";
+
+  let arguments = (ins
+    AnyType:$object,
+    StrAttr:$field,
+    AnyType:$value
+  );
+}
+
+// Array element assignment
+def Vyoma_SetIndexOp : Vyoma_Op<"set_index"> {
+  let summary = "store an element into a Vyoma array";
+
+  let arguments = (ins
+    AnyType:$array,
+    AnyType:$index,
+    AnyType:$value,
+    OptionalAttr<UnitAttr>:$no_bounds_check
+  );
+}
+
+// Line of sight query
+def Vyoma_HasLosOp : Vyoma_Op<"has_los", [Pure]> {
+  let summary = "evaluate line-of-sight visibility above station mask";
+
+  let arguments = (ins
+    AnyType:$position,
+    AnyType:$station,
+    Optional<AnyType>:$epoch
+  );
+
+  let results = (outs AnyType:$result);
+}
+
+// SpatialVector distance
+def Vyoma_DistanceOp : Vyoma_Op<"distance", [Pure]> {
+  let summary = "compute Euclidean distance between two spatial vectors";
+
+  let arguments = (ins
+    AnyType:$lhs,
+    AnyType:$rhs
+  );
+
+  let results = (outs AnyType:$distance);
+}
+
+// O2: Per-axis tabulation buffer creation and fill
+def Vyoma_TabulateOp : Vyoma_Op<"tabulate", [Pure]> {
+  let summary = "tabulate an invariant inner-axis expression across an axis domain";
+
+  let arguments = (ins
+    Variadic<AnyType>:$operands,
+    I64Attr:$axis_index,
+    OptionalAttr<I64Attr>:$element_count,
+    OptionalAttr<StrAttr>:$tabulated_op
+  );
+
+  let results = (outs AnyType:$buffer);
+  let hasVerifier = 1;
+}
+
+// O2: Per-axis lookup from tabulated buffer
+def Vyoma_LookupOp : Vyoma_Op<"lookup", [Pure]> {
+  let summary = "lookup a precomputed value from a tabulation buffer";
+
+  let arguments = (ins
+    AnyType:$buffer,
+    AnyType:$index,
+    OptionalAttr<UnitAttr>:$bounds_check,
+    OptionalAttr<I64Attr>:$upper_bound
+  );
+
+  let results = (outs AnyType:$result);
+  let hasVerifier = 1;
+}
+
+// Side-effecting domain print
+def Vyoma_PrintOp : Vyoma_Op<"print"> {
+  let summary = "print a value to stdout";
+
+  let arguments = (ins
+    AnyType:$value,
+    StrAttr:$type_name
+  );
+}
+
+// Typed specialized print operations
+def Vyoma_PrintI64Op : Vyoma_Op<"print_i64"> {
+  let summary = "print a 64-bit integer to stdout";
+  let arguments = (ins AnyType:$value);
+}
+
+def Vyoma_PrintF64Op : Vyoma_Op<"print_f64"> {
+  let summary = "print a 64-bit float to stdout";
+  let arguments = (ins AnyType:$value);
+}
+
+def Vyoma_PrintBoolOp : Vyoma_Op<"print_bool"> {
+  let summary = "print a boolean to stdout";
+  let arguments = (ins AnyType:$value);
+}
+
+def Vyoma_PrintStrOp : Vyoma_Op<"print_str"> {
+  let summary = "print a string to stdout";
+  let arguments = (ins AnyType:$value);
 }

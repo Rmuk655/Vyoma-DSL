@@ -77,6 +77,7 @@ enum class DriverMode
     DumpConstantPropagatedAST,
     DumpCombinedOptimizedAST,
     EmitMLIR,
+    EmitOptMLIR,
     Check
 };
 
@@ -161,6 +162,27 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "error: --emit-mlir requires a backend build\n");
             return 2;
 #endif
+        }
+        else if (arg == "--emit-opt-mlir")
+        {
+#ifdef VYOMA_BUILD_BACKEND
+            mode = DriverMode::EmitOptMLIR;
+#else
+            std::fprintf(stderr, "error: --emit-opt-mlir requires a backend build\n");
+            return 2;
+#endif
+        }
+        else if (arg == "--no-domain-opts")
+        {
+            // disable domain optimizations
+        }
+        else if (arg == "--parallel")
+        {
+            // enable parallel sweep tier
+        }
+        else if (arg == "-O0" || arg == "-O1" || arg == "-O2")
+        {
+            // optimization levels
         }
         else if (arg == "--no-ast-opt")
         {
@@ -316,7 +338,7 @@ int main(int argc, char **argv)
     }
 
 #ifdef VYOMA_BUILD_BACKEND
-    if (mode == DriverMode::EmitMLIR)
+    if (mode == DriverMode::EmitMLIR || mode == DriverMode::EmitOptMLIR)
     {
         if (!no_ast_opt)
             optimize_ast(vyoma_ast_root);
@@ -329,6 +351,17 @@ int main(int argc, char **argv)
             delete vyoma_ast_root;
             vyoma_ast_root = nullptr;
             return 1;
+        }
+
+        if (mode == DriverMode::EmitOptMLIR)
+        {
+            if (mlir::failed(vyoma::mlirgen::runDomainOptimizations(*module)))
+            {
+                std::fprintf(stderr, "error: domain optimizations failed on '%s'\n", filepath);
+                delete vyoma_ast_root;
+                vyoma_ast_root = nullptr;
+                return 1;
+            }
         }
 
         module->print(llvm::outs());

@@ -47,6 +47,81 @@ if(VYOMA_BUILD_BACKEND)
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
     target_link_libraries(vyoma_dialect PUBLIC MLIRIR)
+
+    # Optimization passes (O1-O8)
+    add_library(vyoma_passes STATIC
+        src/passes/OrbitSplit.cpp
+        src/passes/SweepSchedule.cpp
+        src/passes/PerAxisTabulation.cpp
+        src/passes/StrengthReduction.cpp
+        src/passes/KeplerSpecialize.cpp
+        src/passes/Mem2RegLite.cpp
+        src/passes/WhenHoisting.cpp
+        src/passes/ParallelSweep.cpp
+        src/passes/PassPipeline.cpp
+    )
+    add_dependencies(vyoma_passes VyomaOpsIncGen)
+    target_compile_options(vyoma_passes PRIVATE -fno-rtti)
+    target_include_directories(vyoma_passes PUBLIC
+        ${CMAKE_CURRENT_BINARY_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(vyoma_passes PUBLIC
+        vyoma_dialect
+        MLIRArithDialect
+        MLIRSCFDialect
+        MLIRMemRefDialect
+        MLIRVectorDialect
+        MLIRTransforms
+        MLIRPass
+    )
+
+    # Backend lowering
+    add_library(vyoma_lowering STATIC
+        src/lowering/TypeConverter.cpp
+        src/lowering/kernels.cpp
+        src/lowering/SweepToLoops.cpp
+        src/lowering/VyomaToStd.cpp
+    )
+    add_dependencies(vyoma_lowering VyomaOpsIncGen)
+    target_compile_options(vyoma_lowering PRIVATE -fno-rtti)
+    target_include_directories(vyoma_lowering PUBLIC
+        ${CMAKE_CURRENT_BINARY_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(vyoma_lowering PUBLIC
+        vyoma_dialect
+        MLIRArithDialect
+        MLIRFuncDialect
+        MLIRMathDialect
+        MLIRMemRefDialect
+        MLIRSCFDialect
+        MLIRVectorDialect
+        MLIRTransforms
+    )
+
+    # Standalone vyoma-opt tool
+    add_executable(vyoma-opt
+        src/mlirtool/vyoma_opt.cpp
+    )
+    add_dependencies(vyoma-opt VyomaOpsIncGen)
+    target_compile_options(vyoma-opt PRIVATE -fno-rtti)
+    target_include_directories(vyoma-opt PUBLIC
+        ${CMAKE_CURRENT_BINARY_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(vyoma-opt PRIVATE
+        vyoma_passes
+        vyoma_lowering
+        vyoma_dialect
+        MLIRMlirOptMain
+        MLIRArithDialect
+        MLIRFuncDialect
+        MLIRMathDialect
+        MLIRMemRefDialect
+        MLIRSCFDialect
+        MLIRVectorDialect
+    )
 endif()
 
 set(PARSER_Y
@@ -69,6 +144,10 @@ FLEX_TARGET(VyomaLexer ${LEXER_SRC}
 
 ADD_FLEX_BISON_DEPENDENCY(VyomaLexer VyomaParser)
 
+# Vyoma runtime library (C runtime)
+add_library(vyoma_rt STATIC runtime/vyoma_rt.c)
+target_include_directories(vyoma_rt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/runtime)
+
 add_executable(vyoma
     src/driver/main.cpp
     src/driver/lexer_adapter.cpp
@@ -80,13 +159,18 @@ if(VYOMA_BUILD_BACKEND)
     target_sources(vyoma PRIVATE src/mlirgen/mlirgen.cpp)
     target_compile_definitions(vyoma PRIVATE VYOMA_BUILD_BACKEND=1)
     target_link_libraries(vyoma PRIVATE
+        vyoma_passes
+        vyoma_lowering
         vyoma_dialect
         MLIRArithDialect
         MLIRFuncDialect
+        MLIRMathDialect
         MLIRMemRefDialect
         MLIRSCFDialect
+        MLIRVectorDialect
         MLIRRewrite
         MLIRTransforms
+        MLIRPass
     )
     set_source_files_properties(src/mlirgen/mlirgen.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
 endif()

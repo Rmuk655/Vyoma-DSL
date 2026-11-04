@@ -12,6 +12,8 @@
 #include "semantic/types.hpp"
 
 #include "dialect/VyomaDialect.h"
+#include "passes/Passes.h"
+#include "mlir/Pass/PassManager.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -48,6 +50,7 @@ inline constexpr llvm::StringLiteral OrbitEval("vyoma.orbit_eval");
 inline constexpr llvm::StringLiteral FrameMatrix("vyoma.frame_matrix");
 inline constexpr llvm::StringLiteral Rotate("vyoma.rotate");
 inline constexpr llvm::StringLiteral StationPosition("vyoma.station_position");
+inline constexpr llvm::StringLiteral StationUpVector("vyoma.station_up_vector");
 inline constexpr llvm::StringLiteral Elevation("vyoma.elevation");
 inline constexpr llvm::StringLiteral SinElevation("vyoma.sin_elevation");
 inline constexpr llvm::StringLiteral TimeGrid("vyoma.timegrid");
@@ -59,6 +62,13 @@ inline constexpr llvm::StringLiteral MakeArray("vyoma.make_array");
 inline constexpr llvm::StringLiteral Index("vyoma.index");
 inline constexpr llvm::StringLiteral ConstString("vyoma.const_string");
 inline constexpr llvm::StringLiteral Cast("vyoma.cast");
+inline constexpr llvm::StringLiteral SetField("vyoma.set_field");
+inline constexpr llvm::StringLiteral SetIndex("vyoma.set_index");
+inline constexpr llvm::StringLiteral HasLos("vyoma.has_los");
+inline constexpr llvm::StringLiteral Distance("vyoma.distance");
+inline constexpr llvm::StringLiteral Tabulate("vyoma.tabulate");
+inline constexpr llvm::StringLiteral Lookup("vyoma.lookup");
+inline constexpr llvm::StringLiteral Print("vyoma.print");
 }  // namespace opname
 
 const char* domainName(K k) {
@@ -328,11 +338,99 @@ public:
         symbolTable.insert(node->var_name, slot);
     }
 
+    mlir::Value computeAssignedValue(mlir::Location l, AssignOp op, mlir::Value cur, mlir::Value rhs) {
+        if (op == AssignOp::Set) return rhs;
+        mlir::Type ty = cur.getType();
+        const bool isFloat = mlir::isa<mlir::FloatType>(ty);
+        const bool isInt = mlir::isa<mlir::IntegerType>(ty);
+        const bool isVec = isSpatialVectorType(ty);
+        if (isFloat) {
+            switch (op) {
+                case AssignOp::Add: return builder.create<mlir::arith::AddFOp>(l, cur, rhs);
+                case AssignOp::Sub: return builder.create<mlir::arith::SubFOp>(l, cur, rhs);
+                case AssignOp::Mul: return builder.create<mlir::arith::MulFOp>(l, cur, rhs);
+                case AssignOp::Div: return builder.create<mlir::arith::DivFOp>(l, cur, rhs);
+                default: return rhs;
+            }
+        } else if (isInt) {
+            switch (op) {
+                case AssignOp::Add: return builder.create<mlir::arith::AddIOp>(l, cur, rhs);
+                case AssignOp::Sub: return builder.create<mlir::arith::SubIOp>(l, cur, rhs);
+                case AssignOp::Mul: return builder.create<mlir::arith::MulIOp>(l, cur, rhs);
+                case AssignOp::Div: return builder.create<mlir::arith::DivSIOp>(l, cur, rhs);
+                default: return rhs;
+            }
+        } else if (isVec) {
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
+            if (op == AssignOp::Add) {
+                return emit1(opname::Call, l, ty, {cur, rhs},
+                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_add")),
+                              builder.getNamedAttr("arg_names", emptyNames)});
+            } else if (op == AssignOp::Sub) {
+                return emit1(opname::Call, l, ty, {cur, rhs},
+                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_sub")),
+                              builder.getNamedAttr("arg_names", emptyNames)});
+            } else if (op == AssignOp::Mul) {
+                return emit1(opname::Call, l, ty, {cur, rhs},
+                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_scale")),
+                              builder.getNamedAttr("arg_names", emptyNames)});
+            } else if (op == AssignOp::Div) {
+                return emit1(opname::Call, l, ty, {cur, rhs},
+                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_div")),
+                              builder.getNamedAttr("arg_names", emptyNames)});
+            }
+        }
+        return rhs;
+    }
+
     void visit(AssignNode* node) override {
         mlir::Location l = locOf(node);
+
+        // 1. Array element assignment: arr[idx] = rhs
+        if (auto* idxNode = dynamic_cast<ArrayIndexNode*>(node->lvalue)) {
+            mlir::Value arr = evalValue(idxNode->array_obj);
+            mlir::Value idx = coerce(l, evalValue(idxNode->index), builder.getI64Type());
+            if (!arr || !idx) return;
+            mlir::Type elemTy = lowerType(node->lvalue->semantic_type, l);
+            if (!elemTy) return;
+            mlir::Value rhs = coerce(l, evalValue(node->rvalue), elemTy);
+            if (!rhs) return;
+            mlir::Value finalVal = rhs;
+            if (node->op != AssignOp::Set) {
+                mlir::Value cur = emit1(opname::Index, l, elemTy, {arr, idx});
+                finalVal = computeAssignedValue(l, node->op, cur, rhs);
+            }
+            llvm::SmallVector<mlir::NamedAttribute, 1> attrs;
+            if (idxNode->no_bounds_check) {
+                attrs.push_back(builder.getNamedAttr("no_bounds_check", builder.getUnitAttr()));
+            }
+            emit(opname::SetIndex, l, {}, {arr, idx, finalVal}, attrs);
+            return;
+        }
+
+        // 2. Field assignment: obj.field = rhs
+        if (auto* attrNode = dynamic_cast<AttributeAccessNode*>(node->lvalue)) {
+            mlir::Value obj = evalValue(attrNode->object);
+            if (!obj) return;
+            mlir::Type fieldTy = lowerType(node->lvalue->semantic_type, l);
+            if (!fieldTy) return;
+            mlir::Value rhs = coerce(l, evalValue(node->rvalue), fieldTy);
+            if (!rhs) return;
+            mlir::Value finalVal = rhs;
+            if (node->op != AssignOp::Set) {
+                mlir::Value cur = emit1(opname::GetField, l, fieldTy, {obj},
+                                        {builder.getNamedAttr("field", builder.getStringAttr(attrNode->field))});
+                finalVal = computeAssignedValue(l, node->op, cur, rhs);
+            }
+            emit(opname::SetField, l, {}, {obj, finalVal},
+                 {builder.getNamedAttr("field", builder.getStringAttr(attrNode->field))});
+            return;
+        }
+
+        // 3. Plain variable assignment
         auto* id = findIdentifier(node->lvalue);
         if (!id) {
-            fail(l) << "only plain variables are assignable for now (no field or element assignment)";
+            fail(l) << "unsupported lvalue in assignment";
             return;
         }
         mlir::Value slot = symbolTable.lookup(id->name);
@@ -341,13 +439,23 @@ public:
             return;
         }
         auto memTy = mlir::dyn_cast<mlir::MemRefType>(slot.getType());
-        if (!memTy) {
-            fail(l) << "'" << id->name << "' is not assignable (sweep variable or domain-typed binding)";
+        if (memTy) {
+            mlir::Value rhs = coerce(l, evalValue(node->rvalue), memTy.getElementType());
+            if (!rhs) return;
+            mlir::Value finalVal = rhs;
+            if (node->op != AssignOp::Set) {
+                mlir::Value cur = builder.create<mlir::memref::LoadOp>(l, slot);
+                finalVal = computeAssignedValue(l, node->op, cur, rhs);
+            }
+            builder.create<mlir::memref::StoreOp>(l, finalVal, slot);
             return;
         }
-        mlir::Value rhs = coerce(l, evalValue(node->rvalue), memTy.getElementType());
+
+        // Domain-typed or value-bound identifier
+        mlir::Value rhs = coerce(l, evalValue(node->rvalue), slot.getType());
         if (!rhs) return;
-        builder.create<mlir::memref::StoreOp>(l, rhs, slot);
+        mlir::Value finalVal = computeAssignedValue(l, node->op, slot, rhs);
+        symbolTable.insert(id->name, finalVal);
     }
 
     void visit(ExprStmtNode* node) override { (void)eval(node->expr); }
@@ -467,7 +575,7 @@ public:
                               : val;
             return;
         }
-      
+
         if (node->name.find("::") != std::string::npos) {
             mlir::Type ty = lowerType(node->semantic_type, l);
             if (!ty) return;
@@ -498,7 +606,7 @@ public:
             } else {
                 fail(l) << "cannot negate a value of type " << ty;
             }
-        } else { 
+        } else {
             if (!ty.isInteger(1)) {
                 fail(l) << "'!' requires a Boolean operand";
                 return;
@@ -757,6 +865,62 @@ public:
             }
         }
 
+        // 5. SpatialVector distance
+        if (node->method_name == "distance" && args.size() == 1) {
+            mlir::Type resTy = results.empty() ? builder.getF64Type() : results[0];
+            returnValue = emit1(opname::Distance, l, resTy, {obj, args[0]});
+            return;
+        }
+
+        // 6. SpatialVector magnitude
+        if (node->method_name == "magnitude" && args.empty()) {
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr("")});
+            returnValue = emit1(opname::Call, l, builder.getF64Type(), {obj},
+                                {builder.getNamedAttr("callee", builder.getStringAttr("vec_mag")),
+                                 builder.getNamedAttr("arg_names", emptyNames)});
+            return;
+        }
+
+        // 7. SpatialVector unit
+        if (node->method_name == "unit" && args.empty()) {
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr("")});
+            returnValue = emit1(opname::Call, l, obj.getType(), {obj},
+                                {builder.getNamedAttr("callee", builder.getStringAttr("vec_unit")),
+                                 builder.getNamedAttr("arg_names", emptyNames)});
+            return;
+        }
+
+        // 8. SpatialVector dot
+        if (node->method_name == "dot" && args.size() == 1) {
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
+            returnValue = emit1(opname::Call, l, builder.getF64Type(), {obj, args[0]},
+                                {builder.getNamedAttr("callee", builder.getStringAttr("vec_dot")),
+                                 builder.getNamedAttr("arg_names", emptyNames)});
+            return;
+        }
+
+        // 9. SpatialVector cross
+        if (node->method_name == "cross" && args.size() == 1) {
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
+            returnValue = emit1(opname::Call, l, obj.getType(), {obj, args[0]},
+                                {builder.getNamedAttr("callee", builder.getStringAttr("vec_cross")),
+                                 builder.getNamedAttr("arg_names", emptyNames)});
+            return;
+        }
+
+        // 10. has_line_of_sight
+        if ((node->method_name == "has_line_of_sight" || node->method_name == "has_los") &&
+            (args.size() == 1 || args.size() == 2)) {
+            if (args.size() == 1) {
+                returnValue = emit1(opname::HasLos, l, builder.getI1Type(), {obj, args[0]});
+            } else {
+                mlir::Value epoch = coerce(l, args[1], builder.getF64Type());
+                if (!epoch) return;
+                returnValue = emit1(opname::HasLos, l, builder.getI1Type(), {obj, args[0], epoch});
+            }
+            return;
+        }
+
         llvm::SmallVector<mlir::Value, 5> operands{obj};
         operands.append(args.begin(), args.end());
         mlir::Operation* op = emit(
@@ -777,6 +941,15 @@ public:
         llvm::SmallVector<mlir::Value, 4> args;
         llvm::SmallVector<mlir::Attribute, 4> names;
         if (!lowerArgs(l, node->args, args, names)) return;
+
+        if (callee->name == "print") {
+            for (mlir::Value arg : args) {
+                emit(opname::Print, l, {}, {arg},
+                     {builder.getNamedAttr("type_name", builder.getStringAttr("val"))});
+            }
+            returnValue = mlir::Value();
+            return;
+        }
 
         llvm::SmallVector<mlir::Type, 1> results;
         if (!resultTypes(node->semantic_type, l, results)) return;
@@ -941,7 +1114,7 @@ private:
         }
         return lowerScalarOrOpaque(kind, mnemonicOf(t), l);
     }
-  
+
     mlir::Type sweepElementType(const semantic::Type* t, mlir::Location l) {
         if (!t) {
             fail(l) << "sweep collection has no semantic type (did the semantic pass run?)";
@@ -1021,152 +1194,6 @@ private:
     bool hadError = false;
 };
 
-bool isOpNamed(mlir::Value v, llvm::StringRef name) {
-    mlir::Operation* d = v.getDefiningOp();
-    return d && d->getName().getStringRef() == name;
-}
-
-// ===========================================================================
-// Optimization 1: Elevation Strength Reduction (Whitepaper §4.3 & Plan O4)
-// Replaces asin + sqrt with quadratic dot-product comparison.
-// ===========================================================================
-struct ElevationStrengthReduction : public mlir::OpRewritePattern<mlir::arith::CmpFOp> {
-    using OpRewritePattern<mlir::arith::CmpFOp>::OpRewritePattern;
-
-    mlir::LogicalResult matchAndRewrite(mlir::arith::CmpFOp cmp,
-                                        mlir::PatternRewriter& rewriter) const override {
-        switch (cmp.getPredicate()) {
-            case mlir::arith::CmpFPredicate::OGT:
-            case mlir::arith::CmpFPredicate::OGE:
-            case mlir::arith::CmpFPredicate::OLT:
-            case mlir::arith::CmpFPredicate::OLE:
-                break;
-            default:
-                return mlir::failure();
-        }
-
-        const bool lhsIsEl = isOpNamed(cmp.getLhs(), opname::Elevation);
-        const bool rhsIsEl = isOpNamed(cmp.getRhs(), opname::Elevation);
-        if (lhsIsEl == rhsIsEl) return mlir::failure();
-
-        mlir::Operation* elev = (lhsIsEl ? cmp.getLhs() : cmp.getRhs()).getDefiningOp();
-        mlir::Value mask = lhsIsEl ? cmp.getRhs() : cmp.getLhs();
-        if (elev->getNumResults() != 1 ||
-            (elev->getNumOperands() != 2 && elev->getNumOperands() != 3))
-            return mlir::failure();
-
-        mlir::FloatAttr maskAttr;
-        if (!mlir::matchPattern(mask, mlir::m_Constant(&maskAttr))) return mlir::failure();
-        const double m = maskAttr.getValueAsDouble();
-        if (!(std::abs(m) <= llvm::numbers::pi / 2.0)) return mlir::failure();
-
-        mlir::Location loc = cmp.getLoc();
-        mlir::OperationState state(loc, opname::SinElevation);
-        state.addOperands(elev->getOperands());
-        state.addTypes(elev->getResultTypes());
-        mlir::Value sinEl = rewriter.create(state)->getResult(0);
-
-        mlir::Value sinMask = rewriter.create<mlir::arith::ConstantOp>(
-            loc, rewriter.getFloatAttr(mask.getType(), std::sin(m)));
-
-        rewriter.replaceOpWithNewOp<mlir::arith::CmpFOp>(
-            cmp, cmp.getPredicate(), lhsIsEl ? sinEl : sinMask, lhsIsEl ? sinMask : sinEl);
-
-        if (elev->use_empty()) rewriter.eraseOp(elev);
-        return mlir::success();
-    }
-};
-
-// ===========================================================================
-// Optimization 2: Orbit Position Split (Whitepaper §4.6 & Plan O3)
-// Splits sat_position into orbit_prep(sat) and orbit_eval(prep, epoch)
-// ===========================================================================
-struct OrbitPositionSplit : public mlir::RewritePattern {
-    OrbitPositionSplit(mlir::MLIRContext* context)
-        : RewritePattern(MatchAnyOpTypeTag(), /*benefit=*/1, context) {}
-
-    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
-                                        mlir::PatternRewriter& rewriter) const override {
-        if (op->getName().getStringRef() != opname::SatPosition)
-            return mlir::failure();
-        if (op->getNumOperands() != 2 || op->getNumResults() != 1)
-            return mlir::failure();
-
-        mlir::Location loc = op->getLoc();
-        mlir::Value sat = op->getOperand(0);
-        mlir::Value epoch = op->getOperand(1);
-
-        // 1. Create vyoma.orbit_prep(%sat)
-        mlir::Type prepTy = mlir::OpaqueType::get(
-            rewriter.getStringAttr("vyoma"), "orbit_prep");
-        mlir::OperationState prepState(loc, opname::OrbitPrep);
-        prepState.addOperands({sat});
-        prepState.addTypes({prepTy});
-        mlir::Value prep = rewriter.create(prepState)->getResult(0);
-
-        // 2. Create vyoma.orbit_eval(%prep, %epoch)
-        mlir::OperationState evalState(loc, opname::OrbitEval);
-        evalState.addOperands({prep, epoch});
-        evalState.addTypes(op->getResultTypes());
-        mlir::Value pos = rewriter.create(evalState)->getResult(0);
-
-        rewriter.replaceOp(op, pos);
-        return mlir::success();
-    }
-};
-
-// ===========================================================================
-// Optimization 3: Sweep Invariant Hoisting (Whitepaper §4.1, §4.2 & Plan O1)
-// Hoists pure loop-invariant domain computations out of vyoma.sweep regions.
-// ===========================================================================
-struct SweepInvariantHoisting : public mlir::RewritePattern {
-    SweepInvariantHoisting(mlir::MLIRContext* context)
-        : RewritePattern(MatchAnyOpTypeTag(), /*benefit=*/1, context) {}
-
-    mlir::LogicalResult matchAndRewrite(mlir::Operation* op,
-                                        mlir::PatternRewriter& rewriter) const override {
-        if (op->getName().getStringRef() != opname::Sweep)
-            return mlir::failure();
-        if (op->getNumRegions() != 1 || op->getRegion(0).empty())
-            return mlir::failure();
-
-        mlir::Block& body = op->getRegion(0).front();
-        bool changed = false;
-
-        for (auto it = body.begin(); it != body.end();) {
-            mlir::Operation& innerOp = *it++;
-            if (innerOp.getName().getStringRef() == opname::Yield)
-                continue;
-
-            llvm::StringRef name = innerOp.getName().getStringRef();
-            bool isPureDomainOp = (name == opname::OrbitPrep ||
-                                   name == opname::StationPosition ||
-                                   name == opname::ConstString ||
-                                   name == opname::Symbol ||
-                                   name == opname::FrameMatrix);
-
-            if (!isPureDomainOp && !mlir::isMemoryEffectFree(&innerOp))
-                continue;
-
-            bool allOperandsOutside = true;
-            for (mlir::Value operand : innerOp.getOperands()) {
-                if (!op->isProperAncestor(operand.getParentRegion()->getParentOp())) {
-                    continue;
-                }
-                allOperandsOutside = false;
-                break;
-            }
-
-            if (allOperandsOutside) {
-                rewriter.moveOpBefore(&innerOp, op);
-                changed = true;
-            }
-        }
-
-        return changed ? mlir::success() : mlir::failure();
-    }
-};
-
 }  // namespace
 
 void prepareContext(mlir::MLIRContext& ctx) {
@@ -1184,15 +1211,21 @@ mlir::OwningOpRef<mlir::ModuleOp> generate(mlir::MLIRContext& ctx, ProgramNode* 
 }
 
 void registerDomainOptimizations(mlir::RewritePatternSet& patterns) {
-    patterns.add<ElevationStrengthReduction>(patterns.getContext());
-    patterns.add<OrbitPositionSplit>(patterns.getContext());
-    patterns.add<SweepInvariantHoisting>(patterns.getContext());
+    // Canonical O1-O4 pattern populator bindings
+    vyoma::opt::populateOrbitPositionSplitPatterns(patterns);
+    vyoma::opt::populateSweepSchedulePatterns(patterns);
+    vyoma::opt::populateElevationStrengthReductionPatterns(patterns);
+    vyoma::opt::populatePerAxisTabulationPatterns(patterns);
 }
 
 mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module) {
-    mlir::RewritePatternSet patterns(module.getContext());
-    registerDomainOptimizations(patterns);
-    return mlir::applyPatternsGreedily(module, std::move(patterns));
+    mlir::PassManager pm(module.getContext());
+    vyoma::opt::PipelineOptions options;
+    options.enableDomainOpts = true;
+    options.enableStandardOpts = true;
+    options.optLevel = 2;
+    vyoma::opt::buildVyomaOptimizationPipeline(pm, options);
+    return pm.run(module);
 }
 
 }  // namespace mlirgen
