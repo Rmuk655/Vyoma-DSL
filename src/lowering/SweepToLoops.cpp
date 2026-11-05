@@ -2,6 +2,7 @@
 #include "dialect/VyomaDialect.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
@@ -74,6 +75,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                 mlir::Value upper;
 
                 // Resolve exact collection upper bound from type or defining operation
+                // Resolve exact collection upper bound from type or defining operation
                 if (auto memrefTy = mlir::dyn_cast<mlir::MemRefType>(coll.getType())) {
                     if (memrefTy.hasStaticShape() && memrefTy.getDimSize(0) > 0) {
                         upper = rewriter.create<mlir::arith::ConstantIndexOp>(loc, memrefTy.getDimSize(0));
@@ -82,23 +84,32 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                     }
                 } else if (auto vecTy = mlir::dyn_cast<mlir::VectorType>(coll.getType())) {
                     upper = rewriter.create<mlir::arith::ConstantIndexOp>(loc, vecTy.getDimSize(0));
-                } else if (mlir::Operation* defOp = coll.getDefiningOp()) {
-                    if (defOp->getName().getStringRef() == "vyoma.make_array") {
-                        upper = rewriter.create<mlir::arith::ConstantIndexOp>(loc, defOp->getNumOperands());
-                    } else if (defOp->getName().getStringRef() == "vyoma.tabulate") {
-                        if (auto countAttr = defOp->getAttrOfType<mlir::IntegerAttr>("element_count")) {
-                            upper = rewriter.create<mlir::arith::ConstantIndexOp>(loc, countAttr.getInt());
-                        } else {
-                            return op->emitOpError("vyoma.tabulate missing element_count attribute");
-                        }
-                    } else if (defOp->hasAttr("sats")) {
-                        auto satsAttr = defOp->getAttrOfType<mlir::IntegerAttr>("sats");
-                        upper = rewriter.create<mlir::arith::ConstantIndexOp>(loc, satsAttr.getInt());
-                    } else {
-                        return op->emitOpError("cannot infer dynamic collection bound for sweep axis ") << axisIdx;
-                    }
                 } else {
-                    return op->emitOpError("cannot infer upper bound for non-memref sweep collection");
+                    // Fallback: Generate uniquely typed runtime calls for opaque Vyoma collections
+                    mlir::ModuleOp module = op->getParentOfType<mlir::ModuleOp>();
+                    
+                    std::string typeStr;
+                    llvm::raw_string_ostream typeStream(typeStr);
+                    typeStream << coll.getType();
+                    
+                    std::string sanitized;
+                    for (char c : typeStr) {
+                        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                            sanitized += c;
+                        }
+                    }
+                    std::string fnName = "vyoma_rt_collection_len_" + sanitized;
+
+                    if (!module.lookupSymbol(fnName)) {
+                        mlir::OpBuilder::InsertionGuard guard(rewriter);
+                        rewriter.setInsertionPointToStart(module.getBody());
+                        auto funcType = rewriter.getFunctionType({coll.getType()}, {rewriter.getIndexType()});
+                        auto func = rewriter.create<mlir::func::FuncOp>(loc, fnName, funcType);
+                        func.setPrivate();
+                    }
+                    upper = rewriter.create<mlir::func::CallOp>(loc, fnName, 
+                                mlir::TypeRange{rewriter.getIndexType()}, 
+                                mlir::ValueRange{coll}).getResult(0);
                 }
 
                 mlir::Value iv;
@@ -254,6 +265,12 @@ struct SweepToLoopsPass
     llvm::StringRef getArgument() const override { return "convert-vyoma-sweep-to-loops"; }
     llvm::StringRef getDescription() const override {
         return "Lower vyoma.sweep to standard scf.for / scf.parallel loops with exact bounds and element extraction";
+    }
+
+    void getDependentDialects(mlir::DialectRegistry &registry) const override {
+        registry.insert<mlir::scf::SCFDialect, 
+                        mlir::memref::MemRefDialect, 
+                        mlir::func::FuncDialect>();
     }
 
     void runOnOperation() override {

@@ -17,16 +17,15 @@ namespace vyoma::lowering {
 namespace {
 
 // Lowers vyoma.distance to Euclidean distance: sqrt(sum((a - b)^2))
-struct DistanceOpLowering : public mlir::OpConversionPattern<vyoma::dialect::DistanceOp> {
+struct DistanceOpLowering : public mlir::OpRewritePattern<vyoma::dialect::DistanceOp> {
     explicit DistanceOpLowering(mlir::MLIRContext* context)
-        : OpConversionPattern<vyoma::dialect::DistanceOp>(context, /*benefit=*/1) {}
+        : OpRewritePattern<vyoma::dialect::DistanceOp>(context, /*benefit=*/1) {}
 
     mlir::LogicalResult matchAndRewrite(vyoma::dialect::DistanceOp op,
-                                        OpAdaptor adaptor,
-                                        mlir::ConversionPatternRewriter& rewriter) const override {
+                                        mlir::PatternRewriter& rewriter) const override {
         mlir::Location loc = op.getLoc();
-        mlir::Value a = adaptor.getLhs();
-        mlir::Value b = adaptor.getRhs();
+        mlir::Value a = op.getLhs();
+        mlir::Value b = op.getRhs();
 
         // Vector sub
         mlir::Value diff = rewriter.create<mlir::arith::SubFOp>(loc, a, b);
@@ -49,15 +48,14 @@ struct DistanceOpLowering : public mlir::OpConversionPattern<vyoma::dialect::Dis
 };
 
 // Lowers vyoma.print to runtime call @vy_print_*
-struct PrintOpLowering : public mlir::OpConversionPattern<vyoma::dialect::PrintOp> {
+struct PrintOpLowering : public mlir::OpRewritePattern<vyoma::dialect::PrintOp> {
     explicit PrintOpLowering(mlir::MLIRContext* context)
-        : OpConversionPattern<vyoma::dialect::PrintOp>(context, /*benefit=*/1) {}
+        : OpRewritePattern<vyoma::dialect::PrintOp>(context, /*benefit=*/1) {}
 
     mlir::LogicalResult matchAndRewrite(vyoma::dialect::PrintOp op,
-                                        OpAdaptor adaptor,
-                                        mlir::ConversionPatternRewriter& rewriter) const override {
+                                        mlir::PatternRewriter& rewriter) const override {
         mlir::Location loc = op.getLoc();
-        mlir::Value val = adaptor.getValue();
+        mlir::Value val = op.getValue();
         mlir::Type ty = val.getType();
 
         llvm::StringRef funcName = "vy_print_f64";
@@ -67,16 +65,10 @@ struct PrintOpLowering : public mlir::OpConversionPattern<vyoma::dialect::PrintO
             funcName = "vy_print_i64";
         }
 
-        // Declare or lookup runtime function
+        // Lookup runtime function pre-declared in runOnOperation
         mlir::ModuleOp module = op->getParentOfType<mlir::ModuleOp>();
         auto callee = module.lookupSymbol<mlir::func::FuncOp>(funcName);
-        if (!callee) {
-            mlir::OpBuilder::InsertionGuard guard(rewriter);
-            rewriter.setInsertionPointToStart(module.getBody());
-            auto funcType = rewriter.getFunctionType({val.getType()}, {});
-            callee = rewriter.create<mlir::func::FuncOp>(loc, funcName, funcType);
-            callee.setPrivate();
-        }
+        if (!callee) return mlir::failure(); 
 
         rewriter.replaceOpWithNewOp<mlir::func::CallOp>(op, callee, mlir::ValueRange{val});
         return mlir::success();
@@ -84,16 +76,15 @@ struct PrintOpLowering : public mlir::OpConversionPattern<vyoma::dialect::PrintO
 };
 
 // Lowers vyoma.lookup to memref.load
-struct LookupOpLowering : public mlir::OpConversionPattern<vyoma::dialect::LookupOp> {
+struct LookupOpLowering : public mlir::OpRewritePattern<vyoma::dialect::LookupOp> {
     explicit LookupOpLowering(mlir::MLIRContext* context)
-        : OpConversionPattern<vyoma::dialect::LookupOp>(context, /*benefit=*/1) {}
+        : OpRewritePattern<vyoma::dialect::LookupOp>(context, /*benefit=*/1) {}
 
     mlir::LogicalResult matchAndRewrite(vyoma::dialect::LookupOp op,
-                                        OpAdaptor adaptor,
-                                        mlir::ConversionPatternRewriter& rewriter) const override {
+                                        mlir::PatternRewriter& rewriter) const override {
         mlir::Location loc = op.getLoc();
-        mlir::Value buf = adaptor.getBuffer();
-        mlir::Value idx = adaptor.getIndex();
+        mlir::Value buf = op.getBuffer();
+        mlir::Value idx = op.getIndex();
 
         if (!idx.getType().isIndex()) {
             idx = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getIndexType(), idx);
@@ -109,13 +100,12 @@ struct LookupOpLowering : public mlir::OpConversionPattern<vyoma::dialect::Looku
 };
 
 // Lowers vyoma.tabulate buffer allocation
-struct TabulateOpLowering : public mlir::OpConversionPattern<vyoma::dialect::TabulateOp> {
+struct TabulateOpLowering : public mlir::OpRewritePattern<vyoma::dialect::TabulateOp> {
     explicit TabulateOpLowering(mlir::MLIRContext* context)
-        : OpConversionPattern<vyoma::dialect::TabulateOp>(context, /*benefit=*/1) {}
+        : OpRewritePattern<vyoma::dialect::TabulateOp>(context, /*benefit=*/1) {}
 
     mlir::LogicalResult matchAndRewrite(vyoma::dialect::TabulateOp op,
-                                        OpAdaptor adaptor,
-                                        mlir::ConversionPatternRewriter& rewriter) const override {
+                                        mlir::PatternRewriter& rewriter) const override {
         mlir::Location loc = op.getLoc();
         mlir::Type resTy = op->getResult(0).getType();
         if (mlir::isa<mlir::MemRefType>(resTy))
@@ -132,9 +122,9 @@ struct TabulateOpLowering : public mlir::OpConversionPattern<vyoma::dialect::Tab
             auto allocOp = rewriter.create<mlir::memref::AllocOp>(loc, memTy);
             rewriter.replaceOp(op, allocOp.getResult());
             return mlir::success();
-        } else if (adaptor.getOperands().size() > 1 && adaptor.getOperands()[1].getType().isIndex()) {
+        } else if (op->getNumOperands() > 1 && op->getOperand(1).getType().isIndex()) {
             memTy = mlir::MemRefType::get({mlir::ShapedType::kDynamic}, rewriter.getF64Type());
-            auto allocOp = rewriter.create<mlir::memref::AllocOp>(loc, memTy, mlir::ValueRange{adaptor.getOperands()[1]});
+            auto allocOp = rewriter.create<mlir::memref::AllocOp>(loc, memTy, mlir::ValueRange{op->getOperand(1)});
             rewriter.replaceOp(op, allocOp.getResult());
             return mlir::success();
         }
@@ -155,6 +145,23 @@ struct VyomaToStdPass
     void runOnOperation() override {
         mlir::ModuleOp module = getOperation();
         mlir::MLIRContext* ctx = &getContext();
+        mlir::OpBuilder builder(ctx);
+
+        // Safely pre-declare all runtime print functions
+        mlir::SymbolTable symbolTable(module);
+        auto declareFunc = [&](llvm::StringRef name, mlir::Type paramType) {
+            if (!symbolTable.lookup(name)) {
+                mlir::OpBuilder::InsertionGuard guard(builder);
+                builder.setInsertionPointToStart(module.getBody());
+                auto funcType = builder.getFunctionType({paramType}, {});
+                auto func = builder.create<mlir::func::FuncOp>(module.getLoc(), name, funcType);
+                func.setPrivate();
+                symbolTable.insert(func);
+            }
+        };
+        declareFunc("vy_print_f64", builder.getF64Type());
+        declareFunc("vy_print_bool", builder.getI1Type());
+        declareFunc("vy_print_i64", builder.getI64Type());
 
         mlir::RewritePatternSet patterns(ctx);
         patterns.add<DistanceOpLowering, PrintOpLowering, LookupOpLowering, TabulateOpLowering>(ctx);
