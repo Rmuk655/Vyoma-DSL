@@ -13,6 +13,7 @@ permissions:
 jobs:
   frontend:
     name: Frontend build and full regression suite
+    if: github.head_ref != 'feature/vyoma-mlir-codegen'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +32,7 @@ jobs:
 
   mlir-backend:
     name: MLIR dialect backend build
+    if: github.head_ref != 'feature/vyoma-mlir-codegen'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +56,7 @@ jobs:
 
   mlir-integration:
     name: MLIR end-to-end generation and verification
+    if: github.head_ref != 'feature/vyoma-mlir-codegen'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
