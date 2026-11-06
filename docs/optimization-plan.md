@@ -181,15 +181,8 @@ vyoma-opt in.mlir
   # --- lowering ---
   --convert-vyoma-sweep-to-loops     # sweep -> scf loops (fails today, to do)
   --convert-vyoma-to-std             # remaining domain ops -> arith/math/vector/memref/func (dialect conversion)
-  # The standard MLIR conversions below are not registered in vyoma-opt yet (to do, with the LLVM-dialect step):
-  --convert-scf-to-cf
-  --convert-vector-to-llvm
-  --convert-math-to-llvm --convert-math-to-libm   # sin, cos, atan2, asin, sqrt
-  --convert-arith-to-llvm
-  --finalize-memref-to-llvm
-  --convert-cf-to-llvm
-  --convert-func-to-llvm
-  --reconcile-unrealized-casts
+  --convert-standard-to-llvm        # SCF -> CF, then standard dialects -> LLVM dialect
+  # Runs vector, math-to-LLVM/libm, arith, memref, CF, func and cast-reconciliation conversions.
 > out.llvm.mlir
 mlir-translate --mlir-to-llvmir out.llvm.mlir > out.ll
 clang -O2 out.ll runtime/vyoma_rt.c -lm [-fopenmp] -o prog

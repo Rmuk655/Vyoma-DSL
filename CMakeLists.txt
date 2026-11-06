@@ -29,6 +29,9 @@ if(VYOMA_BUILD_BACKEND)
     include(AddLLVM)
     include(TableGen)
     include(AddMLIR)
+    if(TARGET MLIR)
+        set(MLIR_LINK_MLIR_DYLIB ON)
+    endif()
     # Make LLVM/MLIR TableGen includes (e.g. mlir/IR/OpBase.td) visible.
     include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
     message(STATUS "Using MLIRConfig.cmake in: ${MLIR_DIR}")
@@ -46,7 +49,7 @@ if(VYOMA_BUILD_BACKEND)
         ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
-    target_link_libraries(vyoma_dialect PUBLIC MLIRIR)
+    mlir_target_link_libraries(vyoma_dialect PUBLIC MLIRIR)
 
     # Optimization passes (O1-O8)
     add_library(vyoma_passes STATIC
@@ -66,8 +69,8 @@ if(VYOMA_BUILD_BACKEND)
         ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
-    target_link_libraries(vyoma_passes PUBLIC
-        vyoma_dialect
+    target_link_libraries(vyoma_passes PUBLIC vyoma_dialect)
+    mlir_target_link_libraries(vyoma_passes PUBLIC
         MLIRArithDialect
         MLIRSCFDialect
         MLIRMemRefDialect
@@ -79,6 +82,7 @@ if(VYOMA_BUILD_BACKEND)
     # Backend lowering
     add_library(vyoma_lowering STATIC
         src/lowering/TypeConverter.cpp
+        src/lowering/ConvertStandardToLLVM.cpp
         src/lowering/kernels.cpp
         src/lowering/SweepToLoops.cpp
         src/lowering/VyomaToStd.cpp
@@ -89,13 +93,25 @@ if(VYOMA_BUILD_BACKEND)
         ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
-    target_link_libraries(vyoma_lowering PUBLIC
-        vyoma_dialect
+    target_link_libraries(vyoma_lowering PUBLIC vyoma_dialect)
+    mlir_target_link_libraries(vyoma_lowering PUBLIC
         MLIRArithDialect
+        MLIRArithToLLVM
+        MLIRControlFlowDialect
+        MLIRControlFlowToLLVM
+        MLIRFuncToLLVM
         MLIRFuncDialect
+        MLIRLLVMDialect
+        MLIRMathToLLVM
+        MLIRMathToLibm
         MLIRMathDialect
+        MLIRMemRefToLLVM
         MLIRMemRefDialect
+        MLIRPass
+        MLIRReconcileUnrealizedCasts
+        MLIRSCFToControlFlow
         MLIRSCFDialect
+        MLIRVectorToLLVM
         MLIRVectorDialect
         MLIRTransforms
     )
@@ -115,6 +131,8 @@ if(VYOMA_BUILD_BACKEND)
         vyoma_lowering
         vyoma_dialect
         MLIRMlirOptMain
+    )
+    mlir_target_link_libraries(vyoma-opt PRIVATE
         MLIRArithDialect
         MLIRFuncDialect
         MLIRMathDialect
@@ -162,6 +180,8 @@ if(VYOMA_BUILD_BACKEND)
         vyoma_passes
         vyoma_lowering
         vyoma_dialect
+    )
+    mlir_target_link_libraries(vyoma PRIVATE
         MLIRArithDialect
         MLIRFuncDialect
         MLIRMathDialect

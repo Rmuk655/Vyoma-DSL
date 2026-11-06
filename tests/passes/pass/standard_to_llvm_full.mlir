@@ -1,0 +1,30 @@
+module {
+  func.func private @external(%value: f64) -> f64
+
+  func.func @main(%lhs: f64, %rhs: f64, %condition: i1, %vector: vector<3xf64>) -> f64 {
+    %sum = arith.addf %lhs, %rhs : f64
+    %root = math.sqrt %sum : f64
+    %sine = math.sin %sum : f64
+    %cosine = math.cos %sum : f64
+    %angle = math.atan2 %sine, %cosine : f64
+    %arcsine = math.asin %sine : f64
+    %math_result = arith.addf %root, %angle : f64
+    %math_result_with_asin = arith.addf %math_result, %arcsine : f64
+
+    %index = arith.constant 1 : index
+    %component = vector.extractelement %vector[%index : index] : vector<3xf64>
+
+    %buffer = memref.alloca() : memref<1xf64>
+    %zero = arith.constant 0 : index
+    memref.store %component, %buffer[%zero] : memref<1xf64>
+    %loaded = memref.load %buffer[%zero] : memref<1xf64>
+    %called = func.call @external(%loaded) : (f64) -> f64
+
+    %result = scf.if %condition -> (f64) {
+      scf.yield %called : f64
+    } else {
+      scf.yield %math_result_with_asin : f64
+    }
+    return %result : f64
+  }
+}

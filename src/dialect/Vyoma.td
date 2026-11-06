@@ -109,14 +109,13 @@ def Vyoma_StationUpVectorOp : Vyoma_Op<"station_up_vector", [Pure]> {
   let results = (outs AnyType:$up_vector);
 }
 
-// Elevation: position + station + epoch
+// Elevation: position + station
 def Vyoma_ElevationOp : Vyoma_Op<"elevation", [Pure]> {
   let summary = "compute elevation above a ground asset";
 
   let arguments = (ins
     AnyType:$position,
-    AnyType:$station,
-    Optional<AnyType>:$epoch
+    AnyType:$station
   );
 
   let results = (outs AnyType:$elevation);

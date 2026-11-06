@@ -893,48 +893,86 @@ public:
         llvm::SmallVector<mlir::Type, 1> results;
         if (!resultTypes(node->semantic_type, l, results)) return;
 
-        // 1. Static GroundStation/Target position() (0 arguments) -> vyoma.station_position
-        if (node->method_name == "position" && args.empty()) {
-            if (results.size() != 1) return;
-            returnValue = emit1(opname::StationPosition, l, results[0], {obj});
-            return;
+        const semantic::Type* receiverType = node->object->semantic_type;
+
+        // 1. Satellite.position(Epoch) and GroundStation/Target.position() map to their corresponding position operations.
+        if (node->method_name == "position") {
+            if (!receiverType || results.size() != 1) return;
+
+            if (receiverType->kind == K::Satellite && args.size() == 1) {
+                mlir::Value t = coerce(l, args[0], builder.getF64Type());
+                if (!t) return;
+                returnValue = emit1(opname::SatPosition, l, results[0], {obj, t});
+                return;
+            }
+
+            if ((receiverType->kind == K::GroundStation ||
+                 receiverType->kind == K::Target ||
+                 receiverType->kind == K::GroundAsset) &&
+                args.empty()) {
+                returnValue = emit1(opname::StationPosition, l, results[0], {obj});
+                return;
+            }
         }
 
-        // 2. Satellite.position(Epoch) -> vyoma.sat_position
-        if (node->method_name == "position" && args.size() == 1) {
-            mlir::Value t = coerce(l, args[0], builder.getF64Type());
-            if (!t || results.size() != 1) return;
-            returnValue = emit1(opname::SatPosition, l, results[0], {obj, t});
-            return;
-        }
-
-        // 3. Coordinate Transformation: pos.in_frame(Frame::ECEF, epoch) -> frame_matrix + rotate
+        // 2. ECI-to-ECEF conversion: emit frame_matrix(epoch) and rotate.
         if (node->method_name == "in_frame" && results.size() == 1) {
-            mlir::Value epochVal;
-            if (args.size() >= 2) {
-                epochVal = coerce(l, args.back(), builder.getF64Type());
-            }
-            if (epochVal) {
-                mlir::Type matTy = opaque("matrix");
-                mlir::Value mat = emit1(opname::FrameMatrix, l, matTy, {epochVal});
-                returnValue = emit1(opname::Rotate, l, results[0], {mat, obj});
+            const semantic::Type* resultType = node->semantic_type;
+            if (!receiverType || receiverType->kind != K::SpatialVector ||
+                !resultType || resultType->kind != K::SpatialVector) {
+                fail(l) << "in_frame() requires spatial-vector types";
                 return;
             }
+
+            if (receiverType->frame == resultType->frame) {
+                returnValue = obj;
+                return;
+            }
+
+            if (receiverType->frame != semantic::FrameKind::ECI ||
+                resultType->frame != semantic::FrameKind::ECEF) {
+                fail(l) << "MLIR generation currently supports only ECI-to-ECEF "
+                           "in_frame() conversions";
+                return;
+            }
+
+            mlir::Value epoch;
+            for (size_t i = 0; i < node->args.size() && i < args.size(); ++i) {
+                const auto* argType =
+                    node->args[i]->value ? node->args[i]->value->semantic_type : nullptr;
+                if (argType && argType->kind == K::Epoch) {
+                    epoch = coerce(l, args[i], builder.getF64Type());
+                    break;
+                }
+            }
+
+            if (!epoch) {
+                fail(l) << "ECI-to-ECEF in_frame() conversion requires an Epoch argument";
+                return;
+            }
+
+            mlir::Type matTy = opaque("matrix");
+            mlir::Value mat = emit1(opname::FrameMatrix, l, matTy, {epoch});
+            returnValue = emit1(opname::Rotate, l, results[0], {mat, obj});
+            return;
         }
 
-        // 4. Elevation: 1 argument (sat_ecef, station) or 2 arguments (sat_pos, station, epoch)
+        // 3. Elevation uses the ECEF position and station; its source Epoch argument is not needed by vyoma.elevation.
         if (node->method_name == "elevation") {
-            if (results.size() != 1) return;
-            if (args.size() == 1) {
-                returnValue = emit1(opname::Elevation, l, results[0], {obj, args[0]});
-                return;
-            }
-            if (args.size() == 2) {
-                mlir::Value epoch = coerce(l, args[1], builder.getF64Type());
-                if (!epoch) return;
-                returnValue = emit1(opname::Elevation, l, results[0], {obj, args[0], epoch});
-                return;
-            }
+            if (args.size() != 2 || results.size() != 1) return;
+            returnValue = emit1(opname::Elevation, l, results[0], {obj, args[0]});
+            return;
+        }
+
+        // 4. Line of sight uses the position, station, and source Epoch.
+        if ((node->method_name == "has_line_of_sight" ||
+             node->method_name == "has_los") &&
+            args.size() == 2) {
+            mlir::Value epoch = coerce(l, args[1], builder.getF64Type());
+            if (!epoch) return;
+            returnValue =
+                emit1(opname::HasLos, l, builder.getI1Type(), {obj, args[0], epoch});
+            return;
         }
 
         // 5. SpatialVector distance
@@ -977,19 +1015,6 @@ public:
             returnValue = emit1(opname::Call, l, obj.getType(), {obj, args[0]},
                                 {builder.getNamedAttr("callee", builder.getStringAttr("vec_cross")),
                                  builder.getNamedAttr("arg_names", emptyNames)});
-            return;
-        }
-
-        // 10. has_line_of_sight
-        if ((node->method_name == "has_line_of_sight" || node->method_name == "has_los") &&
-            (args.size() == 1 || args.size() == 2)) {
-            if (args.size() == 1) {
-                returnValue = emit1(opname::HasLos, l, builder.getI1Type(), {obj, args[0]});
-            } else {
-                mlir::Value epoch = coerce(l, args[1], builder.getF64Type());
-                if (!epoch) return;
-                returnValue = emit1(opname::HasLos, l, builder.getI1Type(), {obj, args[0], epoch});
-            }
             return;
         }
 

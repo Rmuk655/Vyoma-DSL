@@ -1,0 +1,6 @@
+# The S8 conversion turns the function and arithmetic into LLVM dialect ops.
++llvm.func @main
++llvm.add
++llvm.return
+-func\.func
+-arith\.

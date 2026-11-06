@@ -36,7 +36,7 @@ module {
       %17 = "vyoma.symbol"() <{name = "Frame::ECEF"}> : () -> !vyoma.frame
       %18 = "vyoma.frame_matrix"(%arg2) : (f64) -> !vyoma.matrix
       %19 = "vyoma.rotate"(%18, %16) : (!vyoma.matrix, !vyoma.vector<eci>) -> !vyoma.vector<ecef>
-      %20 = "vyoma.elevation"(%19, %arg1, %arg2) : (!vyoma.vector<ecef>, !vyoma.ground_asset, f64) -> f64
+      %20 = "vyoma.elevation"(%19, %arg1) : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
       memref.store %20, %alloca[] : memref<f64>
       %21 = memref.load %alloca[] : memref<f64>
       %22 = "vyoma.get_field"(%arg1) <{field = "min_elevation"}> : (!vyoma.ground_asset) -> f64

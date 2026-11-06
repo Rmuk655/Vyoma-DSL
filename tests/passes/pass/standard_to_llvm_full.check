@@ -1,0 +1,22 @@
+# Stage 1 standard-dialect output must be fully converted to LLVM dialect.
++llvm.func @main
++llvm.fadd
++llvm.intr.sqrt
++llvm.intr.sin
++llvm.intr.cos
++llvm.intr.atan2
++llvm.intr.asin
++llvm.extractelement
++llvm.alloca
++llvm.store
++llvm.load
++llvm.call @external
++llvm.cond_br
++llvm.return
+-func\.func
+-arith\.
+-math\.
+-vector\.
+-memref\.
+-scf\.
+-cf\.

@@ -1,0 +1,85 @@
+#include "ConvertStandardToLLVM.h"
+
+#include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
+#include "mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h"
+#include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"
+#include "mlir/Conversion/MathToLLVM/MathToLLVM.h"
+#include "mlir/Conversion/MathToLibm/MathToLibm.h"
+#include "mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"
+#include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
+#include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
+#include "mlir/Conversion/VectorToLLVM/ConvertVectorToLLVMPass.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Pass/Pass.h"
+#include "mlir/Pass/PassManager.h"
+
+namespace vyoma::lowering {
+
+namespace {
+
+struct ConvertStandardToLLVMPass
+    : public mlir::PassWrapper<ConvertStandardToLLVMPass,
+                               mlir::OperationPass<mlir::ModuleOp>> {
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ConvertStandardToLLVMPass)
+
+    llvm::StringRef getArgument() const override {
+        return "convert-standard-to-llvm";
+    }
+
+    llvm::StringRef getDescription() const override {
+        return "Lower standard MLIR dialect operations to the LLVM dialect";
+    }
+
+    void getDependentDialects(mlir::DialectRegistry& registry) const override {
+        registry.insert<mlir::cf::ControlFlowDialect,
+                        mlir::func::FuncDialect,
+                        mlir::LLVM::LLVMDialect>();
+    }
+
+    void runOnOperation() override {
+        mlir::OpPassManager pipeline(mlir::ModuleOp::getOperationName());
+
+        pipeline.addPass(mlir::createSCFToControlFlowPass());
+        pipeline.addPass(mlir::createConvertVectorToLLVMPass());
+        pipeline.addPass(mlir::createConvertMathToLLVMPass());
+        pipeline.addPass(mlir::createConvertMathToLibmPass());
+        pipeline.addPass(mlir::createArithToLLVMConversionPass());
+        pipeline.addPass(mlir::createFinalizeMemRefToLLVMConversionPass());
+
+        pipeline.addPass(mlir::createConvertControlFlowToLLVMPass());
+        pipeline.addPass(mlir::createConvertFuncToLLVMPass());
+        pipeline.addPass(mlir::createReconcileUnrealizedCastsPass());
+
+        if (mlir::failed(runPipeline(pipeline, getOperation()))) {
+            signalPassFailure();
+            return;
+        }
+
+        bool hasUnloweredOperation = false;
+        getOperation()->walk([&](mlir::Operation* op) {
+            llvm::StringRef dialect = op->getName().getDialectNamespace();
+            llvm::StringRef name = op->getName().getStringRef();
+
+            if (name == "builtin.unrealized_conversion_cast" ||
+                (dialect != "builtin" && dialect != "llvm")) {
+                op->emitError("S8 conversion left an operation outside the LLVM dialect: ")
+                    << name;
+                hasUnloweredOperation = true;
+            }
+        });
+
+        if (hasUnloweredOperation)
+            signalPassFailure();
+    }
+};
+
+} // namespace
+
+std::unique_ptr<mlir::Pass> createConvertStandardToLLVMPass() {
+    return std::make_unique<ConvertStandardToLLVMPass>();
+}
+
+} // namespace vyoma::lowering

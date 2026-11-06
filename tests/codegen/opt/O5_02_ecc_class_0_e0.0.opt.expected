@@ -41,7 +41,7 @@ module {
       %23 = "vyoma.orbit_eval"(%22, %arg2) <{solver_mode = "unrolled_fixed8"}> {schedule_level = 2 : i64} : (!vyoma.orbit_prep, f64) -> !vyoma.vector<eci>
       %24 = "vyoma.lookup"(%21, %arg2) <{bounds_check}> : (!vyoma.tabulation_buffer, f64) -> !vyoma.matrix
       %25 = "vyoma.rotate"(%24, %23) {schedule_level = 2 : i64} : (!vyoma.matrix, !vyoma.vector<eci>) -> !vyoma.vector<ecef>
-      %26 = "vyoma.elevation"(%25, %arg1, %arg2) {schedule_level = 2 : i64} : (!vyoma.vector<ecef>, !vyoma.ground_asset, f64) -> f64
+      %26 = "vyoma.elevation"(%25, %arg1) {schedule_level = 2 : i64} : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
       memref.store %26, %alloca[] {schedule_level = 2 : i64} : memref<f64>
       %27 = memref.load %alloca[] {schedule_level = 2 : i64} : memref<f64>
       "vyoma.print"(%27) <{type_name = "val"}> {schedule_level = 2 : i64} : (f64) -> ()

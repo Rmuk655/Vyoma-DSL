@@ -1,0 +1,3 @@
+# O4 replaces the elevation threshold comparison with squared-distance geometry.
++vyoma.station_up_vector
+-vyoma.elevation
