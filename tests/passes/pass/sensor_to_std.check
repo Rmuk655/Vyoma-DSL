@@ -1,0 +1,5 @@
++memref.alloca\(\).*memref<8xf64>
++vector<2xf64>
+-vyoma.construct
+-vyoma.symbol
+-vyoma.get_field

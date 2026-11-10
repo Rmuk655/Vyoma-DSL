@@ -1,0 +1,7 @@
++scf.for
++memref.alloc
++call @vy_load_tle
++call @vy_load_tle_bounded
++call @vy_print_f64
+-vyoma_rt_collection_len_
+-"vyoma\.

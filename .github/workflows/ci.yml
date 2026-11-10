@@ -28,7 +28,7 @@ jobs:
       - name: Make optimized AST test runner executable
         run: chmod +x tests/run_optimized_ast_tests.sh
       - name: Run all regression suites
-        run: cmake --build build --target test --parallel 2
+        run: cmake --build build --target test-frontend --parallel 2
 
   mlir-backend:
     name: MLIR dialect backend build

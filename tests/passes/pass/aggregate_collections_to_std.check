@@ -1,0 +1,11 @@
++memref.alloc.*memref<\?x16xf64>
++memref.alloc.*memref<\?x5xf64>
++memref.load
++memref.store
++scf.for
++.*call @consume_satellite
++.*call @consume_ground_asset
+-vyoma.make_array
+-vyoma.cast
+-vyoma.sweep
+-vyoma.

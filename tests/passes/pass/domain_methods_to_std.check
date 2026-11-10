@@ -1,0 +1,10 @@
++scf.for
++memref.alloc
++.*call @vy_orbit_propagate_count
++.*call @vy_matrix_transpose
++.*call @vy_matrix_multiply
++.*call @vy_matrix_vector_multiply
++.*call @vy_matrix_determinant
++.*call @vy_matrix_inverse
+-vyoma.call
+-!vyoma.

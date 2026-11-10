@@ -38,8 +38,8 @@ OrbitPrepData orbit_prep(const OrbitElements& orb) {
 
 Vec3 orbit_eval(const OrbitPrepData& prep, double t) {
     const double dt = t - prep.t0;
-    double M = std::fmod(prep.M0 + prep.n * dt, 2.0 * M_PI);
-    if (M < 0.0) M += 2.0 * M_PI;
+    double M = std::fmod(prep.M0 + prep.n * dt, 2.0 * PI);
+    if (M < 0.0) M += 2.0 * PI;
 
     double E = M;
 
@@ -127,12 +127,12 @@ StationData station_prep(double lat, double lon, double alt, double min_el) {
 
 void gmst_rotation_matrix(double t_sec, double matrix[9]) {
     // Days since J2000 (t_sec in seconds)
-    const double d = t_sec / 86400.0;
+    const double d = t_sec / SECONDS_PER_DAY;
     // Greenwich Mean Sidereal Time
-    double theta_deg = 280.46061837 + 360.98564736629 * d;
-    theta_deg = std::fmod(theta_deg, 360.0);
-    if (theta_deg < 0.0) theta_deg += 360.0;
-    const double theta_rad = theta_deg * (M_PI / 180.0);
+    double theta_deg = GMST_J2000_DEGREES + GMST_DEGREES_PER_DAY * d;
+    theta_deg = std::fmod(theta_deg, DEGREES_PER_REVOLUTION);
+    if (theta_deg < 0.0) theta_deg += DEGREES_PER_REVOLUTION;
+    const double theta_rad = theta_deg * DEGREES_TO_RADIANS;
 
     const double c = std::cos(theta_rad);
     const double s = std::sin(theta_rad);

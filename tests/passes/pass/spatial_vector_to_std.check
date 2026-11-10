@@ -1,0 +1,4 @@
++vector.from_elements %arg0, %arg1, %arg2 : vector<3xf64>
++.*call @consume_vector
+-vyoma.construct
+-vyoma.

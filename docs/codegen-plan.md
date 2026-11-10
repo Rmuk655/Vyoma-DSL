@@ -100,7 +100,8 @@ All checking has already happened, so the IR does not repeat unit-safety. Quanti
 | `TimeGrid` | `!vyoma.grid` | three f64 (start, end, step), lowered to a `vector<3xf64>`. Iteration count = `floor((end - start)/step) + 1` |
 | `String` | `!vyoma.str` | pointer + length, immutable; only constants and `print` |
 | `SpatialVector<F>` | `!vyoma.vec<F>` | F in `eci, ecef, enu, body`. Lowers to `vector<3xf64>`. Immutable SSA value |
-| `Orbit` | `!vyoma.orbit` | immutable. Always normalised to Keplerian elements + epoch: lowers to `vector<7xf64>` = `[a, e, i, raan, argp, M0, t0]` (`CartesianState(...)` is converted at construction by `vyoma.orbit_from_cartesian`) |
+| `Orbit` | `!vyoma.orbit` | immutable. Always normalised to Keplerian elements + epoch: lowers to `vector<7xf64>` = `[a, e, i, raan, argp, M0, t0]`; `CartesianState(...)` checks constant components during semantic analysis when available and validates dynamic state at runtime, then converts inline to this representation with standard arithmetic, math and vector operations |
+| `Array<Orbit>` | `memref<?x7xf64>` | one seven-field normalised orbit row per propagation sample |
 | `Satellite` | `memref<16xf64>` | mutable aggregate, **copied on assignment** (value semantics; default, record in the evolution log). Column layout in §3.3 |
 | `GroundStation`, `Target` | `memref<5xf64>` | `[lat, lon, alt, min_elevation, label_id]` |
 | `Sensor` | embedded in `Satellite` columns | `Sensor` as a standalone value is `memref<8xf64>` |
@@ -160,6 +161,8 @@ Defaults from `semantic-plan.md` §4.6 are written by the constructor lowering (
 | `vyoma.print_*` | `print_f64`, `print_i64`, `print_bool`, `print_str` | side effect | lowered to runtime calls |
 
 Vector arithmetic (`+`, `-`, `*`, `dot`, `cross`, `magnitude`, `unit`, `distance`) is **not** dialect ops: it is emitted directly as `arith`/`math` on `vector<3xf64>` (`vector.extract` + arithmetic; helper functions generated once per module). This keeps the dialect small, and `canonicalize` + CSE + LICM then optimise vector math for free. `Pure` (`NoMemoryEffect`) on the domain ops is what enables hoisting.
+
+`Orbit.propagate(start, duration, step)` uses inclusive sampling, matching `SweepToLoops`: `floor(duration / step) + 1` rows. Stage 1 allocates the result and emits an `scf.for` that updates mean anomaly and epoch using standard MLIR operations. The runtime validates the orbit and bounds and computes the checked result count. Dynamic matrix methods keep their storage and result allocation in MLIR; `transpose`, both forms of `mult`, `det` and `inverse` call checked runtime kernels because their dimensions are dynamic. The runtime uses partial pivoting for determinant and inverse and aborts on dimension mismatch or singular inverse.
 
 Everything else in the language maps to standard dialects:
 
@@ -226,7 +229,7 @@ The master table for all 7 people across every stage is **`full-plan.md` §5**. 
 | Install and verify the MLIR toolchain, CMake integration (`VYOMA_BUILD_BACKEND`) | `CMakeLists.txt` |
 | `vyoma-opt` tool: registers the dialect + standard dialects, `MlirOptMain`, the named pipeline `--vyoma-pipeline` | `src/mlirtool/vyoma_opt.cpp` |
 | Driver glue: `vyoma file.vy` runs front end, backend passes, `mlir-translate`, `clang`; every stage can be dumped; exit codes; temp files | `src/driver/` |
-| Domain runtime `runtime/vyoma_rt.c` + `.h`: `main`, print functions, string table, ISO-8601 parser, bounds-failure handler, Cartesian-to-Keplerian conversion, `WalkerDelta`/`LoadTLE`/`LoadGroundStations` | `runtime/` |
+| Domain runtime `runtime/vyoma_rt.c` + `.h`: `main`, print functions, string table, ISO-8601 parser, bounds-failure handler, Cartesian-state validation, `WalkerDelta`/`LoadTLE`/`LoadGroundStations` | `runtime/` |
 | `tests/run_codegen_tests.sh` (compile, run, diff stdout) | `tests/` |
 
 ### Dialect: dialect and lowering of domain ops (architect)

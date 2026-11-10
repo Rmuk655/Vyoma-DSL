@@ -76,7 +76,7 @@ Cross-cutting: [S0] build, driver, tests and CI scripts (🟡), [S10] docs, slid
 | **S1 Lexer** | `src/lexer/lexer.l` (253 lines), 20 lexer tests, units, error recovery, overflow check; demo `--dump-tokens` |
 | **S2 Parser** | Validating parser delivered Oct 15 (`41a4864`, 102/102 tests on that date; 196 across six suites on 2026-11-05). Since then the parser builds an AST (Praneeth `c190716`, Nehith, `Xen00n`); the AST parser is merged on `main` and builds the AST; see the current parser and AST tests. Control flow and functions were removed on Oct 18, restored briefly on Oct 23 and removed again on Oct 24 (L20 confirmed) |
 | Driver (lex, parse) | `src/driver/main.cpp`: `--dump-tokens`, `--parse` |
-| Build | `CMakeLists.txt` and fallback `Makefile` for flex/bison; `make test` and CMake `test` target; `Makefile.tests` |
+| Build | `CMakeLists.txt` and fallback `Makefile` for flex/bison; `make test`, CMake `test-frontend` target, CTest runtime tests; `Makefile.tests` |
 | Test infrastructure | `tests/run_lexer_tests.sh`, `run_parser_tests.sh`, `run_vyoma_parser_tests.sh`, `run_ast_tests.sh` (34 goldens), `run_semantic_tests.sh` (40 tests), `run_optimized_ast_tests.sh` (29 tests), expected files |
 | Decision log | `docs/language-evolution.md` (L1 to L22, W1 to W6, I1 to I11; L1/L3/L4/L7 changed Oct 18) |
 | Phase docs | `docs/lexer-plan.md`, `docs/parser-plan.md`, `CHANGELOG.md` (lexer and parser entries, LOC per member), `.mailmap` |

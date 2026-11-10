@@ -16,7 +16,7 @@ holds() { local bad=0 line k a b la lb
       '#'|'') ;;
       +) grep -Eq -- "$line" "$1" || bad=$((bad+1)) ;;
       -) grep -Eq -- "$line" "$1" && bad=$((bad+1)) ;;
-      '<') a=${line%%|*}; b=${line#*|}
+      '<') a=${line%%|*}; b=${line#*|}; b=${b%>}
          la=$(grep -nEm1 -- "$a" "$1" | cut -d: -f1); lb=$(grep -nEm1 -- "$b" "$1" | cut -d: -f1)
          { [ -n "$la" ] && [ -n "$lb" ] && [ "$la" -lt "$lb" ]; } || bad=$((bad+1)) ;;
     esac

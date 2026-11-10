@@ -1,0 +1,6 @@
++scf.for
++scf.if
++call @vy_bounds_check_fail
++memref.load
+-vyoma.index
+-vyoma.print

@@ -1,0 +1,10 @@
++call @vy_walker_delta_dsl
++call @vy_load_tle
++call @vy_load_tle_bounded
++call @vy_load_ground_stations
++call @vy_load_ground_stations_bounded
++memref.alloc
++memref.extract_aligned_pointer_as_index
++memref.subview
+-vyoma.call
+-vyoma.const_string

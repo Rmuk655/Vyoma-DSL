@@ -20,18 +20,40 @@ double vy_epoch_parse(const char* iso8601);
 
 // Error and Bounds check failure
 void vy_bounds_check_fail(int64_t index, int64_t size, int32_t line, int32_t col);
+int64_t vy_orbit_propagate_count(double start, double duration, double step,
+                                 double semi_major_axis, double eccentricity);
+void vy_matrix_dimension_fail(int64_t expected, int64_t actual);
+void vy_matrix_transpose(const double* input, double* output,
+                         int64_t rows, int64_t columns);
+void vy_matrix_multiply(const double* lhs, const double* rhs, double* output,
+                        int64_t lhs_rows, int64_t lhs_columns,
+                        int64_t rhs_rows, int64_t rhs_columns);
+void vy_matrix_vector_multiply(const double* matrix, const double* vector,
+                               double* output, int64_t rows, int64_t columns);
+double vy_matrix_determinant(const double* matrix, int64_t rows, int64_t columns);
+void vy_matrix_inverse(const double* matrix, double* output,
+                       int64_t rows, int64_t columns);
 
 // Orbital propagation and solver utilities
 double vy_kepler_solve(double M, double e);
+int32_t vy_cartesian_state_is_valid(double rx, double ry, double rz,
+                                    double vx, double vy, double vz);
+void vy_cartesian_state_check(double rx, double ry, double rz,
+                              double vx, double vy, double vz);
 
 // Collection loaders and constellation generators
 int64_t vy_walker_delta(int32_t num_sats, int32_t num_planes, int32_t f_phasing,
                         double altitude, double inclination, double* out_buffer);
+int64_t vy_walker_delta_dsl(int64_t num_sats, int64_t num_planes,
+                            double altitude, double inclination, double* out_buffer);
 int64_t vy_walk_delta(int32_t num_sats, int32_t num_planes, int32_t f_phasing,
                       double altitude, double inclination, double* out_buffer);
 
 int64_t vy_load_tle(const char* path, double* out_buffer);
 int64_t vy_load_ground_stations(const char* path, double* out_buffer);
+int64_t vy_load_tle_bounded(const char* path, double* out_buffer, int64_t capacity);
+int64_t vy_load_ground_stations_bounded(const char* path, double* out_buffer,
+                                        int64_t capacity);
 
 #ifdef __cplusplus
 }

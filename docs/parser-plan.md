@@ -253,7 +253,7 @@ Result (2026-10-15, ASan + UBSan + LeakSanitizer, all 102 inputs, `--parse` and 
 
 ## 10. Build integration
 
-`CMakeLists.txt` already calls `BISON_TARGET` when `src/parser/parser.y` exists. The CMake `test` target and `make test` run `run_lexer_tests.sh`, `run_parser_tests.sh` and `run_vyoma_parser_tests.sh`.
+`CMakeLists.txt` already calls `BISON_TARGET` when `src/parser/parser.y` exists. The CMake `test-frontend` target and `make test` run `run_lexer_tests.sh`, `run_parser_tests.sh` and `run_vyoma_parser_tests.sh`.
 `vyoma.tab.cc` / `vyoma.tab.h` go in `build/` (already in `.gitignore`). CMake names them `vyoma.tab.cpp` / `.h`.
 The `Makefile` fallback has the same parser rule. Keep both working, because teammates use both.
 

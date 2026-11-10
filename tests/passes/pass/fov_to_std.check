@@ -1,0 +1,4 @@
++vector.from_elements .* : vector<3xf64>
+-callee = "FOV::Circular"
+-callee = "FOV::Rectangular"
++call @consume_fov

@@ -10,6 +10,18 @@ inline constexpr double MU_EARTH = 3.986004418e14;       // m^3 / s^2
 inline constexpr double WGS84_A = 6378137.0;             // semi-major axis (m)
 inline constexpr double WGS84_F = 1.0 / 298.257223563;   // flattening
 inline constexpr double WGS84_E2 = WGS84_F * (2.0 - WGS84_F); // eccentricity squared
+inline constexpr double PI = 3.14159265358979323846;
+inline constexpr double DEGREES_TO_RADIANS = PI / 180.0;
+inline constexpr double SECONDS_PER_DAY = 86400.0;
+inline constexpr double DEGREES_PER_REVOLUTION = 360.0;
+inline constexpr double GMST_DEGREES_PER_DAY = 360.98564736629;
+inline constexpr double GMST_J2000_DEGREES = 280.46061837;
+inline constexpr double DEFAULT_GROUND_MIN_ELEVATION_DEGREES = 10.0;
+inline constexpr double DEFAULT_TARGET_MIN_ELEVATION_DEGREES = 0.0;
+inline constexpr double DEFAULT_SATELLITE_MASS = 100.0;
+inline constexpr double DEFAULT_SATELLITE_DRAG_COEFFICIENT = 2.2;
+// Tolerance for circular and equatorial orbit detection
+inline constexpr double ORBIT_SINGULAR_EPSILON = 1.0e-12;
 
 struct Vec3 {
     double x = 0.0, y = 0.0, z = 0.0;

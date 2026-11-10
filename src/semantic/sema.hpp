@@ -1305,6 +1305,65 @@ public:
                     diag_.error(node->line, node->col, "vel argument of CartesianState must be SpatialVector<Frame::ECI>");
                 }
             }
+
+            auto constant_vector = [](const ExprNode* expr, double values[3]) {
+                auto vector = dynamic_cast<const TypeConstructorNode*>(expr);
+                if (!vector || vector->args.size() != 3) return false;
+                bool found[3] = {false, false, false};
+                for (const Argument* arg : vector->args) {
+                    if (!arg || !arg->value) return false;
+                    unsigned index = arg->name == "x" ? 0 :
+                                     arg->name == "y" ? 1 :
+                                     arg->name == "z" ? 2 : 3;
+                    if (index == 3 || found[index] ||
+                        !constant_value(arg->value, values[index]))
+                        return false;
+                    found[index] = true;
+                }
+                return found[0] && found[1] && found[2];
+            };
+            double position[3];
+            double velocity[3];
+            if (pos_expr && vel_expr && constant_vector(pos_expr, position) &&
+                constant_vector(vel_expr, velocity)) {
+                const double mu = 3.986004418e14;
+                bool valid = true;
+                for (unsigned index = 0; index < 3; ++index)
+                    valid = valid && std::isfinite(position[index]) &&
+                            std::isfinite(velocity[index]);
+
+                double radiusSquared = position[0] * position[0] +
+                                       position[1] * position[1] +
+                                       position[2] * position[2];
+                double speedSquared = velocity[0] * velocity[0] +
+                                      velocity[1] * velocity[1] +
+                                      velocity[2] * velocity[2];
+                double hx = position[1] * velocity[2] - position[2] * velocity[1];
+                double hy = position[2] * velocity[0] - position[0] * velocity[2];
+                double hz = position[0] * velocity[1] - position[1] * velocity[0];
+                double angularMomentumSquared = hx * hx + hy * hy + hz * hz;
+                valid = valid && std::isfinite(radiusSquared) && radiusSquared > 0.0 &&
+                        std::isfinite(speedSquared) &&
+                        std::isfinite(angularMomentumSquared) &&
+                        angularMomentumSquared > 0.0;
+                if (valid) {
+                    double radius = std::sqrt(radiusSquared);
+                    double energy = 0.5 * speedSquared - mu / radius;
+                    double ex = (velocity[1] * hz - velocity[2] * hy) / mu -
+                                position[0] / radius;
+                    double ey = (velocity[2] * hx - velocity[0] * hz) / mu -
+                                position[1] / radius;
+                    double ez = (velocity[0] * hy - velocity[1] * hx) / mu -
+                                position[2] / radius;
+                    double eccentricitySquared = ex * ex + ey * ey + ez * ez;
+                    valid = std::isfinite(energy) && energy < 0.0 &&
+                            std::isfinite(eccentricitySquared) &&
+                            eccentricitySquared >= 0.0 && eccentricitySquared < 1.0;
+                }
+                if (!valid)
+                    diag_.error(node->line, node->col,
+                                "constant CartesianState must describe a finite non-radial bound ellipse");
+            }
             return;
         }
         if (func_name == "AttitudeLaw::TargetTracking") {

@@ -1,0 +1,9 @@
++memref.load
++math.sqrt
++math.sin
++math.cos
++arith.divf
++vector.from_elements
+-vyoma.sat_position
+-vyoma.orbit_prep
+-vyoma.orbit_eval

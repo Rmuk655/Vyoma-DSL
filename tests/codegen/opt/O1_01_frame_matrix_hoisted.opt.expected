@@ -35,7 +35,11 @@ module {
     %18 = arith.fptosi %17 : f64 to i64
     %19 = arith.addi %18, %c1_i64 : i64
     %20 = arith.index_cast %19 : i64 to index
-    %21 = "vyoma.tabulate"(%15, %20) <{axis_index = 2 : i64, tabulated_op = "vyoma.frame_matrix"}> {schedule_level = 2 : i64} : (!vyoma.timegrid, index) -> !vyoma.tabulation_buffer
+    %21 = "vyoma.tabulate"(%15, %20) <{axis_index = 2 : i64, has_dynamic_count, tabulated_op = "vyoma.frame_matrix", time_axis}> ({
+    ^bb0(%arg0: f64):
+      %22 = "vyoma.frame_matrix"(%arg0) {schedule_level = 2 : i64} : (f64) -> !vyoma.matrix
+      "vyoma.tabulate_yield"(%22) : (!vyoma.matrix) -> ()
+    }) {schedule_level = 2 : i64} : (!vyoma.timegrid, index) -> !vyoma.tabulation_buffer
     "vyoma.sweep"(%8, %10, %15) <{has_print, has_time, n_axes = 2 : i64, schedule_order = [0, 1, 2]}> ({
     ^bb0(%arg0: !vyoma.satellite, %arg1: !vyoma.ground_asset, %arg2: f64):
       %22 = "vyoma.orbit_prep"(%arg0) {schedule_level = 0 : i64} : (!vyoma.satellite) -> !vyoma.orbit_prep

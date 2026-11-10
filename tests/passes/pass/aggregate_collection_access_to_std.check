@@ -1,0 +1,8 @@
++memref.subview
++memref.copy
++memref.load
++cf.cond_br
++call @vy_bounds_check_fail
+-vyoma.index
+-vyoma.set_index
+-vyoma.get_field

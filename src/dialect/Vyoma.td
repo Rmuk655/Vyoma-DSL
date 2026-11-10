@@ -288,11 +288,19 @@ def Vyoma_TabulateOp : Vyoma_Op<"tabulate", [Pure]> {
     Variadic<AnyType>:$operands,
     I64Attr:$axis_index,
     OptionalAttr<I64Attr>:$element_count,
-    OptionalAttr<StrAttr>:$tabulated_op
+    OptionalAttr<StrAttr>:$tabulated_op,
+    OptionalAttr<UnitAttr>:$has_dynamic_count,
+    OptionalAttr<UnitAttr>:$time_axis
   );
 
+  let regions = (region AnyRegion:$body);
   let results = (outs AnyType:$buffer);
   let hasVerifier = 1;
+}
+
+def Vyoma_TabulateYieldOp : Vyoma_Op<"tabulate_yield", [Terminator]> {
+  let summary = "yield one computed value from a tabulation entry";
+  let arguments = (ins AnyType:$value);
 }
 
 // O2: Per-axis lookup from tabulated buffer

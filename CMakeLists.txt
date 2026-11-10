@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(vyoma LANGUAGES C CXX)
+include(CTest)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -165,6 +166,24 @@ ADD_FLEX_BISON_DEPENDENCY(VyomaLexer VyomaParser)
 # Vyoma runtime library (C runtime)
 add_library(vyoma_rt STATIC runtime/vyoma_rt.c)
 target_include_directories(vyoma_rt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/runtime)
+target_link_libraries(vyoma_rt PUBLIC m)
+
+if(BUILD_TESTING)
+    add_executable(vyoma_rt_cartesian_state_test
+        tests/runtime/cartesian_state_validation.c
+    )
+    target_link_libraries(vyoma_rt_cartesian_state_test PRIVATE vyoma_rt)
+    add_test(NAME vyoma_rt_cartesian_state_test
+        COMMAND vyoma_rt_cartesian_state_test
+    )
+    add_executable(vyoma_rt_domain_matrix_test
+        tests/runtime/domain_matrix_runtime.c
+    )
+    target_link_libraries(vyoma_rt_domain_matrix_test PRIVATE vyoma_rt)
+    add_test(NAME vyoma_rt_domain_matrix_test
+        COMMAND vyoma_rt_domain_matrix_test
+    )
+endif()
 
 add_executable(vyoma
     src/driver/main.cpp
@@ -180,6 +199,7 @@ if(VYOMA_BUILD_BACKEND)
         vyoma_passes
         vyoma_lowering
         vyoma_dialect
+        LLVM
     )
     mlir_target_link_libraries(vyoma PRIVATE
         MLIRArithDialect
@@ -202,7 +222,7 @@ target_include_directories(vyoma PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}
 )
 
-add_custom_target(test
+add_custom_target(test-frontend
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lexer_tests.sh
             -b $<TARGET_FILE:vyoma>
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_parser_tests.sh

@@ -1,0 +1,12 @@
++memref.alloca.*memref<5xf64>
++memref.store
++memref.load
++arith.constant
++arith.constant 0 : index
++arith.constant 1 : index
++arith.constant 2 : index
++arith.constant 3 : index
++arith.addf
+-vyoma.construct
+-vyoma.get_field
+-vyoma.set_field

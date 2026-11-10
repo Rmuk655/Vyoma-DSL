@@ -1,0 +1,12 @@
++memref.alloca\(\).*memref<16xf64>
++memref.store
++memref.load
++arith.mulf
++math.atan2
++math.sqrt
+-callee = "Keplerian"
+-vyoma.construct
+-vyoma.get_field
+-vyoma.set_field
+-vyoma.symbol
+-vyoma.const_string

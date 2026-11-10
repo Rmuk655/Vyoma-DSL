@@ -1,0 +1,6 @@
++call @vy_print_i64
++call @vy_print_f64
++call @vy_print_bool
+-vyoma.print_i64
+-vyoma.print_f64
+-vyoma.print_bool

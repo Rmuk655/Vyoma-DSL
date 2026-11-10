@@ -107,8 +107,26 @@ mlir::LogicalResult TimeGridOp::verify() {
 mlir::LogicalResult TabulateOp::verify() {
     if (getAxisIndex() < 0)
         return emitOpError("axis_index must be non-negative");
+    if (getOperation()->getNumOperands() == 0)
+        return emitOpError("requires an axis collection operand");
     if (getElementCount().has_value() && getElementCount().value() <= 0)
         return emitOpError("element_count must be positive");
+    if (getOperation()->getNumRegions() != 1 || getBody().empty())
+        return emitOpError("requires a tabulation body");
+    mlir::Block& body = getBody().front();
+    if (body.getNumArguments() == 0 || !body.getTerminator() ||
+        !mlir::isa<TabulateYieldOp>(body.getTerminator()))
+        return emitOpError("requires an axis argument and a tabulation yield");
+    if (getOperation()->hasAttr("has_dynamic_count") &&
+        (getOperation()->getNumOperands() < 2 ||
+         !getOperation()->getOperand(1).getType().isIndex()))
+        return emitOpError("dynamic element count must be an index operand");
+    unsigned countOperand = 1 + getOperation()->hasAttr("has_dynamic_count");
+    if (body.getNumArguments() !=
+        1 + getOperation()->getNumOperands() - countOperand)
+        return emitOpError("region arguments must match the axis value and captures");
+    if (body.getTerminator()->getNumOperands() != 1)
+        return emitOpError("tabulation yield requires one value");
     return mlir::success();
 }
 

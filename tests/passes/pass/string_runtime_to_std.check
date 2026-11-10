@@ -1,0 +1,8 @@
++llvm.mlir.global private constant @__vyoma_string_0
++call @vy_print_str
++call @vy_epoch_parse
++llvm.getelementptr
+-vyoma.const_string
+-vyoma.print
+-vyoma.print_str
+-vyoma.construct

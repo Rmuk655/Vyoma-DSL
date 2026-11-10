@@ -88,7 +88,7 @@ A valid program prints nothing and exits 0. Syntax errors are printed as `line:c
 From the project root:
 
 ```bash
-cmake --build build --target test
+cmake --build build --target test-frontend
 ```
 
 Or from inside `build/`:
@@ -138,7 +138,6 @@ cmake -S . -B build-backend -G Ninja -DVYOMA_BUILD_BACKEND=ON \
       -DMLIR_DIR=/usr/lib/llvm-21/lib/cmake/mlir -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
 cmake --build build-backend
 
-cmake --build build-backend --target test           # front-end suites
 cmake --build build-backend --target test-backend   # the three backend suites below
 
 bash tests/run_pass_tests.sh         -b ./build-backend/vyoma-opt   # one pass at a time (tests/passes)
@@ -263,8 +262,8 @@ With a ground-station visibility sweep that keeps its body alive (`--no-ast-opt`
 All commands run from the repo root after the backend build (Section 2), binaries in `build-backend/`.
 
 ```bash
-# Front-end suites (6 suites; the `test` target)
-cmake --build build-backend --target test
+# Front-end suites use the front-end build and `build/vyoma`
+cmake --build build --target test-frontend
 
 # Backend suites (single-pass, codegen, optimization effects)
 cmake --build build-backend --target test-backend
@@ -327,7 +326,7 @@ From a fresh checkout:
 ```bash
 cmake -S . -B build -G "Unix Makefiles"
 cmake --build build
-cmake --build build --target test
+cmake --build build --target test-frontend
 ```
 
 Or, equivalently, after configuring:

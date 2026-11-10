@@ -1,0 +1,8 @@
++llvm.mlir.global private constant @__vyoma_string_0
++llvm.mlir.addressof @__vyoma_string_0
++llvm.getelementptr
++llvm.insertvalue
++.*call @consume_string
+-vyoma.const_string
+-vyoma.call
+-"vyoma.

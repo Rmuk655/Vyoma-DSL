@@ -28,14 +28,29 @@ VyomaTypeConverter::VyomaTypeConverter() {
             return mlir::VectorType::get({7}, b.getF64Type());
         }
 
-        // Orbit preparation cache: [n, sqrt(1-e^2), cos i, sin i, cos raan, sin raan, cos argp, sin argp] -> vector<8xf64>
+        // Orbit preparation: propagation inputs and precomputed constants -> vector<13xf64>
         if (data == "orbit_prep") {
-            return mlir::VectorType::get({8}, b.getF64Type());
+            return mlir::VectorType::get({13}, b.getF64Type());
         }
 
         // TimeGrid: [start, end, step] -> vector<3xf64>
         if (data == "timegrid") {
             return mlir::VectorType::get({3}, b.getF64Type());
+        }
+
+        // Frame: enum value -> i32
+        if (data == "frame") {
+            return b.getI32Type();
+        }
+
+        // Field of view: [kind, a, b] -> vector<3xf64>
+        if (data == "fov") {
+            return mlir::VectorType::get({3}, b.getF64Type());
+        }
+
+        // Attitude law: [kind, target index] -> vector<2xf64>
+        if (data == "attitude_law") {
+            return mlir::VectorType::get({2}, b.getF64Type());
         }
 
         // Matrix: 3x3 ECI-to-ECEF rotation matrix -> vector<9xf64>
@@ -48,9 +63,50 @@ VyomaTypeConverter::VyomaTypeConverter() {
             return mlir::MemRefType::get({16}, b.getF64Type());
         }
 
+        // Sensor aggregate: memref<8xf64>
+        if (data == "sensor") {
+            return mlir::MemRefType::get({8}, b.getF64Type());
+        }
+
         // GroundStation / Target aggregate: memref<5xf64>
         if (data == "ground_station" || data == "target" || data == "ground_asset") {
             return mlir::MemRefType::get({5}, b.getF64Type());
+        }
+
+        // Constellation: one 16-field satellite row per element
+        if (data == "constellation" || data == "array<satellite>") {
+            return mlir::MemRefType::get({mlir::ShapedType::kDynamic, 16}, b.getF64Type());
+        }
+
+        // GroundNetwork: one 5-field ground-asset row per element
+        if (data == "ground_network" || data == "array<ground_station>" ||
+            data == "array<target>" || data == "array<ground_asset>") {
+            return mlir::MemRefType::get({mlir::ShapedType::kDynamic, 5}, b.getF64Type());
+        }
+
+        // Scalar arrays: dynamically sized one-dimensional memrefs
+        if (data == "array<f64>") {
+            return mlir::MemRefType::get({mlir::ShapedType::kDynamic}, b.getF64Type());
+        }
+
+        if (data == "array<i64>") {
+            return mlir::MemRefType::get({mlir::ShapedType::kDynamic}, b.getI64Type());
+        }
+
+        if (data == "array<i1>") {
+            return mlir::MemRefType::get({mlir::ShapedType::kDynamic}, b.getI1Type());
+        }
+
+        // Matrix: dynamically sized two-dimensional memref
+        if (data == "array<array<f64>>") {
+            return mlir::MemRefType::get(
+                {mlir::ShapedType::kDynamic, mlir::ShapedType::kDynamic}, b.getF64Type());
+        }
+
+        if (data == "array<orbit>") {
+            // Orbit collections: one seven-field row per element
+            return mlir::MemRefType::get(
+                {mlir::ShapedType::kDynamic, 7}, b.getF64Type());
         }
 
         // Tabulation buffer: memref<?xf64>
@@ -65,7 +121,8 @@ VyomaTypeConverter::VyomaTypeConverter() {
             return mlir::LLVM::LLVMStructType::getLiteral(ctx, {ptrTy, i64Ty});
         }
 
-        return type;
+        // Reject unmapped Vyoma types during conversion.
+        return mlir::Type();
     });
 }
 

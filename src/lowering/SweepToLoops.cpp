@@ -11,9 +11,24 @@
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
+#include <string>
+
+#include "llvm/Support/raw_ostream.h"
+
 namespace vyoma::lowering {
 
 namespace {
+
+int64_t getStaticCollectionSize(mlir::Value collection) {
+    mlir::Operation* def = collection.getDefiningOp();
+    if (!def) return -1;
+
+    llvm::StringRef name = def->getName().getStringRef();
+    if (name == "vyoma.make_array") return def->getNumOperands();
+    if (name == "vyoma.cast" && def->getNumOperands() == 1)
+        return getStaticCollectionSize(def->getOperand(0));
+    return -1;
+}
 
 struct SweepToLoopsPattern : public mlir::RewritePattern {
     explicit SweepToLoopsPattern(mlir::MLIRContext* context)
@@ -60,6 +75,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
         }
 
         llvm::SmallVector<mlir::Value, 4> loopElements(totalAxes, nullptr);
+        llvm::SmallVector<mlir::Value, 4> loopIndices(totalAxes, nullptr);
         llvm::SmallVector<mlir::Operation*, 4> childLoopOps(totalAxes > 1 ? (totalAxes - 1) : 0, nullptr);
         mlir::Block* innermostBlock = nullptr;
 
@@ -85,31 +101,37 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                 } else if (auto vecTy = mlir::dyn_cast<mlir::VectorType>(coll.getType())) {
                     upper = rewriter.create<mlir::arith::ConstantIndexOp>(loc, vecTy.getDimSize(0));
                 } else {
-                    // Fallback: Generate uniquely typed runtime calls for opaque Vyoma collections
-                    mlir::ModuleOp module = op->getParentOfType<mlir::ModuleOp>();
-                    
-                    std::string typeStr;
-                    llvm::raw_string_ostream typeStream(typeStr);
-                    typeStream << coll.getType();
-                    
-                    std::string sanitized;
-                    for (char c : typeStr) {
-                        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
-                            sanitized += c;
-                        }
-                    }
-                    std::string fnName = "vyoma_rt_collection_len_" + sanitized;
+                    int64_t size = getStaticCollectionSize(coll);
+                    if (size >= 0) {
+                        upper = rewriter.create<mlir::arith::ConstantIndexOp>(loc, size);
+                    } else {
+                        mlir::ModuleOp module = op->getParentOfType<mlir::ModuleOp>();
 
-                    if (!module.lookupSymbol(fnName)) {
-                        mlir::OpBuilder::InsertionGuard guard(rewriter);
-                        rewriter.setInsertionPointToStart(module.getBody());
-                        auto funcType = rewriter.getFunctionType({coll.getType()}, {rewriter.getIndexType()});
-                        auto func = rewriter.create<mlir::func::FuncOp>(loc, fnName, funcType);
-                        func.setPrivate();
+                        std::string typeStr;
+                        llvm::raw_string_ostream typeStream(typeStr);
+                        typeStream << coll.getType();
+
+                        std::string sanitized;
+                        for (char c : typeStr) {
+                            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                (c >= '0' && c <= '9'))
+                                sanitized += c;
+                        }
+                        std::string fnName = "vyoma_rt_collection_len_" + sanitized;
+
+                        if (!module.lookupSymbol(fnName)) {
+                            mlir::OpBuilder::InsertionGuard guard(rewriter);
+                            rewriter.setInsertionPointToStart(module.getBody());
+                            auto funcType = rewriter.getFunctionType(
+                                {coll.getType()}, {rewriter.getIndexType()});
+                            auto func = rewriter.create<mlir::func::FuncOp>(
+                                loc, fnName, funcType);
+                            func.setPrivate();
+                        }
+                        upper = rewriter.create<mlir::func::CallOp>(
+                            loc, fnName, mlir::TypeRange{rewriter.getIndexType()},
+                            mlir::ValueRange{coll}).getResult(0);
                     }
-                    upper = rewriter.create<mlir::func::CallOp>(loc, fnName, 
-                                mlir::TypeRange{rewriter.getIndexType()}, 
-                                mlir::ValueRange{coll}).getResult(0);
                 }
 
                 mlir::Value iv;
@@ -152,6 +174,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                 }
 
                 loopElements[axisIdx] = element;
+                loopIndices[axisIdx] = iv;
             } else if (axisIdx == nAxes && hasTime) {
                 // Temporal axis
                 mlir::Value gridVal = op->getOperand(nAxes);
@@ -215,6 +238,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                 mlir::Value currentEpoch = rewriter.create<mlir::arith::AddFOp>(loc, startEpoch, offset);
 
                 loopElements[axisIdx] = currentEpoch;
+                loopIndices[axisIdx] = stepIdx;
             }
 
             if (!isOutermost) {
@@ -225,6 +249,19 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
         // Map sweep body arguments to actual extracted elements and epochs
         for (unsigned k = 0; k < bodyBlock.getNumArguments(); ++k) {
             if (k < loopElements.size() && loopElements[k]) {
+                for (mlir::OpOperand& use : bodyBlock.getArgument(k).getUses()) {
+                    mlir::Operation* owner = use.getOwner();
+                    mlir::Operation* bufferDef = owner->getNumOperands() > 0
+                        ? owner->getOperand(0).getDefiningOp() : nullptr;
+                    auto axisIndex = bufferDef
+                        ? bufferDef->getAttrOfType<mlir::IntegerAttr>("axis_index")
+                        : mlir::IntegerAttr();
+                    if (owner->getName().getStringRef() == "vyoma.lookup" &&
+                        use.getOperandNumber() == 1 && axisIndex &&
+                        axisIndex.getInt() == static_cast<int64_t>(k) && loopIndices[k]) {
+                        use.set(loopIndices[k]);
+                    }
+                }
                 bodyBlock.getArgument(k).replaceAllUsesWith(loopElements[k]);
             }
         }
@@ -268,9 +305,7 @@ struct SweepToLoopsPass
     }
 
     void getDependentDialects(mlir::DialectRegistry &registry) const override {
-        registry.insert<mlir::scf::SCFDialect, 
-                        mlir::memref::MemRefDialect, 
-                        mlir::func::FuncDialect>();
+        registry.insert<mlir::scf::SCFDialect, mlir::memref::MemRefDialect>();
     }
 
     void runOnOperation() override {
