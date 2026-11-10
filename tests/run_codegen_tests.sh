@@ -55,6 +55,28 @@ done
 OPT=$(dirname "$BIN")/vyoma-opt
 if [ -x "$OPT" ]; then
   n=0; f=0
+  for vy in tests/codegen/mlir/*.vy tests/semantic/pass/vy/*.vy tests/optimized-ast/pass/vy/*.vy; do
+    if "$BIN" --emit-mlir "$vy" > "$t" 2>/dev/null &&
+       "$OPT" --convert-vyoma-sweep-to-loops --convert-vyoma-to-std "$t" > "$t.1" 2>/dev/null &&
+       ! grep -Eq 'vyoma\.|!vyoma\.' "$t.1"; then
+      n=$((n+1))
+    else
+      f=$((f+1)); echo "  residual Vyoma IR $vy"
+    fi
+  done
+  [ $f -eq 0 ] && ok "Stage 1 lowering on $n source fixtures" || bad "Stage 1 lowering ($f fixtures failed)"
+  n=0; f=0
+  for vy in tests/codegen/mlir/*.vy tests/semantic/pass/vy/*.vy tests/optimized-ast/pass/vy/*.vy; do
+    if "$BIN" --emit-mlir "$vy" > "$t" 2>/dev/null &&
+       "$OPT" --convert-vyoma-sweep-to-loops --convert-vyoma-to-std --convert-standard-to-llvm "$t" > "$t.1" 2>/dev/null &&
+       ! grep -Eq 'func\.func|arith\.|math\.|vector\.|memref\.|scf\.|cf\.|vyoma\.|!vyoma\.' "$t.1"; then
+      n=$((n+1))
+    else
+      f=$((f+1)); echo "  residual standard IR $vy"
+    fi
+  done
+  [ $f -eq 0 ] && ok "Stage 1 + Stage 2 lowering on $n source fixtures" || bad "Stage 1 + Stage 2 lowering ($f fixtures failed)"
+  n=0; f=0
   for vy in tests/semantic/pass/vy/*.vy tests/optimized-ast/pass/vy/*.vy; do
     "$BIN" --emit-mlir "$vy" > "$t" 2>/dev/null
     if "$OPT" "$t" > "$t.1" 2>/dev/null && "$OPT" "$t.1" 2>/dev/null | cmp -s - "$t.1"; then n=$((n+1)); else f=$((f+1)); echo "  no round-trip $vy"; fi

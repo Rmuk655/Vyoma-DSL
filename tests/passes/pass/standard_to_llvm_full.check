@@ -8,6 +8,7 @@
 +llvm.intr.asin
 +llvm.extractelement
 +llvm.alloca
++llvm.getelementptr
 +llvm.store
 +llvm.load
 +llvm.call @external
@@ -20,3 +21,4 @@
 -memref\.
 -scf\.
 -cf\.
+-memref<

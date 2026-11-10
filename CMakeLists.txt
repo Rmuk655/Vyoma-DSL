@@ -108,6 +108,9 @@ if(VYOMA_BUILD_BACKEND)
         MLIRMathDialect
         MLIRMemRefToLLVM
         MLIRMemRefDialect
+        MLIRMemRefTransforms
+        MLIRAffineDialect
+        MLIRAffineToStandard
         MLIRPass
         MLIRReconcileUnrealizedCasts
         MLIRSCFToControlFlow

@@ -14,10 +14,11 @@ module {
     %index = arith.constant 1 : index
     %component = vector.extractelement %vector[%index : index] : vector<3xf64>
 
-    %buffer = memref.alloca() : memref<1xf64>
+    %buffer = memref.alloca() : memref<2xf64>
+    %slice = memref.subview %buffer[1] [1] [1] : memref<2xf64> to memref<1xf64, strided<[1], offset: 1>>
     %zero = arith.constant 0 : index
-    memref.store %component, %buffer[%zero] : memref<1xf64>
-    %loaded = memref.load %buffer[%zero] : memref<1xf64>
+    memref.store %component, %slice[%zero] : memref<1xf64, strided<[1], offset: 1>>
+    %loaded = memref.load %slice[%zero] : memref<1xf64, strided<[1], offset: 1>>
     %called = func.call @external(%loaded) : (f64) -> f64
 
     %result = scf.if %condition -> (f64) {

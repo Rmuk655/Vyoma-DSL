@@ -1,5 +1,6 @@
 #include "ConvertStandardToLLVM.h"
 
+#include "mlir/Conversion/AffineToStandard/AffineToStandard.h"
 #include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
 #include "mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h"
 #include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"
@@ -9,9 +10,12 @@
 #include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
 #include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
 #include "mlir/Conversion/VectorToLLVM/ConvertVectorToLLVMPass.h"
+#include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/MemRef/Transforms/Passes.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
@@ -19,6 +23,10 @@
 namespace vyoma::lowering {
 
 namespace {
+
+bool isStandardType(mlir::Type type) {
+    return mlir::isa<mlir::IndexType, mlir::MemRefType>(type);
+}
 
 struct ConvertStandardToLLVMPass
     : public mlir::PassWrapper<ConvertStandardToLLVMPass,
@@ -34,14 +42,18 @@ struct ConvertStandardToLLVMPass
     }
 
     void getDependentDialects(mlir::DialectRegistry& registry) const override {
-        registry.insert<mlir::cf::ControlFlowDialect,
+        registry.insert<mlir::affine::AffineDialect,
+                        mlir::cf::ControlFlowDialect,
                         mlir::func::FuncDialect,
+                        mlir::memref::MemRefDialect,
                         mlir::LLVM::LLVMDialect>();
     }
 
     void runOnOperation() override {
         mlir::OpPassManager pipeline(mlir::ModuleOp::getOperationName());
 
+        pipeline.addPass(mlir::memref::createExpandStridedMetadataPass());
+        pipeline.addPass(mlir::createLowerAffinePass());
         pipeline.addPass(mlir::createSCFToControlFlowPass());
         pipeline.addPass(mlir::createConvertVectorToLLVMPass());
         pipeline.addPass(mlir::createConvertMathToLLVMPass());
@@ -68,6 +80,25 @@ struct ConvertStandardToLLVMPass
                 op->emitError("S8 conversion left an operation outside the LLVM dialect: ")
                     << name;
                 hasUnloweredOperation = true;
+            }
+
+            auto checkType = [&](mlir::Type type) {
+                if (!isStandardType(type))
+                    return;
+
+                op->emitError("S8 conversion left a standard type: ") << type;
+                hasUnloweredOperation = true;
+            };
+
+            for (mlir::Value operand : op->getOperands())
+                checkType(operand.getType());
+            for (mlir::Value result : op->getResults())
+                checkType(result.getType());
+            for (mlir::Region& region : op->getRegions()) {
+                for (mlir::Block& block : region) {
+                    for (mlir::BlockArgument argument : block.getArguments())
+                        checkType(argument.getType());
+                }
             }
         });
 
