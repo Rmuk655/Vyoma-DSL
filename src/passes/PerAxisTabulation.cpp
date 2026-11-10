@@ -9,6 +9,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/Matchers.h"
+#include "mlir/IR/IRMapping.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
@@ -80,6 +81,10 @@ bool deriveCollectionSize(mlir::Location loc, mlir::Value coll,
     // 3. Defining operation inspect
     if (mlir::Operation* defOp = coll.getDefiningOp()) {
         llvm::StringRef name = defOp->getName().getStringRef();
+        if (name == "vyoma.cast" && defOp->getNumOperands() == 1) {
+            return deriveCollectionSize(loc, defOp->getOperand(0), rewriter,
+                                        staticCount, dynamicCount);
+        }
         if (name == "vyoma.make_array") {
             staticCount = static_cast<int64_t>(defOp->getNumOperands());
             return true;
@@ -167,10 +172,6 @@ struct PerAxisTabulationPattern : public mlir::RewritePattern {
             valueAxisMap[body.getArgument(i)] = static_cast<int>(i);
         }
 
-        // Buffer cache to deduplicate identical tabulation operations across the same axis
-        // Key: (opName, axisArg)
-        llvm::DenseMap<std::pair<llvm::StringRef, mlir::Value>, mlir::Value> tabulatedBuffers;
-
         bool changed = false;
 
         // Traverse body and tabulate candidate ops
@@ -218,80 +219,67 @@ struct PerAxisTabulationPattern : public mlir::RewritePattern {
                     mlir::Value sweepColl = sweepOp->getOperand(singleAxis);
 
                     llvm::StringRef opName = op.getName().getStringRef();
-                    auto cacheKey = std::make_pair(opName, axisArg);
-                    mlir::Value buf = nullptr;
-
-                    auto itBuf = tabulatedBuffers.find(cacheKey);
-                    int64_t staticCount = -1;
-                    if (itBuf != tabulatedBuffers.end()) {
-                        mlir::Value candidateBuf = itBuf->second;
-                        if (mlir::Operation* tabOp = candidateBuf.getDefiningOp()) {
-                            bool operandsMatch = true;
-                            llvm::SmallVector<mlir::Value, 4> curExtra;
-                            for (mlir::Value operand : op.getOperands()) {
-                                if (operand != axisArg && isDefinedOutsideSweep(operand, sweepOp)) {
-                                    curExtra.push_back(operand);
-                                }
-                            }
-                            // tabOp operands: sweepColl, (optional dynamicCount), extra operands...
-                            unsigned tabOpExtraStart = 1;
-                            if (tabOp->getNumOperands() > 1 && tabOp->getOperand(1).getType().isIndex()) {
-                                tabOpExtraStart = 2;
-                            }
-                            if (tabOp->getNumOperands() - tabOpExtraStart == curExtra.size()) {
-                                for (size_t k = 0; k < curExtra.size(); ++k) {
-                                    if (tabOp->getOperand(tabOpExtraStart + k) != curExtra[k]) {
-                                        operandsMatch = false;
-                                        break;
-                                    }
-                                }
-                            } else {
-                                operandsMatch = false;
-                            }
-
-                            if (operandsMatch) {
-                                buf = candidateBuf;
-                                if (auto countAttr = tabOp->getAttrOfType<mlir::IntegerAttr>("element_count")) {
-                                    staticCount = countAttr.getInt();
-                                }
-                            }
+                    llvm::SmallVector<mlir::Value, 4> captures;
+                    llvm::DenseMap<mlir::Value, unsigned> captureIndices;
+                    bool directlyRepresentable = true;
+                    for (mlir::Value operand : op.getOperands()) {
+                        if (operand == axisArg) continue;
+                        if (!isDefinedOutsideSweep(operand, sweepOp)) {
+                            directlyRepresentable = false;
+                            break;
                         }
-                    } else {
-                        rewriter.setInsertionPoint(sweepOp);
-
-                        mlir::Value dynamicCount = nullptr;
-                        if (!deriveCollectionSize(loc, sweepColl, rewriter, staticCount, dynamicCount)) {
-                            continue;
-                        }
-
-                        mlir::Type bufTy = mlir::OpaqueType::get(
-                            rewriter.getStringAttr("vyoma"), "tabulation_buffer");
-                        mlir::OperationState tabState(loc, "vyoma.tabulate");
-                        tabState.addOperands({sweepColl});
-                        if (dynamicCount) {
-                            tabState.addOperands({dynamicCount});
-                        }
-                        for (mlir::Value operand : op.getOperands()) {
-                            if (operand != axisArg && isDefinedOutsideSweep(operand, sweepOp)) {
-                                tabState.addOperands({operand});
-                            }
-                        }
-                        tabState.addTypes({bufTy});
-                        tabState.addAttribute("axis_index", rewriter.getI64IntegerAttr(singleAxis));
-                        tabState.addAttribute("tabulated_op", rewriter.getStringAttr(opName));
-                        if (staticCount > 0) {
-                            tabState.addAttribute("element_count", rewriter.getI64IntegerAttr(staticCount));
-                        }
-                        // Preserve any op-specific attributes (such as ecc_class, solver_mode)
-                        for (auto namedAttr : op.getAttrs()) {
-                            if (!tabState.attributes.get(namedAttr.getName())) {
-                                tabState.addAttribute(namedAttr.getName(), namedAttr.getValue());
-                            }
-                        }
-
-                        buf = rewriter.create(tabState)->getResult(0);
-                        tabulatedBuffers[cacheKey] = buf;
+                        auto inserted = captureIndices.try_emplace(
+                            operand, static_cast<unsigned>(captures.size()));
+                        if (inserted.second) captures.push_back(operand);
                     }
+                    if (!directlyRepresentable) continue;
+
+                    int64_t staticCount = -1;
+                    mlir::Value dynamicCount = nullptr;
+                    rewriter.setInsertionPoint(sweepOp);
+                    if (!deriveCollectionSize(loc, sweepColl, rewriter, staticCount, dynamicCount) ||
+                        (!dynamicCount && staticCount <= 0)) {
+                        continue;
+                    }
+
+                    mlir::Type bufTy = mlir::OpaqueType::get(
+                        rewriter.getStringAttr("vyoma"), "tabulation_buffer");
+                    mlir::OperationState tabState(loc, "vyoma.tabulate");
+                    tabState.addOperands({sweepColl});
+                    if (dynamicCount) tabState.addOperands({dynamicCount});
+                    tabState.addOperands(captures);
+                    tabState.addTypes({bufTy});
+                    tabState.addAttribute("axis_index", rewriter.getI64IntegerAttr(singleAxis));
+                    tabState.addAttribute("tabulated_op", rewriter.getStringAttr(opName));
+                    if (dynamicCount) tabState.addAttribute("has_dynamic_count", rewriter.getUnitAttr());
+                    if (singleAxis >= sweepOp->getAttrOfType<mlir::IntegerAttr>("n_axes").getInt())
+                        tabState.addAttribute("time_axis", rewriter.getUnitAttr());
+                    if (staticCount > 0) {
+                        tabState.addAttribute("element_count", rewriter.getI64IntegerAttr(staticCount));
+                    }
+                    for (auto namedAttr : op.getAttrs()) {
+                        if (!tabState.attributes.get(namedAttr.getName())) {
+                            tabState.addAttribute(namedAttr.getName(), namedAttr.getValue());
+                        }
+                    }
+
+                    tabState.addRegion();
+                    mlir::Operation* tabOp = rewriter.create(tabState);
+                    mlir::Block* tabBlock = new mlir::Block();
+                    tabOp->getRegion(0).push_back(tabBlock);
+                    tabBlock->addArgument(axisArg.getType(), loc);
+                    for (mlir::Value capture : captures)
+                        tabBlock->addArgument(capture.getType(), loc);
+
+                    mlir::IRMapping mapping;
+                    mapping.map(axisArg, tabBlock->getArgument(0));
+                    for (unsigned i = 0; i < captures.size(); ++i)
+                        mapping.map(captures[i], tabBlock->getArgument(i + 1));
+                    rewriter.setInsertionPointToEnd(tabBlock);
+                    rewriter.clone(op, mapping);
+                    mlir::Value tabulatedValue = mapping.lookup(op.getResult(0));
+                    rewriter.create<vyoma::dialect::TabulateYieldOp>(loc, tabulatedValue);
+                    mlir::Value buf = tabOp->getResult(0);
 
                     // Replace candidate op with validated lookup in sweep body
                     rewriter.setInsertionPoint(&op);

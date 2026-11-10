@@ -1,0 +1,9 @@
+# Vector-valued tabulation is filled and loaded as one row per time step
++scf.for
++memref.alloc
++vector.store
++vector.load
++.*call @consume
+-vyoma.sweep
+-vyoma.tabulate
+-vyoma.lookup

@@ -1,0 +1,9 @@
+# O2 lookup uses the axis ordinal after the sweep is lowered
++scf.for
++memref.alloc
++vector.store
++vector.load
++.*call @consume
+-vyoma.sweep
+-vyoma.tabulate
+-vyoma.lookup

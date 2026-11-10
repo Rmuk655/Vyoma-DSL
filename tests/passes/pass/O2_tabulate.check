@@ -1,4 +1,5 @@
 # O2 alone: tabulation before the sweep, lookup inside
 +"vyoma.tabulate"
 +"vyoma.lookup"
++"vyoma.tabulate_yield"
 <"vyoma.tabulate"|"vyoma.sweep"
