@@ -23,6 +23,20 @@ if(VYOMA_BUILD_BACKEND)
     if(NOT MLIR_VERSION_MAJOR EQUAL 21)
         message(FATAL_ERROR "Vyoma requires MLIR 21, found MLIR ${MLIR_VERSION_MAJOR}")
     endif()
+    find_program(VYOMA_MLIR_TRANSLATE_EXECUTABLE
+        NAMES mlir-translate-21 mlir-translate
+        HINTS "${LLVM_TOOLS_BINARY_DIR}"
+    )
+    find_program(VYOMA_CLANG_EXECUTABLE
+        NAMES clang-21 clang
+        HINTS "${LLVM_TOOLS_BINARY_DIR}"
+    )
+    if(NOT VYOMA_MLIR_TRANSLATE_EXECUTABLE)
+        message(FATAL_ERROR "mlir-translate was not found; install the MLIR 21 tools")
+    endif()
+    if(NOT VYOMA_CLANG_EXECUTABLE)
+        message(FATAL_ERROR "clang was not found; install Clang 21 or set VYOMA_CLANG_EXECUTABLE")
+    endif()
     # MLIR's package config does not automatically add its helper-module
     # directory to CMAKE_MODULE_PATH on all distributions (notably Ubuntu).
     list(APPEND CMAKE_MODULE_PATH "${MLIR_CMAKE_DIR}" "${LLVM_CMAKE_DIR}")
@@ -196,8 +210,16 @@ add_executable(vyoma
 )
 
 if(VYOMA_BUILD_BACKEND)
-    target_sources(vyoma PRIVATE src/mlirgen/mlirgen.cpp)
-    target_compile_definitions(vyoma PRIVATE VYOMA_BUILD_BACKEND=1)
+    target_sources(vyoma PRIVATE
+        src/mlirgen/mlirgen.cpp
+        src/driver/llvm_emitter.cpp
+    )
+    target_compile_definitions(vyoma PRIVATE
+        VYOMA_BUILD_BACKEND=1
+        VYOMA_MLIR_TRANSLATE_EXECUTABLE="${VYOMA_MLIR_TRANSLATE_EXECUTABLE}"
+        VYOMA_CLANG_EXECUTABLE="${VYOMA_CLANG_EXECUTABLE}"
+        VYOMA_RUNTIME_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/runtime/vyoma_rt.c"
+    )
     target_link_libraries(vyoma PRIVATE
         vyoma_passes
         vyoma_lowering

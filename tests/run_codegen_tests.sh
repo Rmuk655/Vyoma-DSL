@@ -54,6 +54,46 @@ done
 [ $f -eq 0 ] && ok "$n bad programs rejected by --emit-mlir" || bad "$f bad programs accepted by --emit-mlir"
 OPT=$(dirname "$BIN")/vyoma-opt
 if [ -x "$OPT" ]; then
+  stage3=$(mktemp -d "${TMPDIR:-/tmp}/vyoma-stage3.XXXXXX")
+  if "$BIN" --emit-llvm tests/codegen/mlir/typed_folding.vy > "$stage3/output.ll" 2>/dev/null &&
+     grep -q 'define i32 @vyoma_main' "$stage3/output.ll" &&
+     ! grep -Eq 'func\.func|arith\.|math\.|vector\.|memref\.|scf\.|cf\.|vyoma\.' "$stage3/output.ll"; then
+    ok "Stage 3 LLVM IR emission"
+  else
+    bad "Stage 3 LLVM IR emission"
+  fi
+  if "$BIN" --emit-llvm -o "$stage3/file.ll" tests/codegen/mlir/typed_folding.vy 2>/dev/null &&
+     grep -q 'define i32 @vyoma_main' "$stage3/file.ll"; then
+    ok "Stage 3 LLVM IR file output"
+  else
+    bad "Stage 3 LLVM IR file output"
+  fi
+  if "$BIN" -o "$stage3/program" tests/codegen/mlir/typed_folding.vy 2>/dev/null &&
+     "$stage3/program" > "$stage3/actual" 2>/dev/null &&
+     printf '14\ntrue\n' > "$stage3/expected" &&
+     diff -q "$stage3/actual" "$stage3/expected" >/dev/null; then
+    ok "native executable output"
+  else
+    bad "native executable output"
+  fi
+  for name in spatial_vector orbit_visibility; do
+    if "$BIN" -o "$stage3/$name" "tests/codegen/native/$name.vy" 2>/dev/null &&
+       "$stage3/$name" > "$stage3/actual" 2>/dev/null &&
+       diff -q "$stage3/actual" "tests/codegen/native/$name.expected" >/dev/null; then
+      ok "native $name example"
+    else
+      bad "native $name example"
+    fi
+  done
+  if "$BIN" -o "$stage3/sweep_when" tests/codegen/mlir/05_sweep_when.vy 2>/dev/null &&
+     "$stage3/sweep_when" > "$stage3/actual" 2>/dev/null &&
+     [ "$(wc -l < "$stage3/actual" | tr -d ' ')" = 25 ] &&
+     ! grep -vxq '100.000000' "$stage3/actual"; then
+    ok "native sweep and when example"
+  else
+    bad "native sweep and when example"
+  fi
+  rm -rf "$stage3"
   n=0; f=0
   for vy in tests/codegen/mlir/*.vy tests/semantic/pass/vy/*.vy tests/optimized-ast/pass/vy/*.vy; do
     if "$BIN" --emit-mlir "$vy" > "$t" 2>/dev/null &&

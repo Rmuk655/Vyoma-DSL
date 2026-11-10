@@ -18,6 +18,7 @@
 #include "mlirgen/mlirgen.h"
 #include "llvm/Support/raw_ostream.h"
 #include "mlir/IR/MLIRContext.h"
+#include "driver/llvm_emitter.h"
 #endif
 
 using namespace vyoma;
@@ -78,6 +79,8 @@ enum class DriverMode
     DumpCombinedOptimizedAST,
     EmitMLIR,
     EmitOptMLIR,
+    EmitLLVM,
+    CompileNative,
     Check
 };
 
@@ -115,13 +118,15 @@ int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] <file.vy>\n", argv[0]);
         return 2;
     }
 
     DriverMode mode = DriverMode::Check; // Default mode
     const char *filepath = nullptr;
+    const char *outputPath = nullptr;
     bool no_ast_opt = false;
+    bool checkRequested = false;
 
     for (int i = 1; i < argc; ++i)
     {
@@ -172,6 +177,33 @@ int main(int argc, char **argv)
             return 2;
 #endif
         }
+        else if (arg == "--emit-llvm")
+        {
+#ifdef VYOMA_BUILD_BACKEND
+            mode = DriverMode::EmitLLVM;
+#else
+            std::fprintf(stderr, "error: --emit-llvm requires a backend build\n");
+            return 2;
+#endif
+        }
+        else if (arg == "-o")
+        {
+#ifndef VYOMA_BUILD_BACKEND
+            std::fprintf(stderr, "error: -o requires a backend build\n");
+            return 2;
+#endif
+            if (i + 1 >= argc)
+            {
+                std::fprintf(stderr, "error: -o requires an output path\n");
+                return 2;
+            }
+            outputPath = argv[++i];
+            if (outputPath[0] == '\0')
+            {
+                std::fprintf(stderr, "error: output path must not be empty\n");
+                return 2;
+            }
+        }
         else if (arg == "--no-domain-opts")
         {
             // disable domain optimizations
@@ -191,17 +223,26 @@ int main(int argc, char **argv)
         else if (arg == "--check")
         {
             mode = DriverMode::Check;
+            checkRequested = true;
         }
         else if (arg[0] == '-')
         {
             std::fprintf(stderr, "error: unknown flag '%s'\n", argv[i]);
-            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --check] [--no-ast-opt] <file.vy>\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] <file.vy>\n", argv[0]);
             return 2;
         }
         else
         {
             filepath = argv[i];
         }
+    }
+
+    if (outputPath && mode == DriverMode::Check && !checkRequested)
+        mode = DriverMode::CompileNative;
+    else if (outputPath && mode != DriverMode::EmitLLVM)
+    {
+        std::fprintf(stderr, "error: -o is supported with --emit-llvm or native compilation\n");
+        return 2;
     }
 
     if (!filepath)
@@ -338,7 +379,8 @@ int main(int argc, char **argv)
     }
 
 #ifdef VYOMA_BUILD_BACKEND
-    if (mode == DriverMode::EmitMLIR || mode == DriverMode::EmitOptMLIR)
+    if (mode == DriverMode::EmitMLIR || mode == DriverMode::EmitOptMLIR ||
+        mode == DriverMode::EmitLLVM || mode == DriverMode::CompileNative)
     {
         if (!no_ast_opt)
             optimize_ast(vyoma_ast_root);
@@ -353,7 +395,8 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        if (mode == DriverMode::EmitOptMLIR)
+        if (mode == DriverMode::EmitOptMLIR || mode == DriverMode::EmitLLVM ||
+            mode == DriverMode::CompileNative)
         {
             if (mlir::failed(vyoma::mlirgen::runDomainOptimizations(*module)))
             {
@@ -364,9 +407,25 @@ int main(int argc, char **argv)
             }
         }
 
-        module->print(llvm::outs());
-        llvm::outs() << '\n';
-        llvm::outs().flush();
+        if (mode == DriverMode::EmitLLVM || mode == DriverMode::CompileNative)
+        {
+            std::string error;
+            bool compileNative = mode == DriverMode::CompileNative;
+            if (!vyoma::driver::emitLLVM(*module, argv[0], outputPath ? outputPath : "",
+                                         compileNative, error))
+            {
+                std::fprintf(stderr, "error: %s\n", error.c_str());
+                delete vyoma_ast_root;
+                vyoma_ast_root = nullptr;
+                return 1;
+            }
+        }
+        else
+        {
+            module->print(llvm::outs());
+            llvm::outs() << '\n';
+            llvm::outs().flush();
+        }
         delete vyoma_ast_root;
         vyoma_ast_root = nullptr;
         return 0;

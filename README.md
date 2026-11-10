@@ -17,17 +17,17 @@ make check-tools BACKEND=1    # also the MLIR 21 toolchain (mlir-opt-21, clang-2
 
 The front end (lexer, parser, AST, semantic analysis) needs only g++ (C++17), flex, bison, cmake and make. The MLIR backend additionally needs LLVM/MLIR 21 (`llvm-21-dev libmlir-21-dev mlir-21-tools clang-21 llvm-21-tools`) and is enabled with `cmake -S . -B build -DVYOMA_BUILD_BACKEND=ON`.
 
-When the backend is enabled, `--emit-mlir` runs parsing, semantic analysis, AST
-optimization, and MLIR generation, then prints the verified MLIR module:
+When the backend is enabled, `--emit-mlir` prints the verified MLIR module,
+`--emit-llvm` lowers and translates it to LLVM IR, and `-o` links a native
+executable with the project runtime:
 
 ```bash
 cmake -S . -B build -DVYOMA_BUILD_BACKEND=ON
 cmake --build build
 ./build/vyoma --emit-mlir tests/<example>.vy
+./build/vyoma --emit-llvm tests/<example>.vy > program.ll
+./build/vyoma -o program tests/<example>.vy
 ```
-
-The backend currently emits MLIR only; lowering to LLVM and native executable
-generation are separate planned stages.
 
 ## Build with CMake
 
@@ -186,7 +186,13 @@ Optimized MLIR (runs the full O1-O8 pipeline):
 ```bash
 ./build-backend/vyoma --emit-opt-mlir program.vy
 ```
-`-O0`, `-O1` and `-O2` are accepted but currently ignored: the output is identical at every level. `--no-domain-opts` and `--parallel` are also accepted and ignored. `--emit-llvm` and `-o` do not exist yet, so there is no native-binary path.
+`-O0`, `-O1` and `-O2` are accepted but currently ignored: the output is identical at every level. `--no-domain-opts` and `--parallel` are also accepted and ignored. Stage 3 accepts `--emit-llvm` to write LLVM IR to standard output and `-o program` to lower, translate and link a native executable with the C runtime. Both require the backend build, `mlir-translate` and Clang.
+
+```bash
+./build-backend/vyoma --emit-llvm program.vy > program.ll
+./build-backend/vyoma -o program program.vy
+./program
+```
 
 ---
 
