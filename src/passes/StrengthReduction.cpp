@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
@@ -161,6 +162,22 @@ mlir::Value emitQuadraticComparison(mlir::PatternRewriter& rewriter, mlir::Locat
     return rewriter.create<mlir::arith::AndIOp>(loc, d2Valid, coreCond);
 }
 
+// Resolves a loaded value back to its defining store within the same block
+static mlir::Value resolveDefiningValue(mlir::Value v) {
+    if (!v) return v;
+    if (auto loadOp = v.getDefiningOp<mlir::memref::LoadOp>()) {
+        mlir::Value mem = loadOp.getMemref();
+        for (mlir::Operation* cur = loadOp->getPrevNode(); cur; cur = cur->getPrevNode()) {
+            if (auto storeOp = mlir::dyn_cast<mlir::memref::StoreOp>(cur)) {
+                if (storeOp.getMemref() == mem) {
+                    return storeOp.getValueToStore();
+                }
+            }
+        }
+    }
+    return v;
+}
+
 // O4: Full Elevation Strength Reduction Pattern
 struct ElevationStrengthReductionPattern : public mlir::OpRewritePattern<mlir::arith::CmpFOp> {
     using OpRewritePattern<mlir::arith::CmpFOp>::OpRewritePattern;
@@ -169,17 +186,20 @@ struct ElevationStrengthReductionPattern : public mlir::OpRewritePattern<mlir::a
                                         mlir::PatternRewriter& rewriter) const override {
         FP pred = cmp.getPredicate();
 
-        const bool lhsIsElev = isOpNamed(cmp.getLhs(), "vyoma.elevation");
-        const bool rhsIsElev = isOpNamed(cmp.getRhs(), "vyoma.elevation");
-        const bool lhsIsSinEl = isOpNamed(cmp.getLhs(), "vyoma.sin_elevation");
-        const bool rhsIsSinEl = isOpNamed(cmp.getRhs(), "vyoma.sin_elevation");
+        mlir::Value lhs = resolveDefiningValue(cmp.getLhs());
+        mlir::Value rhs = resolveDefiningValue(cmp.getRhs());
+
+        const bool lhsIsElev = isOpNamed(lhs, "vyoma.elevation");
+        const bool rhsIsElev = isOpNamed(rhs, "vyoma.elevation");
+        const bool lhsIsSinEl = isOpNamed(lhs, "vyoma.sin_elevation");
+        const bool rhsIsSinEl = isOpNamed(rhs, "vyoma.sin_elevation");
 
         const bool lhsIsTarget = lhsIsElev || lhsIsSinEl;
         const bool rhsIsTarget = rhsIsElev || rhsIsSinEl;
         if (lhsIsTarget == rhsIsTarget) return mlir::failure();
 
-        mlir::Operation* elev = (lhsIsTarget ? cmp.getLhs() : cmp.getRhs()).getDefiningOp();
-        mlir::Value mask = lhsIsTarget ? cmp.getRhs() : cmp.getLhs();
+        mlir::Operation* elev = (lhsIsTarget ? lhs : rhs).getDefiningOp();
+        mlir::Value mask = lhsIsTarget ? rhs : lhs;
         if (elev->getNumResults() != 1 || elev->getNumOperands() < 2)
             return mlir::failure();
 

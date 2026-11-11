@@ -7,5 +7,5 @@ TimeGrid window = Epoch("2026-10-01T00:00:00Z") to Epoch("2026-10-02T00:00:00Z")
 sweep (s in fleet, g in network) over (t in window) {
     SpatialVector<Frame::ECEF> p = s.position(t).in_frame(Frame::ECEF, t);
     Angle el = p.elevation(g, t);
-    when (el >= 10.0deg) { print(el); }
+    when (el >= 10.0deg) { print(t); }
 }
