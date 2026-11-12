@@ -30,6 +30,12 @@ void registerVyomaPasses() {
         return createElevationStrengthReductionPass();
     });
     mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
+        return createStepSkipPass();
+    });
+    mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
+        return createVisibilityPrunePass();
+    });
+    mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
         return createKeplerSpecializationPass();
     });
     mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
@@ -68,11 +74,17 @@ void buildVyomaOptimizationPipeline(mlir::OpPassManager& pm, const PipelineOptio
         pm.addPass(mlir::createCSEPass());
     }
 
+    if (options.optLevel >= 2)
+        pm.addPass(createVisibilityPrunePass());
+
     // 3. O1: Sweep dependency analysis and scheduling
     pm.addPass(createSweepSchedulePass());
 
     // 4. O4: Elevation strength reduction (quadratic dot-product & boundary handling)
     pm.addPass(createElevationStrengthReductionPass());
+
+    if (options.optLevel >= 2 && !options.enableParallel)
+        pm.addPass(createStepSkipPass());
 
     // 5. O2: Per-axis tabulation
     pm.addPass(createPerAxisTabulationPass());
