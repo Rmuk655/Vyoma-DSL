@@ -47,16 +47,16 @@ module {
       %24 = "vyoma.orbit_eval"(%22, %arg2) <{solver_mode = "unrolled_fixed8"}> {schedule_level = 2 : i64} : (!vyoma.orbit_prep, f64) -> !vyoma.vector<eci>
       %25 = "vyoma.lookup"(%21, %arg2) <{bounds_check}> : (!vyoma.tabulation_buffer, f64) -> !vyoma.matrix
       %26 = "vyoma.rotate"(%25, %24) {schedule_level = 2 : i64} : (!vyoma.matrix, !vyoma.vector<eci>) -> !vyoma.vector<ecef>
-      %27 = "vyoma.elevation"(%26, %arg1) {schedule_level = 2 : i64} : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
+      %27 = "vyoma.elevation"(%26, %arg1) {schedule_level = 2 : i64, skip_metric} : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
       memref.store %27, %alloca[] {schedule_level = 2 : i64} : memref<f64>
       %28 = memref.load %alloca[] {schedule_level = 2 : i64} : memref<f64>
       %29 = arith.cmpf oge, %28, %23 {schedule_level = 2 : i64} : f64
       scf.if %29 {
         %30 = memref.load %alloca[] : memref<f64>
         "vyoma.print"(%30) <{type_name = "val"}> : (f64) -> ()
-      } {schedule_level = 2 : i64}
+      } {schedule_level = 2 : i64, skip_guard}
       vyoma.yield
-    }) : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
+    }) {skip_min_el = 0.17453292519943295 : f64, skip_rate = 0.013114391180501134 : f64} : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
     return %c0_i32 : i32
   }
 }
