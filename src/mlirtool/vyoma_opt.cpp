@@ -14,6 +14,7 @@
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/DialectRegistry.h"
 #include "mlir/Tools/mlir-opt/MlirOptMain.h"
+#include "mlir/Transforms/Passes.h"
 
 int main(int argc, char** argv) {
     mlir::DialectRegistry registry;
@@ -31,6 +32,14 @@ int main(int argc, char** argv) {
 
     // Register Vyoma passes and pipelines
     vyoma::opt::registerVyomaPasses();
+
+    // Expose the same cleanups used by the driver for incremental benchmarks.
+    mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
+        return mlir::createCanonicalizerPass();
+    });
+    mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
+        return mlir::createCSEPass();
+    });
 
     mlir::registerPass([]() -> std::unique_ptr<mlir::Pass> {
         return vyoma::lowering::createSweepToLoopsPass();
