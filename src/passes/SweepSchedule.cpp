@@ -13,10 +13,20 @@ namespace vyoma::opt {
 
 namespace {
 
-// Safe purity detection using MLIR memory-effect interfaces
+// Reads may move only after checking that the entire sweep is write-free.
+bool bodyHasWrites(mlir::Operation* sweep) {
+    bool writes = false;
+    sweep->walk([&](mlir::Operation* op) {
+        if (mlir::isa<vyoma::dialect::SetFieldOp, vyoma::dialect::SetIndexOp>(op))
+            writes = true;
+    });
+    return writes;
+}
+
 bool isOperationPure(mlir::Operation* op) {
     if (!op) return false;
     if (op->hasTrait<mlir::OpTrait::IsTerminator>()) return false;
+    if (mlir::isa<vyoma::dialect::GetFieldOp, vyoma::dialect::IndexOp>(op)) return true;
     return mlir::isMemoryEffectFree(op);
 }
 
@@ -124,6 +134,7 @@ struct SweepSchedulePattern : public mlir::RewritePattern {
         mlir::Block& body = sweepOp->getRegion(0).front();
         const unsigned numAxes = body.getNumArguments();
         if (numAxes == 0) return mlir::failure();
+        const bool hasWrites = bodyHasWrites(sweepOp);
 
         // Map block arguments to bitmasks
         llvm::DenseMap<mlir::Value, uint32_t> argToAxisBit;
@@ -135,7 +146,7 @@ struct SweepSchedulePattern : public mlir::RewritePattern {
         bool changed = false;
 
         // 1. Level-0 Invariant Hoisting: iteratively hoist pure operations with deps == 0 before sweep
-        bool hoistedAny = true;
+        bool hoistedAny = !hasWrites;
         while (hoistedAny) {
             hoistedAny = false;
             for (auto it = body.begin(); it != body.end();) {
@@ -185,7 +196,8 @@ struct SweepSchedulePattern : public mlir::RewritePattern {
         body.walk([&](mlir::Operation* nestedOp) {
             if (nestedOp == sweepOp) return;
             if (nestedOp->getName().getStringRef().starts_with("vyoma.print") ||
-                !mlir::isMemoryEffectFree(nestedOp)) {
+                (!mlir::isMemoryEffectFree(nestedOp) &&
+                 !mlir::isa<vyoma::dialect::GetFieldOp, vyoma::dialect::IndexOp>(nestedOp))) {
                 if (!nestedOp->hasTrait<mlir::OpTrait::IsTerminator>()) {
                     bodyHasSideEffects = true;
                 }
@@ -272,7 +284,7 @@ struct SweepSchedulePattern : public mlir::RewritePattern {
                 continue;
 
             int64_t targetLevel = static_cast<int64_t>(scheduleOrder.size() - 1);
-            if (isOperationPure(&op)) {
+            if (!hasWrites && isOperationPure(&op)) {
                 uint32_t deps = computeOpDeps(&op, sweepOp, argToAxisBit, opDepsCache);
                 for (size_t lvl = 0; lvl < levelMasks.size(); ++lvl) {
                     if ((deps & ~levelMasks[lvl]) == 0) {
