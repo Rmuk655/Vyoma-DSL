@@ -172,7 +172,7 @@ static ExprNode* clone_lvalue(ExprNode* node){
 %type <axis_list> axis_list
 %type <str_val> arg_name
 %code {
-    #include "vyoma/lexer/token.h"
+    #include "lexer/token.h"
     
     extern char* yytext;
     extern int yylex(void);

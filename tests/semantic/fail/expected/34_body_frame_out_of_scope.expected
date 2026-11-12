@@ -1,0 +1,2 @@
+5:37: error: in_frame(Frame::Body, ...) is not supported: the Body frame is out of scope
+1 semantic error(s)

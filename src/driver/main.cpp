@@ -6,7 +6,7 @@
 #include <sstream>
 #include <iostream>
 
-#include "vyoma/lexer/lexer.h"
+#include "lexer/lexer.h"
 #include "ast.hpp"
 #include "visitor.hpp"
 #include "ast_printer.hpp"
@@ -118,7 +118,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] [-O0 | -O1 | -O2] [--no-domain-opts] [--parallel] [--dump-passes] <file.vy>\n", argv[0]);
         return 2;
     }
 
@@ -127,6 +127,10 @@ int main(int argc, char **argv)
     const char *outputPath = nullptr;
     bool no_ast_opt = false;
     bool checkRequested = false;
+    int optLevel = 2;
+    bool domainOpts = true;
+    bool parallel = false;
+    bool dumpPasses = false;
 
     for (int i = 1; i < argc; ++i)
     {
@@ -206,16 +210,21 @@ int main(int argc, char **argv)
         }
         else if (arg == "--no-domain-opts")
         {
-            // disable domain optimizations
+            domainOpts = false;
         }
         else if (arg == "--parallel")
         {
-            // enable parallel sweep tier
+            parallel = true;
         }
         else if (arg == "-O0" || arg == "-O1" || arg == "-O2")
         {
-            // optimization levels
+            optLevel = arg[2] - '0';
         }
+        else if (arg == "--dump-passes")
+        {
+            dumpPasses = true;
+        }
+
         else if (arg == "--no-ast-opt")
         {
             no_ast_opt = true;
@@ -228,7 +237,7 @@ int main(int argc, char **argv)
         else if (arg[0] == '-')
         {
             std::fprintf(stderr, "error: unknown flag '%s'\n", argv[i]);
-            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] <file.vy>\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] [-O0 | -O1 | -O2] [--no-domain-opts] [--parallel] [--dump-passes] <file.vy>\n", argv[0]);
             return 2;
         }
         else
@@ -398,7 +407,12 @@ int main(int argc, char **argv)
         if (mode == DriverMode::EmitOptMLIR || mode == DriverMode::EmitLLVM ||
             mode == DriverMode::CompileNative)
         {
-            if (mlir::failed(vyoma::mlirgen::runDomainOptimizations(*module)))
+            vyoma::mlirgen::DriverOptions driverOptions;
+            driverOptions.optLevel = optLevel;
+            driverOptions.domainOpts = domainOpts;
+            driverOptions.parallel = parallel;
+            driverOptions.dumpPasses = dumpPasses;
+            if (mlir::failed(vyoma::mlirgen::runDomainOptimizations(*module, driverOptions)))
             {
                 std::fprintf(stderr, "error: domain optimizations failed on '%s'\n", filepath);
                 delete vyoma_ast_root;

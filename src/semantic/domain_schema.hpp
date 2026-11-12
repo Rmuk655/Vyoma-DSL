@@ -15,6 +15,7 @@ struct FieldSchema {
     TypeKind expected_kind;
     bool is_mandatory;
     std::function<ExprNode*(const std::string&, int, int)> default_fn;
+    FrameKind expected_frame = FrameKind::Unknown;
 };
 
 struct StructSchema {
@@ -80,6 +81,14 @@ public:
                 "Sensor",
                 {
                     {"fov", TypeKind::FOV, true, nullptr},
+                    {"boresight", TypeKind::SpatialVector, false, [](const std::string&, int l, int c) -> ExprNode* {
+                        auto* t = new TypeNode("SpatialVector", {new TypeNode("Frame::Body", l, c)}, l, c);
+                        return new TypeConstructorNode(t, {
+                            new Argument("x", new LiteralNode("0.0", "Double", l, c)),
+                            new Argument("y", new LiteralNode("0.0", "Double", l, c)),
+                            new Argument("z", new LiteralNode("1.0", "Double", l, c)),
+                        }, l, c);
+                    }, FrameKind::Body},
                     {"range_limit", TypeKind::Distance, false, [](const std::string& /*var_name*/, int l, int c) {
                         return new LiteralNode("10000.0km", "Distance", l, c);
                     }}

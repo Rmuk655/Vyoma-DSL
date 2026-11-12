@@ -1,0 +1,15 @@
+Orbit orbit = Keplerian(a: 7000.0km, e: 0.05, i: 51.6deg, raan: 40.0deg, argp: 30.0deg, nu: 10.0deg);
+Satellite sat = Satellite { orbit: orbit };
+SpatialVector<Frame::ECI> p = sat.orbit.pos;
+SpatialVector<Frame::ECI> v = sat.orbit.vel;
+print(p.x);
+print(p.y);
+print(p.z);
+print(v.x);
+print(v.y);
+print(v.z);
+Epoch later = Epoch("2000-01-01T12:20:00Z");
+SpatialVector<Frame::ECI> q = sat.position(later);
+print(q.x);
+print(q.y);
+print(q.z);

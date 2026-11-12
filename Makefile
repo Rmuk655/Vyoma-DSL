@@ -1,7 +1,7 @@
 CXX := g++
 
 BUILD_DIR := build
-CXXFLAGS := -std=c++17 -Iinclude -Isrc -Isrc/parser -I$(BUILD_DIR)
+CXXFLAGS := -std=c++17 -Isrc -Isrc/parser -I$(BUILD_DIR)
 LEXER_SRC := src/lexer/lexer.l
 LEXER_OUT := $(BUILD_DIR)/lexer.yy.cc
 
@@ -11,7 +11,7 @@ PARSER_HDR := $(BUILD_DIR)/vyoma.tab.h
 
 TARGET := $(BUILD_DIR)/vyoma
 
-HEADERS := $(shell find src include -type f \( -name '*.hpp' -o -name '*.h' \))
+HEADERS := $(shell find src -type f \( -name '*.hpp' -o -name '*.h' \))
 
 SOURCES := \
 	src/driver/main.cpp \

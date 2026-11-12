@@ -1,0 +1,2 @@
+4:12: error: type 'Sensor' has no attribute 'gain'
+1 semantic error(s)

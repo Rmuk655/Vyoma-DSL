@@ -1,10 +1,7 @@
 name: Vyoma CI
 
+# Automatic runs are disabled (no Actions minutes left); run manually from the Actions tab.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +10,6 @@ permissions:
 jobs:
   frontend:
     name: Frontend build and full regression suite
-    if: github.head_ref != 'feature/vyoma-mlir-codegen'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +28,6 @@ jobs:
 
   mlir-backend:
     name: MLIR dialect backend build
-    if: github.head_ref != 'feature/vyoma-mlir-codegen'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -53,10 +48,11 @@ jobs:
             -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
       - name: Build backend targets
         run: cmake --build build-backend --parallel 2
+      - name: Run backend test suites (passes, native codegen, optimizations)
+        run: cmake --build build-backend --target test-backend
 
   mlir-integration:
     name: MLIR end-to-end generation and verification
-    if: github.head_ref != 'feature/vyoma-mlir-codegen'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

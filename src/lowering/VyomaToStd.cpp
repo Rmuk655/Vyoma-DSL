@@ -1141,6 +1141,39 @@ private:
     const mlir::TypeConverter& typeConverter;
 };
 
+// Lowers AttitudeLaw::TargetTracking(target) to the attitude pair with kind 2.
+// The target slot stays 0: only Body-frame pointing would read it, and the
+// Body frame is out of scope (decision I12).
+struct TargetTrackingCallOpLowering
+    : public mlir::OpRewritePattern<vyoma::dialect::CallOp> {
+    TargetTrackingCallOpLowering(mlir::MLIRContext* context,
+                                 const mlir::TypeConverter& typeConverter)
+        : OpRewritePattern(context), typeConverter(typeConverter) {}
+
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::CallOp op,
+                                        mlir::PatternRewriter& rewriter) const override {
+        auto callee = op->getAttrOfType<mlir::StringAttr>("callee");
+        if (!callee || callee.getValue() != "AttitudeLaw::TargetTracking" ||
+            op->getNumOperands() != 1 || op->getNumResults() != 1)
+            return mlir::failure();
+
+        auto vecType = mlir::dyn_cast<mlir::VectorType>(
+            typeConverter.convertType(op.getResult(0).getType()));
+        if (!vecType || vecType.getNumElements() != 2 || !vecType.getElementType().isF64())
+            return mlir::failure();
+
+        mlir::Location loc = op.getLoc();
+        mlir::Value kindVal = f64Constant(loc, 2.0, rewriter);
+        mlir::Value targetVal = f64Constant(loc, 0.0, rewriter);
+        rewriter.replaceOpWithNewOp<mlir::vector::FromElementsOp>(
+            op, vecType, mlir::ValueRange{kindVal, targetVal});
+        return mlir::success();
+    }
+
+private:
+    const mlir::TypeConverter& typeConverter;
+};
+
 // Lowers string literals to a global and a pointer-length pair
 struct ConstStringOpLowering
     : public mlir::OpRewritePattern<vyoma::dialect::ConstStringOp> {
@@ -1996,6 +2029,68 @@ mlir::Value sineElevation(mlir::Location loc, mlir::Value position,
     return rewriter.create<mlir::arith::DivFOp>(loc, dot, norm);
 }
 
+// Lowers v.in_frame(Frame::ENU, station): the ECEF offset from the station
+// rotated into the local East-North-Up axes
+struct EnuCallOpLowering
+    : public mlir::OpRewritePattern<vyoma::dialect::CallOp> {
+    explicit EnuCallOpLowering(mlir::MLIRContext* context)
+        : OpRewritePattern(context) {}
+
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::CallOp op,
+                                        mlir::PatternRewriter& rewriter) const override {
+        auto callee = op->getAttrOfType<mlir::StringAttr>("callee");
+        if (!callee || callee.getValue() != "to_enu" ||
+            op->getNumOperands() != 2 || op->getNumResults() != 1)
+            return mlir::failure();
+
+        mlir::Value position = op->getOperand(0);
+        mlir::Value station = op->getOperand(1);
+        auto positionType = mlir::dyn_cast<mlir::VectorType>(position.getType());
+        auto stationType = mlir::dyn_cast<mlir::MemRefType>(station.getType());
+        if (!positionType || positionType.getNumElements() != 3 ||
+            !stationType || stationType.getRank() != 1)
+            return mlir::failure();
+
+        mlir::Location loc = op.getLoc();
+        mlir::Value stationPos = stationPosition(loc, station, rewriter);
+        auto offset = [&](int64_t axis) -> mlir::Value {
+            return rewriter.create<mlir::arith::SubFOp>(
+                loc, rewriter.create<mlir::vector::ExtractOp>(loc, position, axis),
+                rewriter.create<mlir::vector::ExtractOp>(loc, stationPos, axis));
+        };
+        mlir::Value dx = offset(0);
+        mlir::Value dy = offset(1);
+        mlir::Value dz = offset(2);
+
+        mlir::Value lat = loadStationField(loc, station, 0, rewriter);
+        mlir::Value lon = loadStationField(loc, station, 1, rewriter);
+        mlir::Value sinLat = rewriter.create<mlir::math::SinOp>(loc, lat);
+        mlir::Value cosLat = rewriter.create<mlir::math::CosOp>(loc, lat);
+        mlir::Value sinLon = rewriter.create<mlir::math::SinOp>(loc, lon);
+        mlir::Value cosLon = rewriter.create<mlir::math::CosOp>(loc, lon);
+        auto mul = [&](mlir::Value a, mlir::Value b) -> mlir::Value {
+            return rewriter.create<mlir::arith::MulFOp>(loc, a, b);
+        };
+        auto add = [&](mlir::Value a, mlir::Value b) -> mlir::Value {
+            return rewriter.create<mlir::arith::AddFOp>(loc, a, b);
+        };
+        auto sub = [&](mlir::Value a, mlir::Value b) -> mlir::Value {
+            return rewriter.create<mlir::arith::SubFOp>(loc, a, b);
+        };
+
+        // e = -sin(lon) dx + cos(lon) dy
+        mlir::Value east = sub(mul(cosLon, dy), mul(sinLon, dx));
+        // n = -sin(lat) (cos(lon) dx + sin(lon) dy) + cos(lat) dz
+        mlir::Value horizontal = add(mul(cosLon, dx), mul(sinLon, dy));
+        mlir::Value north = sub(mul(cosLat, dz), mul(sinLat, horizontal));
+        // u = cos(lat) (cos(lon) dx + sin(lon) dy) + sin(lat) dz
+        mlir::Value up = add(mul(cosLat, horizontal), mul(sinLat, dz));
+
+        rewriter.replaceOp(op, makeVector(loc, {east, north, up}, rewriter));
+        return mlir::success();
+    }
+};
+
 // Lowers ground asset construction to its row representation
 struct GroundAssetConstructOpLowering
     : public mlir::OpRewritePattern<vyoma::dialect::ConstructOp> {
@@ -2446,12 +2541,14 @@ struct SensorConstructOpLowering
 
         mlir::Value fov;
         mlir::Value rangeLimit;
+        mlir::Value boresight;
         for (unsigned index = 0; index < op->getNumOperands(); ++index) {
             auto name = mlir::dyn_cast<mlir::StringAttr>(names[index]);
             if (!name) return mlir::failure();
             mlir::Value value = op->getOperand(index);
             if (name.getValue() == "fov") fov = value;
             else if (name.getValue() == "range_limit") rangeLimit = value;
+            else if (name.getValue() == "boresight") boresight = value;
         }
 
         if (!fov) return mlir::failure();
@@ -2478,9 +2575,18 @@ struct SensorConstructOpLowering
         store(2, rewriter.create<mlir::vector::ExtractOp>(loc, fov, 0));
         store(3, rewriter.create<mlir::vector::ExtractOp>(loc, fov, 1));
         store(4, rewriter.create<mlir::vector::ExtractOp>(loc, fov, 2));
-        store(5, zero);
-        store(6, zero);
-        store(7, one);
+        auto boresightType = boresight
+            ? mlir::dyn_cast<mlir::VectorType>(boresight.getType())
+            : mlir::VectorType();
+        if (boresightType && boresightType.getNumElements() == 3) {
+            store(5, rewriter.create<mlir::vector::ExtractOp>(loc, boresight, 0));
+            store(6, rewriter.create<mlir::vector::ExtractOp>(loc, boresight, 1));
+            store(7, rewriter.create<mlir::vector::ExtractOp>(loc, boresight, 2));
+        } else {
+            store(5, zero);
+            store(6, zero);
+            store(7, one);
+        }
 
         rewriter.replaceOp(op, row);
         return mlir::success();
@@ -2516,6 +2622,17 @@ struct SensorGetFieldOpLowering
         if (field == "fov") {
             llvm::SmallVector<mlir::Value, 3> elements;
             for (int64_t idx = 2; idx <= 4; ++idx) {
+                mlir::Value indexVal = indexConstant(loc, idx, rewriter);
+                elements.push_back(rewriter.create<mlir::memref::LoadOp>(
+                    loc, op.getObject(), mlir::ValueRange{indexVal}));
+            }
+            rewriter.replaceOp(op, makeVector(loc, elements, rewriter));
+            return mlir::success();
+        }
+
+        if (field == "boresight") {
+            llvm::SmallVector<mlir::Value, 3> elements;
+            for (int64_t idx = 5; idx <= 7; ++idx) {
                 mlir::Value indexVal = indexConstant(loc, idx, rewriter);
                 elements.push_back(rewriter.create<mlir::memref::LoadOp>(
                     loc, op.getObject(), mlir::ValueRange{indexVal}));
@@ -2576,6 +2693,64 @@ struct OrbitGetFieldOpLowering
             return mlir::success();
         }
 
+                if (field == "pos" || field == "vel") {
+            // ECI state at the orbit's own epoch (mean anomaly in slot 5)
+            auto get = [&](int64_t index) {
+                return rewriter.create<mlir::vector::ExtractOp>(loc, op.getObject(), index).getResult();
+            };
+            auto mul = [&](mlir::Value x, mlir::Value y) {
+                return rewriter.create<mlir::arith::MulFOp>(loc, x, y).getResult();
+            };
+            auto sub = [&](mlir::Value x, mlir::Value y) {
+                return rewriter.create<mlir::arith::SubFOp>(loc, x, y).getResult();
+            };
+            auto add = [&](mlir::Value x, mlir::Value y) {
+                return rewriter.create<mlir::arith::AddFOp>(loc, x, y).getResult();
+            };
+            auto sin = [&](mlir::Value x) { return rewriter.create<mlir::math::SinOp>(loc, x).getResult(); };
+            auto cos = [&](mlir::Value x) { return rewriter.create<mlir::math::CosOp>(loc, x).getResult(); };
+            mlir::Value a = get(0), e = get(1), M = get(5);
+            mlir::Value one = f64Constant(loc, 1.0, rewriter);
+            mlir::Value E = add(M, mul(e, sin(M)));
+            for (int iteration = 0; iteration < 10; ++iteration) {
+                mlir::Value residual = sub(sub(E, mul(e, sin(E))), M);
+                mlir::Value slope = sub(one, mul(e, cos(E)));
+                E = sub(E, rewriter.create<mlir::arith::DivFOp>(loc, residual, slope));
+            }
+            mlir::Value sinE = sin(E), cosE = cos(E);
+            mlir::Value root = rewriter.create<mlir::math::SqrtOp>(loc, sub(one, mul(e, e)));
+            mlir::Value xp, yp;
+            if (field == "pos") {
+                xp = mul(a, sub(cosE, e));
+                yp = mul(a, mul(root, sinE));
+            } else {
+                // speed factor n * a / (1 - e cos E), with n = sqrt(mu / a^3)
+                mlir::Value n = rewriter.create<mlir::math::SqrtOp>(loc,
+                    rewriter.create<mlir::arith::DivFOp>(loc,
+                        f64Constant(loc, MU_EARTH, rewriter), mul(a, mul(a, a))));
+                mlir::Value k = rewriter.create<mlir::arith::DivFOp>(loc,
+                    mul(n, a), sub(one, mul(e, cosE)));
+                xp = rewriter.create<mlir::arith::NegFOp>(loc, mul(k, sinE));
+                yp = mul(k, mul(root, cosE));
+            }
+            mlir::Value ci = cos(get(2)), si = sin(get(2));
+            mlir::Value cr = cos(get(3)), sr = sin(get(3));
+            mlir::Value cw = cos(get(4)), sw = sin(get(4));
+            llvm::SmallVector<mlir::Value, 3> p{
+                sub(mul(cr, cw), mul(sr, mul(sw, ci))),
+                add(mul(sr, cw), mul(cr, mul(sw, ci))),
+                mul(sw, si)};
+            llvm::SmallVector<mlir::Value, 3> q{
+                sub(rewriter.create<mlir::arith::NegFOp>(loc, mul(cr, sw)), mul(sr, mul(cw, ci))),
+                add(rewriter.create<mlir::arith::NegFOp>(loc, mul(sr, sw)), mul(cr, mul(cw, ci))),
+                mul(cw, si)};
+            llvm::SmallVector<mlir::Value, 3> state;
+            for (unsigned axis = 0; axis < 3; ++axis)
+                state.push_back(add(mul(xp, p[axis]), mul(yp, q[axis])));
+            rewriter.replaceOp(op, makeVector(loc, state, rewriter));
+            return mlir::success();
+        }
+
         return mlir::failure();
     }
 };
@@ -2621,6 +2796,10 @@ struct FovGetFieldOpLowering
         int64_t index = -1;
         if (field == "half_angle" || field == "azimuth") index = 1;
         else if (field == "elevation") index = 2;
+        // SpatialVector components share the vector<3xf64> layout
+        else if (field == "x") index = 0;
+        else if (field == "y") index = 1;
+        else if (field == "z") index = 2;
 
         if (index < 0) return mlir::failure();
 
@@ -3173,7 +3352,7 @@ struct OrbitEvalOpLowering
                 loc, rewriter.create<mlir::arith::MulFOp>(loc, cosRaan, sinArgp)),
             rewriter.create<mlir::arith::MulFOp>(loc, sinRaan,
                 rewriter.create<mlir::arith::MulFOp>(loc, cosArgp, cosI)));
-        mlir::Value qY = rewriter.create<mlir::arith::SubFOp>(
+        mlir::Value qY = rewriter.create<mlir::arith::AddFOp>(
             loc, rewriter.create<mlir::arith::NegFOp>(
                 loc, rewriter.create<mlir::arith::MulFOp>(loc, sinRaan, sinArgp)),
             rewriter.create<mlir::arith::MulFOp>(loc, cosRaan,
@@ -3619,6 +3798,7 @@ struct VyomaToStdPass
         patterns.add<SpatialVectorConstructOpLowering>(ctx, typeConverter);
         patterns.add<FrameSymbolOpLowering>(ctx);
         patterns.add<SensorSymbolOpLowering, AttitudeLawSymbolOpLowering>(ctx, typeConverter);
+        patterns.add<TargetTrackingCallOpLowering>(ctx, typeConverter);
         patterns.add<ConstStringOpLowering>(ctx, typeConverter);
         // Register the domain operations with standard MLIR lowerings
         patterns.add<GroundAssetConstructOpLowering>(ctx, typeConverter);
@@ -3635,6 +3815,7 @@ struct VyomaToStdPass
         patterns.add<OrbitGetFieldOpLowering, CollectionSizeGetFieldOpLowering,
                      FovGetFieldOpLowering>(ctx);
         patterns.add<VectorCallOpLowering>(ctx, typeConverter);
+        patterns.add<EnuCallOpLowering>(ctx);
         patterns.add<DomainMethodCallOpLowering>(ctx, typeConverter);
         patterns.add<KeplerianCallOpLowering, CartesianStateCallOpLowering,
                      FovCallOpLowering>(ctx, typeConverter);

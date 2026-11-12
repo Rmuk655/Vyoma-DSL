@@ -9,7 +9,7 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <string>
-#include "vyoma/lexer/token.h"
+#include "lexer/token.h"
 
 VyomaLVal vyoma_lval;
 int vyoma_line = 1;

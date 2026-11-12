@@ -2,7 +2,7 @@
 // A real parser will call the lexer the same way: ask for one token at a time.
 #pragma once
 #include <cstdio>
-#include "vyoma/lexer/tokeninfo.h"
+#include "lexer/tokeninfo.h"
 
 namespace vyoma
 {

@@ -1,0 +1,2 @@
+1:14: error: field 'boresight' in Sensor expects SpatialVector<Frame::Body>, but got 'SpatialVector<Frame::ECI>'
+1 semantic error(s)

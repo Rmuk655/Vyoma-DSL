@@ -21,7 +21,16 @@ mlir::OwningOpRef<mlir::ModuleOp> generate(mlir::MLIRContext& ctx,
 
 void registerDomainOptimizations(mlir::RewritePatternSet& patterns);
 
-mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module);
+struct DriverOptions {
+    int optLevel = 2;
+    bool domainOpts = true;
+    bool parallel = false;
+    bool dumpPasses = false;
+};
+
+mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module,
+                                           const DriverOptions& driver = {});
+
 
 }  // namespace mlirgen
 }  // namespace vyoma

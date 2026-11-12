@@ -1,0 +1,12 @@
+GroundStation gs = GroundStation { latitude: 40.01deg, longitude: -105.27deg };
+Target obs = Target { latitude: 34.05deg, longitude: -118.24deg };
+AttitudeLaw law1 = AttitudeLaw::NadirPointing;
+AttitudeLaw law2 = AttitudeLaw::TargetTracking(target: gs);
+AttitudeLaw law3 = AttitudeLaw::TargetTracking(target: obs);
+AttitudeLaw law4 = AttitudeLaw::TargetTracking(gs);
+Orbit o = Keplerian(a: 7000.0km, e: 0.001, i: 98.2deg, raan: 0.0deg, argp: 0.0deg, nu: 0.0deg);
+Satellite s = Satellite { orbit: o, attitude: law2 };
+s.attitude = law3;
+Satellite s2 = Satellite { orbit: o, attitude: AttitudeLaw::TargetTracking(target: obs) };
+print(s.mass);
+print(s2.mass);

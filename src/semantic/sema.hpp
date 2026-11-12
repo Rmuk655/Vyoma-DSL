@@ -783,6 +783,10 @@ public:
         }
     }
 
+    static bool is_ground_asset_kind(TypeKind k) {
+        return k == TypeKind::GroundStation || k == TypeKind::Target || k == TypeKind::GroundAsset;
+    }
+
     void visit(ArrayLiteralNode* node) override {
         if (node->elements.empty()) {
             // Empty array literal: type will be inferred from context if available, else default to Error or Any
@@ -800,6 +804,9 @@ public:
             } else if (common_type != et) {
                 if (common_type->is_numeric() && et->is_numeric()) {
                     common_type = types_.double_type();
+                } else if (is_ground_asset_kind(common_type->kind) && is_ground_asset_kind(et->kind)) {
+                    // GroundStation and Target mix into a GroundNetwork (whitepaper 2.4)
+                    common_type = types_.groundasset_type();
                 } else if (!common_type->is_error() && !et->is_error()) {
                     diag_.error(node->line, node->col,
                                 "array elements must have consistent types: " +
@@ -919,6 +926,12 @@ public:
             }
         }
 
+        if (ot->kind == TypeKind::Sensor) {
+            if (field == "fov") { set_type(node, types_.fov_type()); return; }
+            if (field == "boresight") { set_type(node, types_.get_spatial_vector(FrameKind::Body)); return; }
+            if (field == "range_limit") { set_type(node, types_.distance_type()); return; }
+        }
+
         diag_.error(node->line, node->col, "type '" + ot->to_string() + "' has no attribute '" + field + "'");
         set_type(node, types_.error_type());
     }
@@ -1003,6 +1016,34 @@ public:
                     diag_.error(node->line, node->col,
                                 "first argument to in_frame() must be Frame::ECI, Frame::ECEF, Frame::ENU, or Frame::Body");
                     set_type(node, types_.error_type());
+                    return;
+                }
+                if (target == FrameKind::Body) {
+                    // Attitude and the Body frame are out of scope (decision I12)
+                    diag_.error(node->line, node->col,
+                                "in_frame(Frame::Body, ...) is not supported: the Body frame is out of scope");
+                    set_type(node, types_.error_type());
+                    return;
+                }
+                if (target == FrameKind::ENU) {
+                    // v.in_frame(Frame::ENU, ground_target): offset from the asset in its local axes
+                    if (argc != 2) {
+                        diag_.error(node->line, node->col,
+                                    "in_frame(Frame::ENU, ...) expects a GroundStation or Target as its second argument");
+                    } else {
+                        const Type* anchor = get_type(node->args[1]->value);
+                        if (!is_ground_asset_kind(anchor->kind) && !anchor->is_error()) {
+                            diag_.error(node->line, node->col,
+                                        "second argument to in_frame(Frame::ENU, ...) must be GroundStation or Target, got '" +
+                                        anchor->to_string() + "'");
+                        }
+                    }
+                    if (ot->frame != FrameKind::ECEF) {
+                        diag_.error(node->line, node->col,
+                                    "in_frame(Frame::ENU, ...) requires a SpatialVector<Frame::ECEF>, got '" +
+                                    ot->to_string() + "'");
+                    }
+                    set_type(node, types_.get_spatial_vector(FrameKind::ENU));
                     return;
                 }
                 if (argc == 2 && get_type(node->args[1]->value)->kind != TypeKind::Epoch &&
@@ -1674,6 +1715,13 @@ public:
                                 "field '" + field->name + "' in " + type_name +
                                 " expects type with kind " + std::to_string(static_cast<int>(it->expected_kind)) +
                                 ", but got '" + val_type->to_string() + "'");
+                }
+                else if (!val_type->is_error() && it->expected_frame != FrameKind::Unknown &&
+                         val_type->frame != it->expected_frame) {
+                    diag_.error(node->line, node->col,
+                                "field '" + field->name + "' in " + type_name +
+                                " expects SpatialVector<Frame::" + frame_to_string(it->expected_frame) +
+                                ">, but got '" + val_type->to_string() + "'");
                 }
             }
         }

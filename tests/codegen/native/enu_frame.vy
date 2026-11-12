@@ -1,0 +1,14 @@
+GroundStation gs = GroundStation { label: "Eq", latitude: 0.0deg, longitude: 0.0deg };
+SpatialVector<Frame::ECEF> above = SpatialVector<Frame::ECEF>(x: 7000000.0, y: 0.0, z: 0.0);
+SpatialVector<Frame::ENU> e1 = above.in_frame(Frame::ENU, gs);
+print(e1.x);
+print(e1.y);
+print(e1.z);
+SpatialVector<Frame::ECEF> east = SpatialVector<Frame::ECEF>(x: 6378137.0, y: 1000.0, z: 0.0);
+SpatialVector<Frame::ENU> e2 = east.in_frame(Frame::ENU, gs);
+print(e2.x);
+Target t = Target { latitude: 90.0deg, longitude: 0.0deg };
+SpatialVector<Frame::ECEF> north = SpatialVector<Frame::ECEF>(x: 1000.0, y: 0.0, z: 6356752.314245);
+SpatialVector<Frame::ENU> e3 = north.in_frame(Frame::ENU, t);
+print(e3.y);
+print(e3.z);

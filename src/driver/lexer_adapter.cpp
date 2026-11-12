@@ -1,8 +1,8 @@
 // lexer_adapter.cpp -- connects the driver to the flex lexer (src/lexer/lexer.l).
 #include <cstdio>
 #include <cstdlib>
-#include "vyoma/lexer/lexer.h"
-#include "vyoma/lexer/token.h"
+#include "lexer/lexer.h"
+#include "lexer/token.h"
 
 using namespace vyoma;
 using namespace std;

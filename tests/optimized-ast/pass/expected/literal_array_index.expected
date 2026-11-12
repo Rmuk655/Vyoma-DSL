@@ -1,4 +1,0 @@
-Program
-|   `-- VarDecl 'result' 1:1
-|       |-- Type 'Int' 1:1
-|       `-- Literal '20' <Int> 1:19

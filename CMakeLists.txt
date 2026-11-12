@@ -241,7 +241,6 @@ if(VYOMA_BUILD_BACKEND)
 endif()
 
 target_include_directories(vyoma PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/parser
     ${CMAKE_CURRENT_BINARY_DIR}

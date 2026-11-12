@@ -929,6 +929,17 @@ public:
                 return;
             }
 
+            // ECEF-to-ENU conversion anchored at a GroundStation or Target
+            if (receiverType->frame == semantic::FrameKind::ECEF &&
+                resultType->frame == semantic::FrameKind::ENU && args.size() == 2) {
+                // args[0] is the Frame::ENU symbol, args[1] the ground asset
+                auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
+                returnValue = emit1(opname::Call, l, results[0], {obj, args[1]},
+                                    {builder.getNamedAttr("callee", builder.getStringAttr("to_enu")),
+                                     builder.getNamedAttr("arg_names", emptyNames)});
+                return;
+            }
+
             if (receiverType->frame != semantic::FrameKind::ECI ||
                 resultType->frame != semantic::FrameKind::ECEF) {
                 fail(l) << "MLIR generation currently supports only ECI-to-ECEF "
@@ -1315,13 +1326,19 @@ void registerDomainOptimizations(mlir::RewritePatternSet& patterns) {
     vyoma::opt::populatePerAxisTabulationPatterns(patterns);
 }
 
-mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module) {
+mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module,
+                                           const DriverOptions& driver) {
     mlir::PassManager pm(module.getContext());
     vyoma::opt::PipelineOptions options;
-    options.enableDomainOpts = true;
-    options.enableStandardOpts = true;
-    options.optLevel = 2;
+    options.enableDomainOpts = driver.domainOpts;
+    options.enableStandardOpts = driver.optLevel >= 2;
+    options.enableParallel = driver.parallel;
+    options.optLevel = driver.optLevel;
     vyoma::opt::buildVyomaOptimizationPipeline(pm, options);
+    if (driver.dumpPasses) {
+        pm.printAsTextualPipeline(llvm::errs());
+        llvm::errs() << '\n';
+    }
     return pm.run(module);
 }
 
