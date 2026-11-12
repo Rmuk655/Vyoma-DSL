@@ -1,0 +1,5 @@
++scf.while
++scf.condition
++arith.minsi
++arith.fptosi
+-vyoma.sweep
