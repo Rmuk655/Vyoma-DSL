@@ -91,13 +91,10 @@ From the project root:
 cmake --build build --target test-frontend
 ```
 
-Or from inside `build/`:
+Or use `make test` from the repository root. In a CMake build directory,
+`make test` runs the CTest runtime checks instead.
 
-```bash
-make test
-```
-
-This runs six suites: the lexer suite (`tests/lexer`, 20 tests), the parser smoke suite
+The frontend target runs six suites: the lexer suite (`tests/lexer`, 20 tests), the parser smoke suite
 (`tests/parser`, 17), the parser requirement suite (`tests/vyoma_parser_tests`, 56), the
 AST golden suite (`tests/ast`, 34), the semantic suite (`tests/semantic`, 40), and the
 optimized-AST suite (`tests/optimized-ast`, 29).
@@ -143,7 +140,7 @@ cmake --build build-backend --target test-backend   # the three backend suites b
 bash tests/run_pass_tests.sh         -b ./build-backend/vyoma-opt   # one pass at a time (tests/passes)
 bash tests/run_codegen_tests.sh      -b ./build-backend/vyoma       # MLIR goldens, flags, round trip
 bash tests/run_optimization_tests.sh -b ./build-backend/vyoma       # O1-O8 effects (tests/optimizations)
-./bench/run.sh 72 16 500                                            # benchmark V0 to V5
+./bench/run.sh --compiler build-backend/vyoma                      # compiler benchmarks V0–V3
 ```
 
 The full command list is under "Command Reference" below.
@@ -166,13 +163,15 @@ Each pass has its own flag:
 | O6 | `--vyoma-mem2reg-lite` |
 | O7 | `--vyoma-when-hoist` |
 | O8 | `--vyoma-parallel-sweep` |
+| Step skipping | `--vyoma-step-skip` |
+| Visibility pruning | `--vyoma-visibility-prune` |
 | All | `--vyoma-pipeline` |
 
 Lowering flags: `--convert-vyoma-sweep-to-loops`, `--convert-vyoma-to-std`.
 
-The full pipeline also takes options: `--vyoma-pipeline=enable-parallel=true` (O8), `--vyoma-pipeline=enable-domain-opts=false` (V0 baseline), `--vyoma-pipeline=opt-level=0`. The `vyoma` driver does not forward `--parallel`, `--no-domain-opts` or `-O0/-O1/-O2` to them yet (Section 5).
+The full pipeline also takes options: `--vyoma-pipeline=enable-parallel=true` (O8), `--vyoma-pipeline=enable-domain-opts=false` (V0 baseline), `--vyoma-pipeline=opt-level=0`. The driver forwards `--parallel`, `--no-domain-opts` and `-O0/-O1/-O2`. `--dump-passes` prints the selected pipeline to stderr.
 
-**To do (not covered by tests yet):** `--convert-vyoma-sweep-to-loops` (stops with `cannot infer dynamic collection bound for sweep axis 0`) and `--convert-vyoma-to-std` (segmentation fault) are assigned to Jeshwanth. O4, O6, O7 and O8 do not fire through the driver yet, so they have no tests; add them with the fix.
+The backend target verifies native code generation, numerical reference values, mutation regressions, predictive skipping, optimization effects, and all paper demos.
 
 ---
 
@@ -186,7 +185,7 @@ Optimized MLIR (runs the full O1-O8 pipeline):
 ```bash
 ./build-backend/vyoma --emit-opt-mlir program.vy
 ```
-`-O0`, `-O1` and `-O2` are accepted but currently ignored: the output is identical at every level. `--no-domain-opts` and `--parallel` are also accepted and ignored. Stage 3 accepts `--emit-llvm` to write LLVM IR to standard output and `-o program` to lower, translate and link a native executable with the C runtime. Both require the backend build, `mlir-translate` and Clang.
+`-O2` is the default. `-O0` and `--no-domain-opts` run canonicalization only; `-O1` runs domain passes without the standard MLIR cleanups or predictive skipping. `--parallel` enables O8 for eligible sweeps and disables predictive skipping. Stage 3 accepts `--emit-llvm` to write LLVM IR to standard output and `-o program` to lower, translate and link a native executable with the C runtime. Both require the backend build, `mlir-translate` and Clang.
 
 ```bash
 ./build-backend/vyoma --emit-llvm program.vy > program.ll
@@ -209,26 +208,42 @@ diff -u before.mlir after.mlir
 
 ### Running Benchmarks
 
-Measure unoptimized baseline (V0) against incremental optimization levels (V1..V5):
-```bash
-./bench/run.sh
-```
-`bench/run.sh` compiles `bench/bench_optimizations.cpp` with g++ (OpenMP) into `build/bench_optimizations` and runs it. Parameters are `[satellites] [stations] [timesteps]`:
-```bash
-./bench/run.sh 72 16 500
-```
-It benchmarks the C++ kernels in `src/lowering/kernels.cpp`, not the MLIR pipeline output. Reference run (72 satellites, 16 stations, 500 steps, 20 threads; all stages found the same 7284 contacts):
+`bench/run.sh` compiles the same Vyoma workload into V0–V3 binaries, plus direct
+`vyoma -O0` and `vyoma -O2` builds. It checks identical output, measures repeated
+native execution, and isolates predictive skipping with an additional V3+skip
+configuration. Separate instrumented binaries count elevation predicates.
 
-| Stage | Wall time (ms) | Speedup vs V0 |
-|---|---:|---:|
-| V0 baseline | 371.93 | 1.00x |
-| V1 +O1/O3 | 280.56 | 1.33x |
-| V2 +O2 | 43.64 | 8.52x |
-| V3 +O4 | 5.75 | 64.69x |
-| V4 +O5 | 3.29 | 112.90x |
-| V5 +O8 (OpenMP) | 14.08 | 26.42x |
+```bash
+bash bench/run.sh --compiler build-backend/vyoma
+bash bench/run.sh --satellites 8 --stations 8 --steps 8641 --repetitions 7
+```
 
-V5 is slower than V4 at this problem size (thread overhead outweighs the work).
+See [bench/results.md](bench/results.md) for measurements, exact configurations,
+and limitations, and `bench/results.json` for raw samples. The original handwritten
+C++ microbenchmark remains available as `bash bench/run.sh --kernels 72 16 500`.
+Its numbers are separate from compiler speedups.
+
+### Paper examples and predictive skipping
+
+Run `bash demos/run.sh build-backend/vyoma` to verify the executable examples for
+sections 3.1–3.5 against saved output at four compiler settings. See
+[demos/README.md](demos/README.md) for input adaptations and output descriptions.
+
+Serial `-O2` runs `--vyoma-step-skip` after O4 and before tabulation/lowering.
+It matches a single visibility guard with no observable work outside the guard,
+constant Keplerian elements (0 ≤ e ≤ 0.7), a positive constant time step, and
+literal stationary ground assets. Mutable domain state, external loaders,
+unresolved orbits, extra predicates, invalid altitude bounds and `--parallel`
+fall back to ordinary iteration.
+
+The pass annotates eligible sweeps with `skip_min_el` and `skip_rate`. Time lowers
+to `scf.while`; invisible samples advance by a conservative number of grid steps.
+The rate includes station altitude and rotation of both the station and its local
+vertical. O4 dot products can supply a conservative sine gap. With inner station
+loops, the increment is the minimum over all stations and any visible station
+forces one step. Declared print order is preserved; when stations precede time,
+each pair skips independently. Propagation is shared when the schedule places
+time before stations. Full tabulation tables are still constructed.
 
 ---
 
@@ -238,28 +253,15 @@ To verify that each optimization actually executed on generated IR:
 - **O1:** Check that invariant operations (`vyoma.frame_matrix`, `vyoma.station_position`) appear before `vyoma.sweep`.
 - **O2:** Check that `vyoma.tabulate` appears before the sweep and `vyoma.lookup` is used in the sweep body.
 - **O3:** Check that `vyoma.sat_position` has been replaced by `vyoma.orbit_prep` and `vyoma.orbit_eval`.
-- **O4:** Check that `vyoma.elevation` comparisons are rewritten to `vyoma.sin_elevation` and constant sine thresholds.
+- **O4:** Check that constant elevation comparisons become sign-aware quadratic dot-product predicates.
 - **O5:** Check that `vyoma.orbit_eval` has attribute `solver_mode = "circular" | "low_e" | "unrolled_fixed8"`.
 - **O6:** Check that non-escaping `memref.alloca` slots and intermediate stores/loads have been eliminated.
 - **O7:** Check that invariant `scf.if` conditions are hoisted above `vyoma.sweep`.
 - **O8:** Check that parallel-safe sweeps carry `parallelized` and `parallel_runtime = "openmp"` attributes.
 
-#### Observed on the existing front-end fixtures
-Over the 38 fixtures in `tests/semantic/pass/vy/` and `tests/optimized-ast/pass/vy/`, only O3 and O5 show up. Only 9 of the 38 have a sweep, and the AST optimizer trims the body in only 3 of those. The others have no station, elevation or frame code in the sweep body, so O1, O2, O4, O6 and O8 have nothing to act on. Use the fixtures in `tests/optimizations/` to check those.
-
-#### Observed with the sweep fixtures in `tests/optimizations/`
-With a ground-station visibility sweep that keeps its body alive (`--no-ast-opt`, since the AST optimizer deletes bodies with no effect):
-
-| Opt | Observed |
-|---|---|
-| O1 | `vyoma.frame_matrix` leaves the sweep body (folded into the tabulation) |
-| O2 | `vyoma.tabulate` appears before the sweep, `vyoma.lookup` inside it |
-| O3 | `sat_position` becomes `orbit_prep` + `orbit_eval` |
-| O4 (required, Tier 1) | Not implemented yet: `vyoma.elevation` stays, no `vyoma.sin_elevation`. To do before the Nov 14 freeze. |
-| O5 | `solver_mode = "unrolled_fixed8"` on the orbit evaluation |
-| O6 (optional) | Not implemented yet |
-| O7 (optional) | Not implemented yet |
-| O8 (optional) | Not firing through the driver (off by default); a sweep with `print` is correctly not parallelized |
+Use `tests/optimizations/` for O1–O8 pass-effect checks and
+`python3 tests/run_regression_tests.py -b build-backend/vyoma` for native equivalence
+of mutations and step skipping, including one-day sweeps at 10-second resolution.
 
 ---
 
@@ -277,8 +279,9 @@ bash tests/run_pass_tests.sh         -b ./build-backend/vyoma-opt   # tests/pass
 bash tests/run_codegen_tests.sh      -b ./build-backend/vyoma       # goldens, flags, ecc_class, round-trip
 bash tests/run_optimization_tests.sh -b ./build-backend/vyoma       # tests/optimizations/O*/{pass,fail}
 
-# Benchmark (builds and runs bench/bench_optimizations.cpp)
-./bench/run.sh 72 16 500
+# Compiler benchmarks and paper demos
+bash bench/run.sh --compiler build-backend/vyoma
+bash demos/run.sh build-backend/vyoma
 
 # MLIR emission on every positive fixture (what CI does)
 for f in tests/semantic/pass/vy/*.vy tests/optimized-ast/pass/vy/*.vy; do
@@ -311,6 +314,18 @@ cmake --build build-asan
 Test-file formats: `tests/optimizations` and `tests/passes` use `NAME.check` with `+regex` (must match), `-regex` (must not), `<A|B` (first A before first B).
 
 ## Clean Build
+
+To validate the current source (including uncommitted files) in a fresh clone:
+
+```bash
+python3 scripts/check-clean-clone.py --jobs 3
+```
+
+This creates a temporary source snapshot and a second, clean clone under `/tmp`,
+then performs fresh CMake builds, root `make test`, CTest runtime checks and
+`test-backend`. It leaves the working repository's Git state untouched and
+retains the clone and validation log. Use `--llvm-prefix /path/to/llvm-21` for a
+toolchain outside the system installation.
 
 To remove the CMake build directory completely:
 
