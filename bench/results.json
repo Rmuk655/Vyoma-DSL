@@ -1,0 +1,177 @@
+{
+  "date": "2026-11-12T22:01:12+05:30",
+  "cpu": "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
+  "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.39",
+  "clang": "Ubuntu clang version 21.1.8 (++20251221032922+2078da43e25a-1~exp1~20251221153059.70)",
+  "mlir": "Ubuntu LLVM version 21.1.8\n  Optimized build.",
+  "revision": "2d74dd1c1191c282a711889bef9d54096a01e9a4",
+  "working_tree": "includes uncommitted implementation changes",
+  "workload": {
+    "satellites": 8,
+    "stations": 8,
+    "steps": 8641,
+    "step_seconds": 10
+  },
+  "source_sha256": "8d0ec02889e65bd3669e511cf7160ad7681ab9856159f893ea3ddb6c255df926",
+  "stdout_sha256": "e8912c091ae4e6a01c21ee61793309462bc0b96db371c8632653cf3160a1d6c2",
+  "stdout_lines": 32076,
+  "samples_ms": {
+    "V0": [
+      148.142979,
+      149.640292,
+      148.49107,
+      151.443808,
+      157.636891,
+      160.298424,
+      157.92443
+    ],
+    "V1": [
+      150.426835,
+      148.968524,
+      148.098926,
+      149.797406,
+      149.776878,
+      149.435689,
+      159.027745
+    ],
+    "V2": [
+      143.240712,
+      142.28379,
+      142.922807,
+      141.449609,
+      150.129037,
+      152.23,
+      150.886264
+    ],
+    "V3": [
+      139.170874,
+      138.761227,
+      137.991105,
+      138.602159,
+      145.302702,
+      148.217709,
+      142.882121
+    ],
+    "V3+skip": [
+      42.37843,
+      42.89617,
+      42.852599,
+      44.897627,
+      42.562716,
+      42.451087,
+      46.023314
+    ],
+    "driver-O0": [
+      148.97749,
+      149.597863,
+      148.213931,
+      157.163555,
+      158.840224,
+      152.920873,
+      150.651274
+    ],
+    "driver-O2": [
+      37.632187,
+      36.582882,
+      36.780702,
+      37.137681,
+      37.207612,
+      36.913772,
+      38.715233
+    ]
+  },
+  "medians_ms": {
+    "V0": 151.443808,
+    "V1": 149.776878,
+    "V2": 143.240712,
+    "V3": 139.170874,
+    "V3+skip": 42.852599,
+    "driver-O0": 150.651274,
+    "driver-O2": 37.137681
+  },
+  "configurations": {
+    "V0": [
+      "--canonicalize"
+    ],
+    "V1": [
+      "--vyoma-orbit-split",
+      "--vyoma-mem2reg-lite",
+      "--canonicalize",
+      "--cse",
+      "--vyoma-sweep-schedule"
+    ],
+    "V2": [
+      "--vyoma-orbit-split",
+      "--vyoma-mem2reg-lite",
+      "--canonicalize",
+      "--cse",
+      "--vyoma-sweep-schedule",
+      "--vyoma-tabulate"
+    ],
+    "V3": [
+      "--vyoma-orbit-split",
+      "--vyoma-mem2reg-lite",
+      "--canonicalize",
+      "--cse",
+      "--vyoma-sweep-schedule",
+      "--vyoma-strength-reduce",
+      "--vyoma-tabulate"
+    ],
+    "V3+skip": [
+      "--vyoma-orbit-split",
+      "--vyoma-mem2reg-lite",
+      "--canonicalize",
+      "--cse",
+      "--vyoma-sweep-schedule",
+      "--vyoma-strength-reduce",
+      "--vyoma-step-skip",
+      "--vyoma-tabulate"
+    ],
+    "driver-O0": [
+      "-O0"
+    ],
+    "driver-O2": [
+      "-O2"
+    ]
+  },
+  "elevation_evaluations": {
+    "V3": 553024,
+    "V3+skip": 137090
+  },
+  "commands": [
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma --emit-mlir /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/visibility.vy",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --canonicalize",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-sweep-to-loops",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-to-std --convert-standard-to-llvm",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/mlir-translate --mlir-to-llvmir",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/clang -O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V0.ll /home/jeshwanthkrishna/Vyoma-DSL/runtime/vyoma_rt.c /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/main.c -lm -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V0",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --vyoma-orbit-split --vyoma-mem2reg-lite --canonicalize --cse --vyoma-sweep-schedule",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-sweep-to-loops",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-to-std --convert-standard-to-llvm",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/mlir-translate --mlir-to-llvmir",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/clang -O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V1.ll /home/jeshwanthkrishna/Vyoma-DSL/runtime/vyoma_rt.c /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/main.c -lm -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V1",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --vyoma-orbit-split --vyoma-mem2reg-lite --canonicalize --cse --vyoma-sweep-schedule --vyoma-tabulate",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-sweep-to-loops",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-to-std --convert-standard-to-llvm",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/mlir-translate --mlir-to-llvmir",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/clang -O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V2.ll /home/jeshwanthkrishna/Vyoma-DSL/runtime/vyoma_rt.c /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/main.c -lm -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V2",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --vyoma-orbit-split --vyoma-mem2reg-lite --canonicalize --cse --vyoma-sweep-schedule --vyoma-strength-reduce --vyoma-tabulate",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-sweep-to-loops",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-to-std --convert-standard-to-llvm",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/mlir-translate --mlir-to-llvmir",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/clang -O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3.ll /home/jeshwanthkrishna/Vyoma-DSL/runtime/vyoma_rt.c /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/main.c -lm -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-to-std --convert-standard-to-llvm",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/mlir-translate --mlir-to-llvmir",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/clang -O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3-count.ll /home/jeshwanthkrishna/Vyoma-DSL/runtime/vyoma_rt.c /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/count.c -lm -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3-count",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --vyoma-orbit-split --vyoma-mem2reg-lite --canonicalize --cse --vyoma-sweep-schedule --vyoma-strength-reduce --vyoma-step-skip --vyoma-tabulate",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-sweep-to-loops",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-to-std --convert-standard-to-llvm",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/mlir-translate --mlir-to-llvmir",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/clang -O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3+skip.ll /home/jeshwanthkrishna/Vyoma-DSL/runtime/vyoma_rt.c /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/main.c -lm -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3+skip",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma-opt --convert-vyoma-to-std --convert-standard-to-llvm",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/mlir-translate --mlir-to-llvmir",
+    "/tmp/vyoma-llvm21/usr/lib/llvm-21/bin/clang -O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3+skip-count.ll /home/jeshwanthkrishna/Vyoma-DSL/runtime/vyoma_rt.c /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/count.c -lm -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/V3+skip-count",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma -O0 -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/driver-O0 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/visibility.vy",
+    "/home/jeshwanthkrishna/Vyoma-DSL/build-backend/vyoma -O2 -o /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/driver-O2 /home/jeshwanthkrishna/Vyoma-DSL/build/bench-compiler/visibility.vy"
+  ]
+}
