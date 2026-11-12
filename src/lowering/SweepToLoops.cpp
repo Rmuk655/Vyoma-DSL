@@ -4,6 +4,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/Builders.h"
@@ -12,6 +13,8 @@
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
 #include <string>
+#include <cmath>
+#include <limits>
 
 #include "llvm/Support/raw_ostream.h"
 
@@ -57,6 +60,26 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
         mlir::Region& bodyRegion = op->getRegion(0);
         if (bodyRegion.empty()) return mlir::failure();
         mlir::Block& bodyBlock = bodyRegion.front();
+
+        mlir::scf::IfOp skipGuard;
+        mlir::Value skipMetric, skipRange2;
+        if (op->hasAttr("skip_rate") && !isParallel) {
+            bodyBlock.walk([&](mlir::Operation* nested) {
+                if (nested->hasAttr("skip_guard")) skipGuard = mlir::dyn_cast<mlir::scf::IfOp>(nested);
+                if (nested->hasAttr("skip_metric")) skipMetric = nested->getResult(0);
+                if (nested->hasAttr("skip_range2")) skipRange2 = nested->getResult(0);
+            });
+        }
+        const bool skip = skipGuard && skipMetric && op->hasAttr("skip_min_el");
+        mlir::Value skipAccumulator, skipIndex, skipStep, skipUpper, skipMargin;
+        mlir::scf::WhileOp skipLoop;
+        if (skip) {
+            // One private reduction slot per sweep; a temporal iteration takes
+            // the minimum across every inner asset/station. A visible station
+            // contributes one, preserving all original output and axis order.
+            skipAccumulator = rewriter.create<mlir::memref::AllocaOp>(
+                loc, mlir::MemRefType::get({}, rewriter.getIndexType()));
+        }
 
         // Constants for bounds: lower bound 0, step 1
         mlir::Value zeroIdx = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 0);
@@ -214,7 +237,44 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                     loc, rewriter.getIndexType(), countI64);
 
                 mlir::Value stepIdx;
-                if (isOutermost && isParallel) {
+                if (skip) {
+                    // Account for epoch/index arithmetic and argument reduction
+                    // roundoff. Large absolute epochs reduce the possible skip
+                    // instead of relying on a fixed angular epsilon alone.
+                    auto magnitude = rewriter.create<mlir::arith::AddFOp>(loc,
+                        rewriter.create<mlir::math::AbsFOp>(loc, startEpoch),
+                        rewriter.create<mlir::math::AbsFOp>(loc, endEpoch));
+                    double rate = op->getAttrOfType<mlir::FloatAttr>("skip_rate").getValueAsDouble();
+                    auto scale = rewriter.create<mlir::arith::ConstantFloatOp>(loc,
+                        rewriter.getF64Type(), llvm::APFloat(64.0 * std::numeric_limits<double>::epsilon() * rate));
+                    auto floor = rewriter.create<mlir::arith::ConstantFloatOp>(loc,
+                        rewriter.getF64Type(), llvm::APFloat(1e-8));
+                    skipMargin = rewriter.create<mlir::arith::AddFOp>(loc, floor,
+                        rewriter.create<mlir::arith::MulFOp>(loc, magnitude, scale));
+                    skipLoop = rewriter.create<mlir::scf::WhileOp>(
+                        loc, mlir::TypeRange{rewriter.getIndexType()}, mlir::ValueRange{zeroIdx});
+                    auto* before = new mlir::Block();
+                    skipLoop.getBefore().push_back(before);
+                    before->addArgument(rewriter.getIndexType(), loc);
+                    rewriter.setInsertionPointToStart(before);
+                    auto condition = rewriter.create<mlir::arith::CmpIOp>(
+                        loc, mlir::arith::CmpIPredicate::slt, before->getArgument(0), upperTime);
+                    rewriter.create<mlir::scf::ConditionOp>(loc, condition, before->getArguments());
+                    auto* after = new mlir::Block();
+                    skipLoop.getAfter().push_back(after);
+                    after->addArgument(rewriter.getIndexType(), loc);
+                    rewriter.setInsertionPointToStart(after);
+                    stepIdx = after->getArgument(0);
+                    rewriter.create<mlir::scf::YieldOp>(loc, mlir::ValueRange{stepIdx});
+                    rewriter.setInsertionPointToStart(after);
+                    auto remaining = rewriter.create<mlir::arith::SubIOp>(loc, upperTime, stepIdx);
+                    rewriter.create<mlir::memref::StoreOp>(loc, remaining, skipAccumulator);
+                    skipIndex = stepIdx;
+                    skipStep = stepDur;
+                    skipUpper = upperTime;
+                    currentLoopOp = skipLoop;
+                    if (isInnermost) innermostBlock = after;
+                } else if (isOutermost && isParallel) {
                     auto parOp = rewriter.create<mlir::scf::ParallelOp>(
                         loc, mlir::ValueRange{zeroIdx}, mlir::ValueRange{upperTime}, mlir::ValueRange{oneIdx});
                     stepIdx = parOp.getInductionVars().front();
@@ -249,7 +309,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
         // Map sweep body arguments to actual extracted elements and epochs
         for (unsigned k = 0; k < bodyBlock.getNumArguments(); ++k) {
             if (k < loopElements.size() && loopElements[k]) {
-                for (mlir::OpOperand& use : bodyBlock.getArgument(k).getUses()) {
+                for (mlir::OpOperand& use : llvm::make_early_inc_range(bodyBlock.getArgument(k).getUses())) {
                     mlir::Operation* owner = use.getOwner();
                     mlir::Operation* bufferDef = owner->getNumOperands() > 0
                         ? owner->getOperand(0).getDefiningOp() : nullptr;
@@ -290,6 +350,59 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
             }
         }
 
+        if (skip) {
+            rewriter.setInsertionPoint(innermostBlock->getTerminator());
+            auto increment = rewriter.create<mlir::scf::IfOp>(
+                loc, mlir::TypeRange{rewriter.getIndexType()}, skipGuard.getCondition(), true);
+            rewriter.setInsertionPointToStart(&increment.getThenRegion().front());
+            rewriter.create<mlir::scf::YieldOp>(loc, mlir::ValueRange{oneIdx});
+            rewriter.setInsertionPointToStart(&increment.getElseRegion().front());
+            auto f64 = [&](double value) -> mlir::Value {
+                return rewriter.create<mlir::arith::ConstantFloatOp>(
+                    loc, rewriter.getF64Type(), llvm::APFloat(value));
+            };
+            mlir::Value metric = skipMetric;
+            if (skipRange2) {
+                auto range = rewriter.create<mlir::math::SqrtOp>(loc, skipRange2);
+                metric = rewriter.create<mlir::arith::DivFOp>(loc, metric, range);
+            }
+            double threshold = op->getAttrOfType<mlir::FloatAttr>("skip_min_el").getValueAsDouble();
+            if (op->hasAttr("skip_sine")) threshold = std::sin(threshold);
+            // sin is 1-Lipschitz, so a sine gap is also conservative with the
+            // elevation-rate bound. Bias the gap down to protect boundaries.
+            auto rawGap = rewriter.create<mlir::arith::SubFOp>(loc, f64(threshold), metric);
+            auto gap = rewriter.create<mlir::arith::SubFOp>(loc, rawGap, skipMargin);
+            double rate = op->getAttrOfType<mlir::FloatAttr>("skip_rate").getValueAsDouble();
+            auto denominator = rewriter.create<mlir::arith::MulFOp>(loc, f64(rate), skipStep);
+            auto quotient = rewriter.create<mlir::arith::DivFOp>(loc, gap, denominator);
+            auto one = f64(1.0);
+            auto valid = rewriter.create<mlir::arith::CmpFOp>(
+                loc, mlir::arith::CmpFPredicate::OGT, quotient, one);
+            // Unordered/negative values fall back to one. Clamp BEFORE the
+            // conversion so a very long invisible interval cannot overflow.
+            auto positive = rewriter.create<mlir::arith::SelectOp>(loc, valid, quotient, one);
+            auto remaining = rewriter.create<mlir::arith::SubIOp>(loc, skipUpper, skipIndex);
+            auto remainingI64 = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getI64Type(), remaining);
+            auto remainingF64 = rewriter.create<mlir::arith::SIToFPOp>(loc, rewriter.getF64Type(), remainingI64);
+            auto smaller = rewriter.create<mlir::arith::CmpFOp>(
+                loc, mlir::arith::CmpFPredicate::OLT, positive, remainingF64);
+            auto bounded = rewriter.create<mlir::arith::SelectOp>(loc, smaller, positive, remainingF64);
+            auto integer = rewriter.create<mlir::arith::FPToSIOp>(loc, rewriter.getI64Type(), bounded);
+            auto candidate = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getIndexType(), integer);
+            rewriter.create<mlir::scf::YieldOp>(loc, mlir::ValueRange{candidate});
+            rewriter.setInsertionPointAfter(increment);
+            auto previous = rewriter.create<mlir::memref::LoadOp>(loc, skipAccumulator);
+            auto minimum = rewriter.create<mlir::arith::MinSIOp>(loc, previous, increment.getResult(0));
+            rewriter.create<mlir::memref::StoreOp>(loc, minimum, skipAccumulator);
+
+            auto* yield = skipLoop.getAfter().front().getTerminator();
+            rewriter.setInsertionPoint(yield);
+            auto stride = rewriter.create<mlir::memref::LoadOp>(loc, skipAccumulator);
+            auto next = rewriter.create<mlir::arith::AddIOp>(loc, skipIndex, stride);
+            yield->setOperand(0, next);
+            skipGuard->removeAttr("skip_guard");
+        }
+
         rewriter.eraseOp(op);
         return mlir::success();
     }
@@ -305,7 +418,7 @@ struct SweepToLoopsPass
     }
 
     void getDependentDialects(mlir::DialectRegistry &registry) const override {
-        registry.insert<mlir::scf::SCFDialect, mlir::memref::MemRefDialect>();
+        registry.insert<mlir::scf::SCFDialect, mlir::memref::MemRefDialect, mlir::math::MathDialect>();
     }
 
     void runOnOperation() override {
