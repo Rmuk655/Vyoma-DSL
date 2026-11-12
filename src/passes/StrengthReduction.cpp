@@ -159,7 +159,16 @@ mlir::Value emitQuadraticComparison(mlir::PatternRewriter& rewriter, mlir::Locat
         }
     }
 
-    return rewriter.create<mlir::arith::AndIOp>(loc, d2Valid, coreCond);
+    auto result = rewriter.create<mlir::arith::AndIOp>(loc, d2Valid, coreCond);
+    // Preserve the geometric provenance needed by the subsequent skip pass.
+    // These values remain live in the quadratic predicate; the false path can
+    // reuse them to bound time to visibility without repeating propagation.
+    if (normPred == FP::OGE) {
+        result->setAttr("visibility_min_el", rewriter.getF64FloatAttr(std::asin(sinM)));
+        x.getDefiningOp()->setAttr("visibility_vertical", rewriter.getUnitAttr());
+        d2.getDefiningOp()->setAttr("visibility_range2", rewriter.getUnitAttr());
+    }
+    return result;
 }
 
 // Resolves a loaded value back to its defining store within the same block
