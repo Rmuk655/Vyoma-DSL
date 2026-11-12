@@ -176,7 +176,7 @@ def Vyoma_ConstructOp : Vyoma_Op<"construct", [Pure]> {
 }
 
 // Field access
-def Vyoma_GetFieldOp : Vyoma_Op<"get_field", [Pure]> {
+def Vyoma_GetFieldOp : Vyoma_Op<"get_field", [MemoryEffects<[MemRead]>]> {
   let summary = "read a field from a Vyoma domain value";
 
   let arguments = (ins
@@ -204,7 +204,7 @@ def Vyoma_MakeArrayOp : Vyoma_Op<"make_array", [Pure]> {
 }
 
 // Array indexing
-def Vyoma_IndexOp : Vyoma_Op<"index", [Pure]> {
+def Vyoma_IndexOp : Vyoma_Op<"index", [MemoryEffects<[MemRead]>]> {
   let summary = "index a Vyoma array";
 
   let arguments = (ins
@@ -233,7 +233,7 @@ def Vyoma_CastOp : Vyoma_Op<"cast", [Pure]> {
 }
 
 // Field assignment / mutation
-def Vyoma_SetFieldOp : Vyoma_Op<"set_field"> {
+def Vyoma_SetFieldOp : Vyoma_Op<"set_field", [MemoryEffects<[MemWrite]>]> {
   let summary = "write a field to a Vyoma domain aggregate";
 
   let arguments = (ins
@@ -244,7 +244,7 @@ def Vyoma_SetFieldOp : Vyoma_Op<"set_field"> {
 }
 
 // Array element assignment
-def Vyoma_SetIndexOp : Vyoma_Op<"set_index"> {
+def Vyoma_SetIndexOp : Vyoma_Op<"set_index", [MemoryEffects<[MemWrite]>]> {
   let summary = "store an element into a Vyoma array";
 
   let arguments = (ins
