@@ -29,6 +29,12 @@ void populateOrbitPositionSplitPatterns(mlir::RewritePatternSet& patterns);
 std::unique_ptr<mlir::Pass> createElevationStrengthReductionPass();
 void populateElevationStrengthReductionPatterns(mlir::RewritePatternSet& patterns);
 
+// Predictive visibility step skipping (serial -O2 only).
+std::unique_ptr<mlir::Pass> createStepSkipPass();
+
+// Geometric visibility predicate pruning (-O2).
+std::unique_ptr<mlir::Pass> createVisibilityPrunePass();
+
 // O5: Kepler solver specialization
 std::unique_ptr<mlir::Pass> createKeplerSpecializationPass();
 
