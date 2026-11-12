@@ -72,6 +72,8 @@ if(VYOMA_BUILD_BACKEND)
         src/passes/SweepSchedule.cpp
         src/passes/PerAxisTabulation.cpp
         src/passes/StrengthReduction.cpp
+        src/passes/StepSkip.cpp
+        src/passes/VisibilityPrune.cpp
         src/passes/KeplerSpecialize.cpp
         src/passes/Mem2RegLite.cpp
         src/passes/WhenHoisting.cpp
@@ -272,6 +274,9 @@ if(VYOMA_BUILD_BACKEND)
                 -b $<TARGET_FILE:vyoma>
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_optimization_tests.sh
                 -b $<TARGET_FILE:vyoma>
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_regression_tests.py
+                -b $<TARGET_FILE:vyoma>
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/demos/run.sh $<TARGET_FILE:vyoma>
         DEPENDS vyoma vyoma-opt
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
