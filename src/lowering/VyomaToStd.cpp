@@ -877,6 +877,32 @@ struct ArrayConstructOpLowering
         if (!mlir::isa<mlir::IntegerType>(size.getType()))
             return rewriter.notifyMatchFailure(op, "expected an integer array size");
 
+        mlir::Location loc = op.getLoc();
+        mlir::Value sizeI64 = size;
+        if (!sizeI64.getType().isInteger(64)) {
+            sizeI64 = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getI64Type(), size);
+        }
+        mlir::Value zeroI64 = rewriter.create<mlir::arith::ConstantIntOp>(loc, 0, 64);
+        mlir::Value maxSize = rewriter.create<mlir::arith::ConstantIntOp>(loc, 2305843009213693951LL, 64); // SIZE_MAX / 8
+        mlir::Value isNeg = rewriter.create<mlir::arith::CmpIOp>(loc, mlir::arith::CmpIPredicate::slt, sizeI64, zeroI64);
+        mlir::Value isTooBig = rewriter.create<mlir::arith::CmpIOp>(loc, mlir::arith::CmpIPredicate::sgt, sizeI64, maxSize);
+        mlir::Value invalidSize = rewriter.create<mlir::arith::OrIOp>(loc, isNeg, isTooBig);
+
+        auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, invalidSize, /*withElse=*/false);
+        rewriter.setInsertionPointToStart(ifOp.thenBlock());
+        int32_t line = 0, column = 0;
+        if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
+            line = static_cast<int32_t>(fileLoc.getLine());
+            column = static_cast<int32_t>(fileLoc.getColumn());
+        }
+        auto fail = op->getParentOfType<mlir::ModuleOp>().lookupSymbol<mlir::func::FuncOp>("vy_bounds_check_fail");
+        if (fail) {
+            mlir::Value lineVal = rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32).getResult();
+            mlir::Value colVal = rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32).getResult();
+            rewriter.create<mlir::func::CallOp>(loc, fail, mlir::ValueRange{sizeI64, maxSize, lineVal, colVal});
+        }
+        rewriter.setInsertionPointAfter(ifOp);
+
         auto fillVector = mlir::dyn_cast<mlir::VectorType>(fill.getType());
         if (resultType.getRank() == 2 && resultType.getDimSize(1) == 7 &&
             resultType.getElementType().isF64() && fillVector &&
@@ -887,20 +913,17 @@ struct ArrayConstructOpLowering
                     loc, rewriter.getIndexType(), size);
             mlir::Value array = rewriter.create<mlir::memref::AllocOp>(
                 loc, resultType, mlir::ValueRange{size});
-            mlir::Value zero = indexConstant(loc, 0, rewriter);
-            mlir::Value one = indexConstant(loc, 1, rewriter);
+            mlir::Value zero = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 0);
+            mlir::Value one = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 1);
             auto loop = rewriter.create<mlir::scf::ForOp>(loc, zero, size, one);
             {
                 mlir::OpBuilder::InsertionGuard guard(rewriter);
                 rewriter.setInsertionPointToStart(loop.getBody());
-                for (int64_t field = 0; field < 7; ++field) {
-                    mlir::Value value = rewriter.create<mlir::vector::ExtractOp>(
-                        loc, fill, field);
-                    rewriter.create<mlir::memref::StoreOp>(
-                        loc, value, array,
-                        mlir::ValueRange{loop.getInductionVar(), indexConstant(loc, field, rewriter)});
-                }
+                mlir::Value iv = loop.getInductionVar();
+                rewriter.create<mlir::memref::StoreOp>(
+                    loc, fill, array, mlir::ValueRange(iv));
             }
+
             rewriter.replaceOp(op, array);
             return mlir::success();
         }
@@ -969,10 +992,9 @@ struct ArrayConstructOpLowering
         if (fill.getType() != elementType) {
             if (!fill.getType().isInteger(64) || !elementType.isF64())
                 return rewriter.notifyMatchFailure(op, "array fill type does not match its element type");
-            fill = rewriter.create<mlir::arith::SIToFPOp>(op.getLoc(), elementType, fill);
+            fill = rewriter.create<mlir::arith::SIToFPOp>(loc, elementType, fill);
         }
 
-        mlir::Location loc = op.getLoc();
         if (!size.getType().isIndex())
             size = rewriter.create<mlir::arith::IndexCastOp>(
                 loc, rewriter.getIndexType(), size);
@@ -2026,7 +2048,14 @@ mlir::Value sineElevation(mlir::Location loc, mlir::Value position,
     mlir::Value normXY = rewriter.create<mlir::arith::AddFOp>(loc, dxSq, dySq);
     mlir::Value normSq = rewriter.create<mlir::arith::AddFOp>(loc, normXY, dzSq);
     mlir::Value norm = rewriter.create<mlir::math::SqrtOp>(loc, normSq);
-    return rewriter.create<mlir::arith::DivFOp>(loc, dot, norm);
+    mlir::Value result = rewriter.create<mlir::arith::DivFOp>(loc, dot, norm);
+    mlir::Value one = f64Constant(loc, 1.0, rewriter);
+    mlir::Value negOne = f64Constant(loc, -1.0, rewriter);
+    mlir::Value above = rewriter.create<mlir::arith::CmpFOp>(loc, mlir::arith::CmpFPredicate::OGT, result, one);
+    mlir::Value below = rewriter.create<mlir::arith::CmpFOp>(loc, mlir::arith::CmpFPredicate::OLT, result, negOne);
+    result = rewriter.create<mlir::arith::SelectOp>(loc, above, one, result);
+    result = rewriter.create<mlir::arith::SelectOp>(loc, below, negOne, result);
+    return result;
 }
 
 // Lowers v.in_frame(Frame::ENU, station): the ECEF offset from the station
@@ -2711,7 +2740,11 @@ struct OrbitGetFieldOpLowering
             auto cos = [&](mlir::Value x) { return rewriter.create<mlir::math::CosOp>(loc, x).getResult(); };
             mlir::Value a = get(0), e = get(1), M = get(5);
             mlir::Value one = f64Constant(loc, 1.0, rewriter);
-            mlir::Value E = add(M, mul(e, sin(M)));
+            mlir::Value initialE = add(M, mul(e, sin(M)));
+            mlir::Value isHighEcc = rewriter.create<mlir::arith::CmpFOp>(
+                loc, mlir::arith::CmpFPredicate::OGT, e, f64Constant(loc, 0.8, rewriter));
+            mlir::Value E = rewriter.create<mlir::arith::SelectOp>(
+                loc, isHighEcc, f64Constant(loc, PI, rewriter), initialE);
             for (int iteration = 0; iteration < 10; ++iteration) {
                 mlir::Value residual = sub(sub(E, mul(e, sin(E))), M);
                 mlir::Value slope = sub(one, mul(e, cos(E)));
@@ -3313,10 +3346,14 @@ struct OrbitEvalOpLowering
         meanAnomaly = rewriter.create<mlir::arith::SelectOp>(
             loc, isNegative,
             rewriter.create<mlir::arith::AddFOp>(loc, meanAnomaly, twoPi), meanAnomaly);
-        mlir::Value eccentricAnomaly = rewriter.create<mlir::arith::AddFOp>(
+        mlir::Value initialE = rewriter.create<mlir::arith::AddFOp>(
             loc, meanAnomaly,
             rewriter.create<mlir::arith::MulFOp>(
                 loc, e, rewriter.create<mlir::math::SinOp>(loc, meanAnomaly)));
+        mlir::Value isHighEcc = rewriter.create<mlir::arith::CmpFOp>(
+            loc, mlir::arith::CmpFPredicate::OGT, e, f64Constant(loc, 0.8, rewriter));
+        mlir::Value eccentricAnomaly = rewriter.create<mlir::arith::SelectOp>(
+            loc, isHighEcc, f64Constant(loc, PI, rewriter), initialE);
         for (unsigned iteration = 0; iteration < iterations; ++iteration) {
             mlir::Value sinE = rewriter.create<mlir::math::SinOp>(loc, eccentricAnomaly);
             mlir::Value cosE = rewriter.create<mlir::math::CosOp>(loc, eccentricAnomaly);

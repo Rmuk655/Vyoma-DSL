@@ -226,11 +226,15 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                     }
                 }
 
-                // num_steps = ((end - start) / step) + 1
+                // num_steps = floor(((end - start) / step) + 1e-9) + 1
                 mlir::Value span = rewriter.create<mlir::arith::SubFOp>(loc, endEpoch, startEpoch);
-                mlir::Value numStepsF = rewriter.create<mlir::arith::DivFOp>(loc, span, stepDur);
+                mlir::Value numStepsRaw = rewriter.create<mlir::arith::DivFOp>(loc, span, stepDur);
+                mlir::Value epsilon = rewriter.create<mlir::arith::ConstantFloatOp>(
+                    loc, rewriter.getF64Type(), llvm::APFloat(1e-9));
+                mlir::Value numStepsPadded = rewriter.create<mlir::arith::AddFOp>(loc, numStepsRaw, epsilon);
+                mlir::Value numStepsFloor = rewriter.create<mlir::math::FloorOp>(loc, rewriter.getF64Type(), numStepsPadded);
                 mlir::Value numStepsI = rewriter.create<mlir::arith::FPToSIOp>(
-                    loc, rewriter.getI64Type(), numStepsF);
+                    loc, rewriter.getI64Type(), numStepsFloor);
                 mlir::Value oneI64 = rewriter.create<mlir::arith::ConstantIntOp>(loc, 1, 64);
                 mlir::Value countI64 = rewriter.create<mlir::arith::AddIOp>(loc, numStepsI, oneI64);
                 mlir::Value upperTime = rewriter.create<mlir::arith::IndexCastOp>(
