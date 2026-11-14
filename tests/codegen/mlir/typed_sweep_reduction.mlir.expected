@@ -12,8 +12,7 @@ module {
       %1 = memref.load %alloca[] : memref<i64>
       %2 = arith.addi %1, %arg0 : i64
       %3 = memref.load %alloca[] : memref<i64>
-      %4 = arith.addi %3, %2 : i64
-      memref.store %4, %alloca[] : memref<i64>
+      memref.store %2, %alloca[] : memref<i64>
       vyoma.yield
     }) : (!vyoma.array<i64>) -> ()
     %c0_i32 = arith.constant 0 : i32

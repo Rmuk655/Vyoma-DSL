@@ -1,26 +1,27 @@
 module {
   func.func @vyoma_main() -> i32 {
     %c1_i64 = arith.constant 1 : i64
+    %cst = arith.constant 1.000000e-09 : f64
     %c0_i32 = arith.constant 0 : i32
-    %cst = arith.constant 6.000000e+01 : f64
-    %cst_0 = arith.constant 0.17453292519943295 : f64
-    %cst_1 = arith.constant 1.000000e+00 : f64
-    %cst_2 = arith.constant 1.4002776588750507 : f64
-    %cst_3 = arith.constant 0.23945917337362202 : f64
-    %cst_4 = arith.constant 2.200000e+00 : f64
-    %cst_5 = arith.constant 1.000000e+02 : f64
-    %cst_6 = arith.constant 0.000000e+00 : f64
-    %cst_7 = arith.constant 1.7139133254584316 : f64
-    %cst_8 = arith.constant 1.000000e-03 : f64
-    %cst_9 = arith.constant 7.000000e+06 : f64
+    %cst_0 = arith.constant 6.000000e+01 : f64
+    %cst_1 = arith.constant 0.17453292519943295 : f64
+    %cst_2 = arith.constant 1.000000e+00 : f64
+    %cst_3 = arith.constant 1.4002776588750507 : f64
+    %cst_4 = arith.constant 0.23945917337362202 : f64
+    %cst_5 = arith.constant 2.200000e+00 : f64
+    %cst_6 = arith.constant 1.000000e+02 : f64
+    %cst_7 = arith.constant 0.000000e+00 : f64
+    %cst_8 = arith.constant 1.7139133254584316 : f64
+    %cst_9 = arith.constant 1.000000e-03 : f64
+    %cst_10 = arith.constant 7.000000e+06 : f64
     %alloca = memref.alloca() : memref<f64>
-    %0 = "vyoma.call"(%cst_9, %cst_8, %cst_7, %cst_6, %cst_6, %cst_6) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian"}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %0 = "vyoma.call"(%cst_10, %cst_9, %cst_8, %cst_7, %cst_7, %cst_7) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
     %1 = "vyoma.const_string"() <{value = "sat1"}> : () -> !vyoma.string
     %2 = "vyoma.symbol"() <{name = "Sensor::None"}> : () -> !vyoma.sensor
     %3 = "vyoma.symbol"() <{name = "AttitudeLaw::NadirPointing"}> : () -> !vyoma.attitude_law
-    %4 = "vyoma.construct"(%0, %1, %cst_5, %cst_4, %2, %3) <{arg_names = ["orbit", "label", "mass", "drag_coefficient", "primary_sensor", "attitude"]}> : (!vyoma.orbit, !vyoma.string, f64, f64, !vyoma.sensor, !vyoma.attitude_law) -> !vyoma.satellite
+    %4 = "vyoma.construct"(%0, %1, %cst_6, %cst_5, %2, %3) <{arg_names = ["orbit", "label", "mass", "drag_coefficient", "primary_sensor", "attitude"]}> : (!vyoma.orbit, !vyoma.string, f64, f64, !vyoma.sensor, !vyoma.attitude_law) -> !vyoma.satellite
     %5 = "vyoma.const_string"() <{value = "shar"}> : () -> !vyoma.string
-    %6 = "vyoma.construct"(%cst_3, %cst_2, %cst_1, %cst_0, %5) <{arg_names = ["latitude", "longitude", "altitude", "min_elevation", "label"]}> : (f64, f64, f64, f64, !vyoma.string) -> !vyoma.ground_station
+    %6 = "vyoma.construct"(%cst_4, %cst_3, %cst_2, %cst_1, %5) <{arg_names = ["latitude", "longitude", "altitude", "min_elevation", "label"]}> : (f64, f64, f64, f64, !vyoma.string) -> !vyoma.ground_station
     %7 = "vyoma.make_array"(%4) : (!vyoma.satellite) -> !vyoma.array<satellite>
     %8 = "vyoma.cast"(%7) : (!vyoma.array<satellite>) -> !vyoma.constellation
     %9 = "vyoma.make_array"(%6) : (!vyoma.ground_station) -> !vyoma.array<ground_station>
@@ -29,34 +30,36 @@ module {
     %12 = "vyoma.construct"(%11) <{arg_names = [""]}> : (!vyoma.string) -> f64
     %13 = "vyoma.const_string"() <{value = "2026-10-02T00:00:00Z"}> : () -> !vyoma.string
     %14 = "vyoma.construct"(%13) <{arg_names = [""]}> : (!vyoma.string) -> f64
-    %15 = "vyoma.timegrid"(%12, %14, %cst) : (f64, f64, f64) -> !vyoma.timegrid
+    %15 = "vyoma.timegrid"(%12, %14, %cst_0) : (f64, f64, f64) -> !vyoma.timegrid
     %16 = arith.subf %14, %12 : f64
-    %17 = arith.divf %16, %cst : f64
-    %18 = arith.fptosi %17 : f64 to i64
-    %19 = arith.addi %18, %c1_i64 : i64
-    %20 = arith.index_cast %19 : i64 to index
-    %21 = "vyoma.tabulate"(%15, %20) <{axis_index = 2 : i64, has_dynamic_count, tabulated_op = "vyoma.frame_matrix", time_axis}> ({
+    %17 = arith.divf %16, %cst_0 : f64
+    %18 = arith.addf %17, %cst : f64
+    %19 = math.floor %18 : f64
+    %20 = arith.fptosi %19 : f64 to i64
+    %21 = arith.addi %20, %c1_i64 : i64
+    %22 = arith.index_cast %21 : i64 to index
+    %23 = "vyoma.tabulate"(%15, %22) <{axis_index = 2 : i64, has_dynamic_count, tabulated_op = "vyoma.frame_matrix", time_axis}> ({
     ^bb0(%arg0: f64):
-      %22 = "vyoma.frame_matrix"(%arg0) {schedule_level = 2 : i64} : (f64) -> !vyoma.matrix
-      "vyoma.tabulate_yield"(%22) : (!vyoma.matrix) -> ()
+      %24 = "vyoma.frame_matrix"(%arg0) {schedule_level = 2 : i64} : (f64) -> !vyoma.matrix
+      "vyoma.tabulate_yield"(%24) : (!vyoma.matrix) -> ()
     }) {schedule_level = 2 : i64} : (!vyoma.timegrid, index) -> !vyoma.tabulation_buffer
     "vyoma.sweep"(%8, %10, %15) <{has_print, has_time, n_axes = 2 : i64, schedule_order = [0, 1, 2]}> ({
     ^bb0(%arg0: !vyoma.satellite, %arg1: !vyoma.ground_asset, %arg2: f64):
-      %22 = "vyoma.orbit_prep"(%arg0) {schedule_level = 0 : i64} : (!vyoma.satellite) -> !vyoma.orbit_prep
-      %23 = "vyoma.get_field"(%arg1) <{field = "min_elevation"}> {schedule_level = 1 : i64} : (!vyoma.ground_asset) -> f64
-      %24 = "vyoma.orbit_eval"(%22, %arg2) <{solver_mode = "unrolled_fixed8"}> {schedule_level = 2 : i64} : (!vyoma.orbit_prep, f64) -> !vyoma.vector<eci>
-      %25 = "vyoma.lookup"(%21, %arg2) <{bounds_check}> : (!vyoma.tabulation_buffer, f64) -> !vyoma.matrix
-      %26 = "vyoma.rotate"(%25, %24) {schedule_level = 2 : i64} : (!vyoma.matrix, !vyoma.vector<eci>) -> !vyoma.vector<ecef>
-      %27 = "vyoma.elevation"(%26, %arg1) {schedule_level = 2 : i64, skip_metric} : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
-      memref.store %27, %alloca[] {schedule_level = 2 : i64} : memref<f64>
-      %28 = memref.load %alloca[] {schedule_level = 2 : i64} : memref<f64>
-      %29 = arith.cmpf oge, %28, %23 {schedule_level = 2 : i64} : f64
-      scf.if %29 {
-        %30 = memref.load %alloca[] : memref<f64>
-        "vyoma.print"(%30) <{type_name = "val"}> : (f64) -> ()
-      } {schedule_level = 2 : i64, skip_guard}
+      %24 = "vyoma.orbit_prep"(%arg0) {schedule_level = 0 : i64} : (!vyoma.satellite) -> !vyoma.orbit_prep
+      %25 = "vyoma.get_field"(%arg1) <{field = "min_elevation"}> {schedule_level = 1 : i64} : (!vyoma.ground_asset) -> f64
+      %26 = "vyoma.orbit_eval"(%24, %arg2) <{solver_mode = "unrolled_fixed8"}> {schedule_level = 2 : i64} : (!vyoma.orbit_prep, f64) -> !vyoma.vector<eci>
+      %27 = "vyoma.lookup"(%23, %arg2) <{bounds_check}> : (!vyoma.tabulation_buffer, f64) -> !vyoma.matrix
+      %28 = "vyoma.rotate"(%27, %26) {schedule_level = 2 : i64} : (!vyoma.matrix, !vyoma.vector<eci>) -> !vyoma.vector<ecef>
+      %29 = "vyoma.elevation"(%28, %arg1) {schedule_level = 2 : i64} : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
+      memref.store %29, %alloca[] {schedule_level = 2 : i64} : memref<f64>
+      %30 = memref.load %alloca[] {schedule_level = 2 : i64} : memref<f64>
+      %31 = arith.cmpf oge, %30, %25 {schedule_level = 2 : i64} : f64
+      scf.if %31 {
+        %32 = memref.load %alloca[] : memref<f64>
+        "vyoma.print"(%32) <{type_name = "val"}> : (f64) -> ()
+      } {schedule_level = 2 : i64}
       vyoma.yield
-    }) {skip_min_el = 0.17453292519943295 : f64, skip_rate = 0.013114391180501134 : f64} : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
+    }) : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
     return %c0_i32 : i32
   }
 }
