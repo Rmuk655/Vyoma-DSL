@@ -26,6 +26,9 @@ private:
     Diagnostics diag_;
     std::unordered_map<const ExprNode*, const Type*> expr_types_;
     bool in_sweep_ = false;
+    int sweep_depth_ = 0;
+    std::unordered_map<Symbol*, int> sym_depth_;
+    std::unordered_set<Symbol*> defined_symbols_;
     std::string current_decl_var_name_ = "";
     std::unordered_map<VarDeclNode*, Symbol*> declared_vars_;
     std::unordered_set<VarDeclNode*> top_level_declarations_;
@@ -136,6 +139,8 @@ private:
             } else {
                 declared_vars_[decl] = sym;
                 decl->resolved_symbol = sym;
+                sym_depth_[sym] = 0;
+                defined_symbols_.insert(sym);
             }
         }
 
@@ -309,32 +314,47 @@ public:
                 node->resolved_symbol = sym;
             }
         }
+        if (node->resolved_symbol) {
+            sym_depth_[node->resolved_symbol] = sweep_depth_;
+            if (phase_ == Phase::Type) defined_symbols_.insert(node->resolved_symbol);
+        }
     }
 
     void visit(AssignNode* node) override {
         if (phase_ == Phase::Flow) {
             Symbol* sym = root_symbol(node->lvalue);
             if (in_sweep_ && sym) {
+                bool is_outer = (sym_depth_.find(sym) != sym_depth_.end() && sym_depth_[sym] < sweep_depth_);
                 if (sym->kind == SymbolKind::AxisVar || sym->is_readonly) {
                     diag_.error(node->line, node->col,
                                 "cannot assign to read-only variable '" + sym->name + "'");
-                } else if (sym->is_global &&
-                           node->op != AssignOp::Add && node->op != AssignOp::Mul) {
+                } else if (is_outer && node->op != AssignOp::Add && node->op != AssignOp::Mul) {
                     diag_.error(node->line, node->col,
                                 "cannot assign to outer variable '" + sym->name +
                                 "' inside a sweep");
-                } else if (sym->is_global &&
+                } else if (is_outer &&
                            (sym->type->kind != TypeKind::Int &&
                             sym->type->kind != TypeKind::Double)) {
                     diag_.error(node->line, node->col,
                                 "sweep reductions require an outer Int or Double variable");
-                } else if (sym->is_global) {
+                } else if (is_outer) {
                     sym->is_reduction = true;
                 }
             }
             return;
         }
         if (!node->lvalue) return;
+
+        // Prevent mutation of collection membership (Whitepaper §2.4)
+        if (auto arr_idx = dynamic_cast<ArrayIndexNode*>(node->lvalue)) {
+            if (arr_idx->array_obj) {
+                const Type* arr_t = get_type(arr_idx->array_obj);
+                if (arr_t->kind == TypeKind::Constellation || arr_t->kind == TypeKind::GroundNetwork) {
+                    diag_.error(node->line, node->col, "collection membership is immutable");
+                    return;
+                }
+            }
+        }
 
         // Check lvalue validity (S-A1)
         bool valid_lvalue = false;
@@ -412,6 +432,7 @@ public:
         if (phase_ == Phase::Flow) {
             bool previous = in_sweep_;
             in_sweep_ = true;
+            sweep_depth_++;
             for (auto axis : node->iteration_axes) {
                 if (axis) flow_axis_names_.insert(axis->var_name);
             }
@@ -422,15 +443,20 @@ public:
             }
             if (node->temporal_axis) flow_axis_names_.erase(node->temporal_axis->var_name);
             in_sweep_ = previous;
+            sweep_depth_--;
             return;
         }
         bool prev_in_sweep = in_sweep_;
         in_sweep_ = true;
+        sweep_depth_++;
 
         symtab_.push_scope(true /* is_sweep */);
 
         for (auto axis : node->iteration_axes) {
             if (!axis) continue;
+            if (symtab_.lookup(axis->var_name)) {
+                diag_.error(node->line, node->col, "sweep axis '" + axis->var_name + "' shadows an existing variable");
+            }
             const Type* coll_type = types_.error_type();
             if (axis->collection) {
                 axis->collection->accept(this);
@@ -453,6 +479,8 @@ public:
             Symbol* sym = symtab_.declare(axis->var_name, SymbolKind::AxisVar, elem_type, node->line, node->col, true /* is_readonly */);
             if (!sym) {
                 diag_.error(node->line, node->col, "redeclaration of sweep axis variable '" + axis->var_name + "'");
+            } else {
+                sym_depth_[sym] = sweep_depth_;
             }
         }
 
@@ -473,11 +501,12 @@ public:
                                           node->line, node->col, true /* is_readonly */);
             if (!sym) {
                 diag_.error(node->line, node->col, "redeclaration of temporal sweep variable '" + t_axis->var_name + "'");
+            } else {
+                sym_depth_[sym] = sweep_depth_;
             }
         }
 
         if (node->body) {
-            // body statements
             for (auto stmt : node->body->statements) {
                 if (stmt) stmt->accept(this);
             }
@@ -485,6 +514,7 @@ public:
 
         symtab_.pop_scope();
         in_sweep_ = prev_in_sweep;
+        sweep_depth_--;
     }
 
     void visit(WhenStmtNode* node) override {
@@ -548,6 +578,9 @@ public:
             diag_.error(node->line, node->col, "use of undeclared identifier '" + node->name + "'");
             set_type(node, types_.error_type());
         } else {
+            if (phase_ == Phase::Type && sym->kind == SymbolKind::Variable && defined_symbols_.find(sym) == defined_symbols_.end()) {
+                diag_.error(node->line, node->col, "use of variable '" + node->name + "' before its declaration");
+            }
             node->resolved_symbol = sym;
             set_type(node, sym->type);
         }
@@ -719,10 +752,23 @@ public:
 
         case BinOp::Eq:
         case BinOp::Neq: {
-            if (lt == rt || (lt->is_numeric() && rt->is_numeric())) {
+            bool comparable = false;
+            if (lt->is_numeric() && rt->is_numeric()) {
+                comparable = true;
+            } else if (lt == rt) {
+                TypeKind k = lt->kind;
+                if (k == TypeKind::Int || k == TypeKind::Double || k == TypeKind::Boolean || 
+                    k == TypeKind::String || k == TypeKind::Distance || k == TypeKind::Angle || 
+                    k == TypeKind::Duration || k == TypeKind::Epoch || k == TypeKind::Frame) {
+                    comparable = true;
+                }
+            }
+            if (comparable) {
                 set_type(node, types_.bool_type());
                 return;
             }
+            diag_.error(node->line, node->col, "equality operators require comparable types");
+            set_type(node, types_.error_type());
             break;
         }
 
@@ -880,24 +926,32 @@ public:
             if (field == "mass" || field == "drag_coefficient") { set_type(node, types_.double_type()); return; }
             if (field == "primary_sensor") { set_type(node, types_.sensor_type()); return; }
             if (field == "attitude") { set_type(node, types_.attitudelaw_type()); return; }
-            if (field == "label") { set_type(node, types_.string_type()); return; }
+            if (field == "label") { 
+                diag_.error(node->line, node->col, "reading the 'label' field is not supported in the compiler");
+                set_type(node, types_.error_type()); return; 
+            }
         }
 
         // GroundStation
         if (ot->kind == TypeKind::GroundStation || ot->kind == TypeKind::GroundAsset) {
             if (field == "latitude" || field == "longitude" || field == "min_elevation") {
-                set_type(node, types_.angle_type());
-                return;
+                set_type(node, types_.angle_type()); return;
             }
             if (field == "altitude") { set_type(node, types_.distance_type()); return; }
-            if (field == "label") { set_type(node, types_.string_type()); return; }
+            if (field == "label") { 
+                diag_.error(node->line, node->col, "reading the 'label' field is not supported in the compiler");
+                set_type(node, types_.error_type()); return; 
+            }
         }
 
         // Target
         if (ot->kind == TypeKind::Target) {
             if (field == "latitude" || field == "longitude") { set_type(node, types_.angle_type()); return; }
             if (field == "altitude") { set_type(node, types_.distance_type()); return; }
-            if (field == "label") { set_type(node, types_.string_type()); return; }
+            if (field == "label") { 
+                diag_.error(node->line, node->col, "reading the 'label' field is not supported in the compiler");
+                set_type(node, types_.error_type()); return; 
+            }
         }
 
         // Collections size
@@ -1022,6 +1076,16 @@ public:
                     // Attitude and the Body frame are out of scope (decision I12)
                     diag_.error(node->line, node->col,
                                 "in_frame(Frame::Body, ...) is not supported: the Body frame is out of scope");
+                    set_type(node, types_.error_type());
+                    return;
+                }
+                if (target != FrameKind::ECEF && target != FrameKind::ENU) {
+                    diag_.error(node->line, node->col, "in_frame() only supports ECI to ECEF and ECEF to ENU");
+                    set_type(node, types_.error_type());
+                    return;
+                }
+                if (target == FrameKind::ECEF && ot->frame != FrameKind::ECI) {
+                    diag_.error(node->line, node->col, "in_frame(Frame::ECEF) requires a SpatialVector<Frame::ECI>");
                     set_type(node, types_.error_type());
                     return;
                 }
@@ -1666,6 +1730,8 @@ public:
             }
             return;
         }
+        diag_.error(node->line, node->col, "type '" + t->to_string() + "' does not have a constructor");
+        set_type(node, types_.error_type());
     }
 
     void visit(StructInitNode* node) override {
@@ -1711,10 +1777,25 @@ public:
                 const Type* val_type = get_type(field->value);
 
                 if (!val_type->is_error() && val_type->kind != it->expected_kind) {
+                    auto kind_name = [](TypeKind k) {
+                        switch(k) {
+                            case TypeKind::Int: return "Int"; case TypeKind::Double: return "Double";
+                            case TypeKind::Boolean: return "Boolean"; case TypeKind::String: return "String";
+                            case TypeKind::Distance: return "Distance"; case TypeKind::Angle: return "Angle";
+                            case TypeKind::Duration: return "Duration"; case TypeKind::Epoch: return "Epoch";
+                            case TypeKind::Frame: return "Frame"; case TypeKind::Orbit: return "Orbit";
+                            case TypeKind::FOV: return "FOV"; case TypeKind::Sensor: return "Sensor";
+                            case TypeKind::AttitudeLaw: return "AttitudeLaw"; case TypeKind::Satellite: return "Satellite";
+                            case TypeKind::GroundStation: return "GroundStation"; case TypeKind::Target: return "Target";
+                            case TypeKind::Constellation: return "Constellation"; case TypeKind::GroundNetwork: return "GroundNetwork";
+                            case TypeKind::GroundAsset: return "GroundAsset"; case TypeKind::Array: return "Array";
+                            case TypeKind::SpatialVector: return "SpatialVector"; default: return "Unknown";
+                        }
+                    };
                     diag_.error(node->line, node->col,
                                 "field '" + field->name + "' in " + type_name +
-                                " expects type with kind " + std::to_string(static_cast<int>(it->expected_kind)) +
-                                ", but got '" + val_type->to_string() + "'");
+                                " expects type '" + std::string(kind_name(it->expected_kind)) +
+                                "', but got '" + val_type->to_string() + "'");
                 }
                 else if (!val_type->is_error() && it->expected_frame != FrameKind::Unknown &&
                          val_type->frame != it->expected_frame) {
