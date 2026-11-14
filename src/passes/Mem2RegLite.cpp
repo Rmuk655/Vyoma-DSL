@@ -35,7 +35,10 @@ struct Mem2RegLitePass
                     if (auto allocaOp = mlir::dyn_cast<mlir::memref::AllocaOp>(op)) {
                         bool escapes = false;
                         for (mlir::Operation* user : allocaOp->getUsers()) {
-                            if (!mlir::isa<mlir::memref::StoreOp, mlir::memref::LoadOp>(user)) {
+                            // If it's used in a nested region (like a sweep body) or isn't a simple load/store, 
+                            // it escapes this block's local reasoning.
+                            if (user->getBlock() != &block ||
+                                !mlir::isa<mlir::memref::StoreOp, mlir::memref::LoadOp>(user)) {
                                 escapes = true;
                                 break;
                             }
