@@ -1,0 +1,4 @@
+# possible visibility: sweep, elevation and print survive the prune (fixture had a stale 3-operand vyoma.elevation, now 2)
++"vyoma.sweep"
++"vyoma.elevation"
++"vyoma.print"

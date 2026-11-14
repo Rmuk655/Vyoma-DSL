@@ -23,8 +23,8 @@ module {
     %cst_17 = arith.constant 1.000000e-03 : f64
     %cst_18 = arith.constant 7.000000e+06 : f64
     %alloca = memref.alloca() : memref<f64>
-    %0 = "vyoma.call"(%cst_18, %cst_17, %cst_16, %cst_15, %cst_15, %cst_15) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
-    %1 = "vyoma.call"(%cst_14, %cst_13, %cst_12, %cst_11, %cst_15, %cst_10) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %0 = "vyoma.call"(%cst_18, %cst_17, %cst_16, %cst_15, %cst_15, %cst_15) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian"}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %1 = "vyoma.call"(%cst_14, %cst_13, %cst_12, %cst_11, %cst_15, %cst_10) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian"}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
     %2 = "vyoma.const_string"() <{value = "s1"}> : () -> !vyoma.string
     %3 = "vyoma.symbol"() <{name = "Sensor::None"}> : () -> !vyoma.sensor
     %4 = "vyoma.symbol"() <{name = "AttitudeLaw::NadirPointing"}> : () -> !vyoma.attitude_law

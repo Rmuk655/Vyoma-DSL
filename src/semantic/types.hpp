@@ -1,3 +1,6 @@
+// Semantic types. Each distinct type exists once in a TypeContext, so types
+// are compared by pointer.
+
 #pragma once
 
 #include "diag.hpp"
@@ -38,6 +41,7 @@ enum class TypeKind {
     SpatialVector
 };
 
+// Reference frame tag carried by SpatialVector types.
 enum class FrameKind {
     Unknown,
     ECI,
@@ -111,6 +115,8 @@ struct Type {
     }
 };
 
+// Owns and interns all types: one object per basic kind, per array element
+// type and per vector frame.
 class TypeContext {
 private:
     std::vector<std::unique_ptr<Type>> all_types_;
@@ -127,6 +133,8 @@ private:
     }
 
 public:
+    // Basic kinds are every TypeKind up to GroundAsset (Array and SpatialVector
+    // are built on demand).
     TypeContext() {
         for (int k = static_cast<int>(TypeKind::Error); k <= static_cast<int>(TypeKind::GroundAsset); ++k) {
             auto kind = static_cast<TypeKind>(k);
@@ -162,6 +170,7 @@ public:
     const Type* groundnetwork_type() const { return get_basic(TypeKind::GroundNetwork); }
     const Type* groundasset_type() const { return get_basic(TypeKind::GroundAsset); }
 
+    // Interned Array<elem>; an error element gives the error type.
     const Type* get_array(const Type* elem) {
         if (!elem || elem->is_error()) return error_type();
         auto it = array_types_.find(elem);
@@ -186,6 +195,7 @@ public:
         return t;
     }
 
+    // Whether a value of `source` type may be stored in a `target` slot.
     bool is_assignable(const Type* target, const Type* source) const {
         if (!target || !source) return false;
         // Error suppresses cascades

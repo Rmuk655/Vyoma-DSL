@@ -23,7 +23,7 @@ Program
 |   |   |-- Type 'Int' 5:1
 |   |   `-- ArrayIndex 5:9 : Int [no-bounds-check]
 |   |       |-- Ident 'arr' 5:9 : Array<Int>
-|   |       `-- Literal '2' <Int> 5:13
+|   |       `-- Literal '2' <Int> 5:13 : Int
 |   `-- ExprStmt 6:1
 |       `-- FunctionCall 6:1 : Void
 |           |-- Ident 'print' 6:1

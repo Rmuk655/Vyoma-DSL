@@ -32,11 +32,11 @@ struct KeplerSpecializePattern : public mlir::RewritePattern {
             if (attr) eccClass = static_cast<int>(attr.getInt());
         }
 
-        // Default or specialized solver selection:
+        // Solver selection from the AST eccentricity class (set by the AST optimizer):
         // 0: Circular (e = 0, no Newton iteration)
         // 1: Low-e (e < 0.1, 3 fixed unrolled iterations)
-        // 2: Moderate-e (e < 0.7, 6 iterations)
-        // 3: High-e (e >= 0.7, 10 iterations)
+        // 2: Moderate-e (e < 0.5, 6 iterations)
+        // 3: High-e (e >= 0.5, 10 iterations)
         llvm::StringRef mode = "general";
         if (eccClass == 0) {
             mode = "circular";

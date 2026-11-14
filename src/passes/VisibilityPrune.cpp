@@ -1,3 +1,12 @@
+// Visibility pruning pass (vyoma-visibility-prune). Matches elevation
+// comparisons (`elevation(...) >= mask`, also sin_elevation and the mirrored
+// `<=` form) and has_line_of_sight calls inside sweeps. For every satellite and
+// station pair it proves, from constant Keplerian elements and station fields,
+// that the satellite can never rise above the mask (a cone test on the orbit's
+// latitude band and minimum range), then replaces the predicate with false and
+// removes the dead guard. Safe because the bounds hold for every epoch and the
+// pass gives up on any mutation, opaque call or escaping store.
+
 #include "Passes.h"
 #include "VisibilityAnalysis.h"
 #include "lowering/kernels.h"
@@ -28,6 +37,8 @@ Value satelliteOf(Value position) {
     return {};
 }
 
+// True only when this satellite can never reach elevation asin(sinMask) above
+// this station. Any non-constant or out-of-range field returns false.
 bool pairInvisible(Value satellite, Value station, double sinMask) {
     Value orbit = field(satellite, "orbit");
     auto call = orbit ? orbit.getDefiningOp<CallOp>() : CallOp();
@@ -42,6 +53,7 @@ bool pairInvisible(Value satellite, Value station, double sinMask) {
         std::abs(latitude) > lowering::PI / 2.0 || std::abs(longitude) > lowering::PI)
         return false;
 
+    // Farthest orbit radius, and closest possible satellite-station distance.
     const double apogee = a * (1.0 + e);
     const double stationRadiusBound = lowering::WGS84_A + std::abs(altitude);
     const double minRange = a * (1.0 - e) - stationRadiusBound;
@@ -67,6 +79,7 @@ bool pairInvisible(Value satellite, Value station, double sinMask) {
     return std::isfinite(maxVertical) && maxVertical + margin < sinMask * minRange;
 }
 
+// Applies pairInvisible to every satellite and station the sweep can bind.
 bool alwaysInvisible(Value position, Value station, Operation* sweep, double sinMask) {
     if (!std::isfinite(sinMask) || sinMask < 0.0 || sinMask > 1.0) return false;
     Value satellite = satelliteOf(position);
@@ -79,6 +92,7 @@ bool alwaysInvisible(Value position, Value station, Operation* sweep, double sin
     return !satellites.empty() && !stations.empty();
 }
 
+// elevation(pos, stn) >= mask (or mask <= elevation) becomes constant false.
 struct PruneComparison : OpRewritePattern<arith::CmpFOp> {
     bool& pruned;
     PruneComparison(MLIRContext* ctx, bool& pruned)
@@ -86,6 +100,7 @@ struct PruneComparison : OpRewritePattern<arith::CmpFOp> {
     LogicalResult matchAndRewrite(arith::CmpFOp cmp, PatternRewriter& rewriter) const override {
         Operation* sweep = cmp->getParentOfType<SweepOp>();
         Value metric, threshold;
+        // Put the elevation on the metric side whichever way it is written.
         switch (cmp.getPredicate()) {
             case arith::CmpFPredicate::OGE:
             case arith::CmpFPredicate::OGT:
@@ -104,6 +119,7 @@ struct PruneComparison : OpRewritePattern<arith::CmpFOp> {
         Value position = elevation->getOperand(0), station = elevation->getOperand(1);
         double mask;
         if (!minMask(threshold, station, sweep, mask)) return failure();
+        // sin_elevation already compares against sin(mask); elevation needs sin().
         const bool sine = isa<SinElevationOp>(elevation);
         if (mask < 0.0 || mask > (sine ? 1.0 : lowering::PI / 2.0)) return failure();
         if (!alwaysInvisible(position, station, sweep, sine ? mask : std::sin(mask))) return failure();
@@ -113,6 +129,7 @@ struct PruneComparison : OpRewritePattern<arith::CmpFOp> {
     }
 };
 
+// has_line_of_sight uses each station's min_elevation; take the smallest one.
 struct PruneHasLos : OpRewritePattern<HasLosOp> {
     bool& pruned;
     PruneHasLos(MLIRContext* ctx, bool& pruned)
@@ -151,6 +168,7 @@ struct RemoveUnusedTemporary : OpRewritePattern<memref::AllocaOp> {
     }
 };
 
+// A sweep whose body is only the terminator does nothing.
 struct RemoveEmptySweep : OpRewritePattern<SweepOp> {
     using OpRewritePattern::OpRewritePattern;
     LogicalResult matchAndRewrite(SweepOp op, PatternRewriter& rewriter) const override {

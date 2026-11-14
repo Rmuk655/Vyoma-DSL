@@ -1,0 +1,4 @@
+# parallel_safe sweep input is parallelized and tagged openmp
++parallelized
++parallel_runtime = "openmp"
+-has_print

@@ -1,3 +1,7 @@
+// Field schemas of the domain record types (Satellite, GroundStation, Target,
+// Sensor). The checker uses them to type-check struct literals and to fill in
+// missing optional fields with default expressions.
+
 #pragma once
 
 #include "../parser/ast.hpp"
@@ -14,6 +18,8 @@ struct FieldSchema {
     std::string name;
     TypeKind expected_kind;
     bool is_mandatory;
+    // Builds the default value for an omitted field (args: variable name, line,
+    // col); nullptr for mandatory fields.
     std::function<ExprNode*(const std::string&, int, int)> default_fn;
     FrameKind expected_frame = FrameKind::Unknown;
 };
@@ -25,6 +31,7 @@ struct StructSchema {
 
 class DomainSchemaContext {
 public:
+    // Schema for a type name, or nullptr if it is not a domain record.
     static const StructSchema* find_schema(const std::string& name) {
         static const std::unordered_map<std::string, StructSchema> schemas = {
             {"Satellite", {

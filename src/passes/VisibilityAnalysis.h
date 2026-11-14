@@ -3,6 +3,7 @@
 // Shared conservative provenance analysis for visibility optimizations. Unknown
 // constructors, escaped scalar slots and dynamically loaded collections fail
 // closed; callers must also exclude mutations before using constructor values.
+// Used by StepSkip.cpp and VisibilityPrune.cpp.
 #include <algorithm>
 #include <cmath>
 #include "dialect/VyomaDialect.h"
@@ -15,6 +16,7 @@ using namespace vyoma::dialect;
 
 // A compiler temporary is safe only when it has one dominating store in the
 // sweep body and no uses outside the sweep. It is not observable program state.
+// Returns the stored value for such a load, otherwise `v` unchanged.
 inline Value localValue(Value v, Operation* sweep) {
     if (!v || !sweep) return v;
     auto load = v.getDefiningOp<memref::LoadOp>();
@@ -30,12 +32,14 @@ inline Value localValue(Value v, Operation* sweep) {
         } else if (!isa<memref::LoadOp>(use)) return v;
     }
     if (!store) return v;
+    // The store must come before the load (or the op that contains it).
     Operation* ancestor = load;
     while (ancestor->getBlock() != store->getBlock()) ancestor = ancestor->getParentOp();
     if (!store->isBeforeInBlock(ancestor)) return v;
     return store.getValueToStore();
 }
 
+// True if `v` is a finite float constant.
 inline bool constant(Value v, double& result) {
     if (!v) return false;
     FloatAttr attr;
@@ -44,6 +48,8 @@ inline bool constant(Value v, double& result) {
     return std::isfinite(result);
 }
 
+// Constructor argument `name` of the op that defines `v` (via its arg_names
+// attribute), or null.
 inline Value field(Value v, StringRef name) {
     if (!v) return {};
     auto* def = v.getDefiningOp();
@@ -78,6 +84,8 @@ inline bool objects(Value v, Operation* sweep, SmallVectorImpl<Value>& out) {
     return true;
 }
 
+// Smallest elevation mask (radians) the comparison can use: a constant, or
+// station.min_elevation taken over every station the sweep can bind.
 inline bool minMask(Value value, Value station, Operation* sweep, double& mask) {
     if (constant(value, mask)) return true;
     auto get = value.getDefiningOp<GetFieldOp>();

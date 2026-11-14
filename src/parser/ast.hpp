@@ -1,3 +1,7 @@
+// AST node classes built by the parser (decision I10). Nodes own their
+// children through raw pointers and delete them in their destructors. The
+// semantic checker and AST optimizer fill in the annotation fields on ExprNode.
+
 #pragma once
 
 #include <string>
@@ -10,6 +14,7 @@ namespace vyoma {
 namespace semantic {
 struct Type;
 struct Symbol;
+// Value of a constant expression, recorded by the semantic checker.
 struct ConstVal {
     enum class Kind { Integer, Real, Boolean, Quantity, Epoch };
     Kind kind = Kind::Real;
@@ -19,6 +24,7 @@ struct ConstVal {
 }
 }
 
+// Bits of ExprNode::flags, set by the semantic checker.
 enum ExprFlags : std::uint32_t {
     ExprPure = 1u << 0,
     ExprReadOnlyPath = 1u << 1,
@@ -31,6 +37,7 @@ enum class UnOp { Neg, Not };
 enum class AssignOp { Set, Add, Sub, Mul, Div };
 
 
+// Base of every node: source position plus visitor dispatch.
 class ASTNode {
 public:
     int line = 0;
@@ -60,6 +67,9 @@ public:
 
 class ExprNode : public ASTNode {
 public:
+    // Annotations: checked type, resolved name, folded value, ExprFlags bits,
+    // bitmask of sweep axes the value depends on, and optimizer hints
+    // (eccentricity class: 0 circular, 1 e<0.1, 2 e<0.5, 3 otherwise; -1 unknown).
     TypeNode* inferred_type = nullptr;
     const vyoma::semantic::Type* semantic_type = nullptr;
     vyoma::semantic::Symbol* resolved_symbol = nullptr;
@@ -80,6 +90,7 @@ public:
 class BlockNode;
 class AssignNode;
 
+// Named argument `name: value` of a call or constructor.
 struct Argument {
     std::string name;
     ExprNode* value = nullptr;
@@ -96,6 +107,7 @@ struct FieldInit {
     void accept(ASTVisitor* visitor) { visitor->visit(this); }
 };
 
+// One `var in collection` axis of a sweep.
 struct SweepAxis {
     std::string var_name;
     ExprNode* collection = nullptr;
@@ -324,7 +336,8 @@ public:
     void accept(ASTVisitor* visitor) override { visitor->visit(this); }
 };
 
-// included linear 1D loop for sweep now btw 
+// sweep (axes) over (t in grid) { body }: any number of collection axes and an
+// optional time axis.
 class SweepStmtNode : public StmtNode {
 public:
     std::vector<SweepAxis*> iteration_axes; 

@@ -1,4 +1,4 @@
-// TokenInfo.h -- what the lexer hands to the parser (or to the fake-parser driver).
+// TokenInfo.h -- what the lexer hands to the parser (and to the driver).
 // The lexer team may change this; the driver only needs these fields.
 #pragma once
 #include <string>

@@ -1,3 +1,7 @@
+// The vyoma MLIR dialect: registers the ops generated from Vyoma.td, parses
+// and prints Vyoma types (kept as opaque type strings such as
+// `!vyoma.Array<Satellite>`) and holds the hand-written op verifiers.
+
 #include "VyomaDialect.h"
 
 #include "mlir/IR/Builders.h"
@@ -15,6 +19,8 @@ namespace vyoma::dialect {
 
 namespace {
 
+// Read one type back into its text form: a keyword with optional nested
+// `<...>` arguments, or any builtin MLIR type.
 mlir::ParseResult parseVyomaTypeString(mlir::DialectAsmParser &parser, std::string &typeStr) {
     llvm::StringRef keyword;
     if (succeeded(parser.parseOptionalKeyword(&keyword))) {
@@ -80,6 +86,7 @@ void VyomaDialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) 
     }
 }
 
+// One block argument per axis, plus one for time when the sweep has a time grid.
 mlir::LogicalResult SweepOp::verify() {
     auto nAxes = getOperation()->getAttrOfType<mlir::IntegerAttr>("n_axes");
     if (!nAxes || nAxes.getInt() < 0)
@@ -104,6 +111,8 @@ mlir::LogicalResult TimeGridOp::verify() {
     return mlir::success();
 }
 
+// Operands: axis collection, optional dynamic count, then captured values.
+// Body arguments: the axis element, then one per capture.
 mlir::LogicalResult TabulateOp::verify() {
     if (getAxisIndex() < 0)
         return emitOpError("axis_index must be non-negative");

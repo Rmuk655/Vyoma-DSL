@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# run_vyoma_parser_required_tests.sh -- run every parser test and diff against the .expected file.
+# run_vyoma_parser_tests.sh -- run every parser test and diff against the .expected file.
 #
 # Layout (relative to this script's directory, i.e. tests/):
-#   parser/pass/vy/X.vy   parser/pass/expected/X.expected   -> compare STDOUT (empty until --dump-ast exists), exit code must be 0
-#   parser/fail/vy/X.vy   parser/fail/expected/X.expected   -> compare STDERR, exit code must be 1
+#   vyoma_parser_tests/pass/vy/X.vy   vyoma_parser_tests/pass/expected/X.expected   -> compare STDOUT (empty until --dump-ast exists), exit code must be 0
+#   vyoma_parser_tests/fail/vy/X.vy   vyoma_parser_tests/fail/expected/X.expected   -> compare STDERR, exit code must be 1
 #
 # Usage:
-#   tests/run_vyoma_parser_required_tests.sh [-b path/to/vyoma] [-q] [name-filter]
+#   tests/run_vyoma_parser_tests.sh [-b path/to/vyoma] [-q] [name-filter]
 #     -b BIN   vyoma executable (default: ../build/vyoma, or $VYOMA)
 #     -q       quiet: only list failures, no diffs
 #     filter   only run tests whose name contains this text (e.g. units)

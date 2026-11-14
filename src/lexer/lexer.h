@@ -1,5 +1,5 @@
-// Lexer.h -- the small interface the driver (fake parser) uses.
-// A real parser will call the lexer the same way: ask for one token at a time.
+// Lexer.h -- the small interface the driver and parser use.
+// The parser calls the lexer the same way: ask for one token at a time.
 #pragma once
 #include <cstdio>
 #include "lexer/tokeninfo.h"

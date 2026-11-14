@@ -23,7 +23,7 @@ The eclipse example retains the paper's projection heuristic, not a physical
 umbra/penumbra solver. Coverage demonstrates Sensor fields and TargetTracking;
 the filter, as in the paper, checks range and elevation rather than sensor FOV.
 
-To examine skipping, replace `step 60s` with `step 10s` in a copy of example 01:
+To examine skipping, emit the optimized MLIR of example 01:
 `--emit-opt-mlir` includes `skip_min_el` and `skip_rate` at serial `-O2`.
 `tests/run_regression_tests.py` performs the one-day/10-second comparison and
 checks unsupported shapes, mutation and parallel/optimization-level exclusions.

@@ -6,13 +6,14 @@
 #  4. `--emit-opt-mlir` is accepted for every positive semantic/optimized-AST fixture
 #  5. driver flags: -O2 is the default; -O0 and --no-domain-opts run only canonicalize;
 #     -O1 drops the standard cleanups; --parallel adds the parallel sweep pass;
-#     --dump-passes prints the pipeline on stderr; -O0 native output matches -O2
+#     --dump-passes prints the pipeline on stderr; native -O0 output matches the golden output;
 #     tests/reference/vyoma_ref.py: native positions, velocity and elevation match an independent Python reference
 #  6. bad input exits non-zero: unknown flag, missing file, semantic error with --emit-mlir
 #  7. tests/codegen/opt/NAME.vy: `--no-ast-opt --emit-opt-mlir` output equals NAME.opt.expected (golden)
 #  8. tests/codegen/ecc/ecc_class_N_*.vy: Keplerian call carries `ecc_class = N` in `--emit-mlir`
-#  10. emitted MLIR re-parses with vyoma-opt and re-prints identically, for all 38 fixtures
 #  9. every semantic/parser fail fixture is rejected by `--emit-mlir` (no MLIR emitted for bad programs)
+#  10. with vyoma-opt next to the driver: LLVM IR emission, native example programs, the lowering
+#      stages on every source fixture, and an emitted-MLIR round trip through vyoma-opt
 # Regenerate goldens only after reviewing the diff:
 #   for f in tests/codegen/mlir/*.vy; do ./build-backend/vyoma --emit-mlir $f > ${f%.vy}.mlir.expected; done
 set -u
@@ -62,7 +63,10 @@ for vy in tests/codegen/ecc/ecc_class_*.vy; do
 done
 n=0; f=0
 for vy in tests/semantic/fail/vy/*.vy tests/parser/fail/vy/*.vy; do
-  if timeout 30 "$BIN" --emit-mlir "$vy" >/dev/null 2>&1; then f=$((f+1)); echo "  accepted $vy"; else n=$((n+1)); fi
+  timeout 30 "$BIN" --emit-mlir "$vy" >/dev/null 2>&1; rc=$?
+  if [ $rc -eq 0 ]; then f=$((f+1)); echo "  accepted $vy"
+  elif [ $rc -ge 124 ]; then f=$((f+1)); echo "  crashed or timed out (rc=$rc) $vy"   # 124 = timeout, >=128 = signal
+  else n=$((n+1)); fi
 done
 [ $f -eq 0 ] && ok "$n bad programs rejected by --emit-mlir" || bad "$f bad programs accepted by --emit-mlir"
 OPT=$(dirname "$BIN")/vyoma-opt
@@ -136,6 +140,8 @@ if [ -x "$OPT" ]; then
   done
   rm -f "$t.1"
   [ $f -eq 0 ] && ok "vyoma-opt round-trip on $n fixtures" || bad "vyoma-opt round-trip ($f failed)"
+else
+  echo "SKIP vyoma-opt stages (LLVM IR, native examples, Stage 1-3 lowering, round-trip): no $OPT"
 fi
 rm -f "$t"
 echo "------------------------------------------"

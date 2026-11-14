@@ -152,7 +152,7 @@ private:
             }
         }
 
-        // Fix: Force exact integer comparisons without casting to double
+        // Compare Int constants as integers, not as doubles, so large values stay exact
         const bool comparison_op =
             binary->op == BinOp::Eq || binary->op == BinOp::Neq ||
             binary->op == BinOp::Lt || binary->op == BinOp::Le ||

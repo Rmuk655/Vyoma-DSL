@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Run a command and return its stdout; raise with stderr on a nonzero exit.
 def run(command):
     result = subprocess.run([str(v) for v in command], capture_output=True, timeout=120)
     if result.returncode:
@@ -25,10 +26,12 @@ def main():
         work = Path(tmp)
         binary = work / 'program'
 
+        # Compile a .vy file to a native binary and return what it prints.
         def native(source, flags=()):
             run([compiler, *flags, '-o', binary, source])
             return run([binary])
 
+        # Mutation programs must print the same output at every optimization level.
         for name in ['mutable_array', 'mutable_orbit']:
             source = ROOT / 'tests/codegen/native' / (name + '.vy')
             expected = source.with_suffix('.expected').read_bytes()
@@ -36,6 +39,9 @@ def main():
                 assert native(source, flags) == expected, (name, flags)
             print('PASS', name, '(default, -O0, -O1, --no-domain-opts, --no-ast-opt)')
 
+        # Step skipping: variants of example 01. The flag says whether the pass
+        # should fire (skip_rate in the IR). Output must match --no-domain-opts,
+        # and the pass must stay off at -O1, -O0, --parallel and --no-domain-opts.
         base = (ROOT / 'examples/01_ground_access.vy').read_text().replace('step 60s', 'step 10s')
         multi = base.replace('GroundNetwork network = [shar];',
             'GroundStation far = GroundStation { latitude: -30.0deg, longitude: -70.0deg, altitude: 6000.0m, min_elevation: 5.0deg };\n'
@@ -71,6 +77,7 @@ def main():
         source.write_text(multi)
         ir = run([compiler, '--emit-opt-mlir', source]).decode()
         ir = ir.replace('schedule_order = [0, 1, 2]', 'schedule_order = [0, 2, 1]')
+        # Re-tag propagation ops with schedule levels to match the new order.
         lines = []
         for line in ir.splitlines():
             line = re.sub(r'schedule_level = \d+ : i64,? ?', '', line).replace(' {}', '')
@@ -85,11 +92,13 @@ def main():
                 line = line.replace(' : (', f' {{schedule_level = {level} : i64}} : (', 1)
             lines.append(line)
         shared_ir = '\n'.join(lines) + '\n'
+        # mlir-translate and clang paths come from the build's CMake cache.
         cache = (compiler.parent / 'CMakeCache.txt').read_text()
         def tool(key):
             return re.search(r'^' + key + r':[^=]+=(.+)$', cache, re.M).group(1)
         wrapper = work / 'main.c'
         wrapper.write_text('extern int vyoma_main(void); int main(void) { return vyoma_main(); }\n')
+        # Lower the IR by hand with and without skip_rate; outputs must match.
         shared_outputs = []
         for enabled in [False, True]:
             variant = shared_ir if enabled else re.sub(r', skip_rate = [^,}]+', '', shared_ir)
@@ -108,6 +117,7 @@ def main():
         assert shared_outputs[0] and shared_outputs[0] == shared_outputs[1]
         print('PASS shared propagation and minimum skip over inner stations')
 
+        # Hand-written MLIR where the elevation equals the mask exactly.
         boundary = ROOT / 'tests/passes/pass/step_skip_to_loops.mlir'
         lowered = run([compiler.with_name('vyoma-opt'), '--convert-vyoma-sweep-to-loops',
                        '--convert-vyoma-to-std', '--convert-standard-to-llvm', boundary])
@@ -117,6 +127,7 @@ def main():
         assert run([binary]) == b'4.000000\n5.000000\n6.000000\n7.000000\n8.000000\n'
         print('PASS threshold equality and inclusive final time step')
 
+        # sin_elevation form: same output with and without the step-skip pass.
         sine = ROOT / 'tests/passes/pass/step_skip_sine.mlir'
         sine_outputs = []
         for flags in [[], ['--vyoma-step-skip']]:
@@ -145,6 +156,8 @@ sweep (i in indices) {
             assert native(source, [flag]) == expected, ('sweep_write', flag)
         print('PASS sweep mutation preserves read/write order and iteration state')
 
+        # Visibility pruning: an equatorial orbit can never be seen from 85 deg
+        # latitude, so -O2 removes the sweep. Adding a polar satellite keeps it.
         impossible_text = base.replace('i: 98.2deg', 'i: 0.0deg').replace('latitude: 13.72deg', 'latitude: 85.0deg')
         impossible_src = work / 'impossible_visibility.vy'
         impossible_src.write_text(impossible_text)

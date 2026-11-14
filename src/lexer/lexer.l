@@ -1,4 +1,4 @@
-/* Vyoma lexer (Flex), follows lexer-plan.md */
+/* Vyoma lexer (Flex), plan in docs/archive/lexer-plan.md */
 
 %{
 #include <stdio.h>

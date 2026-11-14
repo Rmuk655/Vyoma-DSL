@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Run a command (optionally with stdin) and return stdout; raise on failure.
 def run(command, *, text=None):
     result = subprocess.run([str(x) for x in command], input=text, capture_output=True,
                             text=isinstance(text, str), timeout=300)
@@ -27,6 +28,8 @@ def run(command, *, text=None):
     return result.stdout
 
 
+# Generate a Vyoma program: N satellites x M stations visibility sweep over
+# `steps` epochs 10 s apart, printing every visible (t, sat, station) triple.
 def workload(satellites, stations, steps):
     lines = []
     for i in range(satellites):
@@ -65,6 +68,7 @@ def main():
     cache_file = compiler.parent / 'CMakeCache.txt'
     cache = cache_file.read_text() if cache_file.exists() else ''
 
+    # Tool path: environment variable, then CMake cache, then PATH.
     def tool(variable, fallback):
         configured = re.search(r'^' + variable + r':[^=]+=(.+)$', cache, re.M)
         return os.environ.get(variable) or (configured.group(1) if configured else shutil.which(fallback)) or fallback
@@ -77,6 +81,7 @@ def main():
     source.write_text(workload(args.satellites, args.stations, args.steps))
     wrapper = work / 'main.c'
     wrapper.write_text('extern int vyoma_main(void);\nint main(void) { return vyoma_main(); }\n')
+    # Alternate main() that counts vyoma_bench_tick() calls and prints the count to stderr.
     counter = work / 'count.c'
     counter.write_text('''#include <stdio.h>
 static unsigned long long evaluations;
@@ -84,6 +89,7 @@ void vyoma_bench_tick(void) { ++evaluations; }
 extern int vyoma_main(void);
 int main(void) { int result = vyoma_main(); fprintf(stderr, "%llu\\n", evaluations); return result; }
 ''')
+    # Every command run is recorded for the JSON report.
     commands = []
 
     def command(argv, text=None):
@@ -93,6 +99,7 @@ int main(void) { int result = vyoma_main(); fprintf(stderr, "%llu\\n", evaluatio
     def optimize(ir, flags):
         return command([opt, *flags], text=ir)
 
+    # Lower loop-level IR to LLVM IR and link it with the runtime into a binary.
     def link(ir, name, entry=wrapper):
         lowered = optimize(ir, ['--convert-vyoma-to-std', '--convert-standard-to-llvm'])
         ll = work / (name + '.ll')
@@ -103,6 +110,7 @@ int main(void) { int result = vyoma_main(); fprintf(stderr, "%llu\\n", evaluatio
 
     raw = command([compiler, '--emit-mlir', source]).decode()
     (work / 'input.mlir').write_text(raw)
+    # Pass pipelines compared; each adds one optimization to the previous one.
     common = ['--vyoma-orbit-split', '--vyoma-mem2reg-lite', '--canonicalize', '--cse', '--vyoma-sweep-schedule']
     configs = {
         'V0': ['--canonicalize'],
@@ -137,6 +145,7 @@ int main(void) { int result = vyoma_main(); fprintf(stderr, "%llu\\n", evaluatio
             result = subprocess.run([binary], capture_output=True, check=True, timeout=300)
             counts[name] = int(result.stderr)
             (work / (name + '-count.out')).write_bytes(result.stdout)
+    # Also time the real driver pipelines end to end.
     for name, flags in [('driver-O0', ['-O0']), ('driver-O2', ['-O2'])]:
         print('Building', name, flush=True)
         binaries[name] = work / name
@@ -146,6 +155,7 @@ int main(void) { int result = vyoma_main(); fprintf(stderr, "%llu\\n", evaluatio
     expected = None
     samples = {name: [] for name in binaries}
 
+    # Time one run in ms; every binary must print exactly what the first one did.
     def measure(name):
         nonlocal expected
         start = time.perf_counter_ns()
@@ -158,6 +168,7 @@ int main(void) { int result = vyoma_main(); fprintf(stderr, "%llu\\n", evaluatio
             raise RuntimeError(name + ' stdout differs from V0')
         return elapsed
 
+    # Two warmups each, then check the predicate counts, then shuffled timed runs.
     for name in binaries:
         for _ in range(2):
             measure(name)
@@ -185,6 +196,7 @@ int main(void) { int result = vyoma_main(); fprintf(stderr, "%llu\\n", evaluatio
                   stdout_sha256=hashlib.sha256(expected).hexdigest(), stdout_lines=len(expected.splitlines()),
                   samples_ms=samples, medians_ms=medians, configurations=configs,
                   elevation_evaluations=counts, commands=commands)
+    # Write results.json, then the Markdown table.
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
     rows = ['# Compiler benchmark results', '', f"Measured {report['date']} on {cpu}.",

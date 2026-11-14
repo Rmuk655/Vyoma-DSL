@@ -1,3 +1,7 @@
+// Symbol table for the semantic checker: a tree of scopes, each a name map.
+// The table owns every Scope and Symbol; scopes are never freed on pop, so
+// Symbol pointers stay valid for later passes.
+
 #pragma once
 
 #include "types.hpp"
@@ -23,6 +27,7 @@ struct Symbol {
     const Type* type = nullptr;
     int line = 0;
     int col = 0;
+    // Flags filled in by the checker and read by the AST optimizer.
     bool is_readonly = false;
     bool is_mutated = false;
     bool is_pure = true;
@@ -37,6 +42,7 @@ class Scope {
 public:
     Scope* parent = nullptr;
     std::unordered_map<std::string, Symbol*> table;
+    // Set for a sweep body; assets are read-only there.
     bool is_sweep_body = false;
 
     explicit Scope(Scope* p = nullptr, bool is_sweep = false)
@@ -59,6 +65,7 @@ public:
         return nullptr;
     }
 
+    // Search this scope, then each enclosing scope.
     Symbol* lookup(const std::string& name) const {
         for (const Scope* s = this; s != nullptr; s = s->parent) {
             auto it = s->table.find(name);
@@ -90,6 +97,7 @@ public:
         return ptr;
     }
 
+    // Return to the parent scope; the global scope is never popped.
     void pop_scope() {
         if (current_scope_ && current_scope_->parent) {
             current_scope_ = current_scope_->parent;
@@ -99,6 +107,7 @@ public:
     Scope* current_scope() const { return current_scope_; }
     Scope* global_scope() const { return global_scope_; }
 
+    // Create a symbol in the current scope. Returns nullptr on redeclaration.
     Symbol* declare(const std::string& name, SymbolKind kind, const Type* type,
                     int line, int col, bool is_readonly = false) {
         auto sym = std::make_unique<Symbol>();

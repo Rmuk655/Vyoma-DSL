@@ -18,7 +18,7 @@ void vy_print_newline(void);
 // Time and Epoch conversion
 double vy_epoch_parse(const char* iso8601);
 
-// Error and Bounds check failure
+// Bounds check failure, orbit row count and matrix helpers
 void vy_bounds_check_fail(int64_t index, int64_t size, int32_t line, int32_t col);
 int64_t vy_orbit_propagate_count(double start, double duration, double step,
                                  double semi_major_axis, double eccentricity);

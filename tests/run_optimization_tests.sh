@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Pipeline-effect tests for the Vyoma optimizations (O1-O8).
 # usage: run_optimization_tests.sh [-b path/to/vyoma]   (backend build required)
-# Each tests/optimizations/O<N>/{pass,fail,xfail}/NAME.vy has NAME.check:
+# Each tests/optimizations/O<N>/{pass,fail,xfail}/NAME.vy has NAME.check and an optional
+# NAME.flags (extra vyoma flags); O8 tests always get --parallel (the pass is off by default):
 #   +REGEX   must match somewhere in `vyoma --no-ast-opt --emit-opt-mlir` output
 #   -REGEX   must not match
 #   <A|B     first line matching A comes before first line matching B
@@ -34,7 +35,10 @@ out=$(mktemp)
 for vy in tests/optimizations/O*/{pass,fail,xfail}/*.vy; do
   [ -f "$vy" ] || continue
   chk=${vy%.vy}.check; kind=$(basename "$(dirname "$vy")")
-  if ! timeout 30 "$BIN" --no-ast-opt --emit-opt-mlir "$vy" > "$out" 2>/dev/null; then
+  flags=""; [ -f "${vy%.vy}.flags" ] && flags=$(cat "${vy%.vy}.flags")
+  case $vy in tests/optimizations/O8/*) flags="--parallel $flags" ;; esac
+  # shellcheck disable=SC2086
+  if ! timeout 30 "$BIN" --no-ast-opt --emit-opt-mlir $flags "$vy" > "$out" 2>/dev/null; then
     echo "FAIL (driver error) $vy"; fail=$((fail+1)); continue; fi
   bad=$(holds "$out" "$chk")
   case $kind in

@@ -49,9 +49,9 @@ def Vyoma_SatPositionOp : Vyoma_Op<"sat_position", [Pure]> {
   let results = (outs AnyType:$position);
 }
 
-// O3: Orbit preparation (satellite-invariant constants: n, J2 rates, e-trig)
+// O3: Orbit preparation (satellite-invariant two-body constants: n, e-trig)
 def Vyoma_OrbitPrepOp : Vyoma_Op<"orbit_prep", [Pure]> {
-  let summary = "precompute orbit constants and J2 secular rates for a satellite";
+  let summary = "precompute orbit constants (two-body) for a satellite";
 
   let arguments = (ins
     AnyType:$satellite,

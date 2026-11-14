@@ -1,3 +1,6 @@
+// Semantic error collection. Errors are stored, sorted by position and
+// printed together at the end; at most MAX_ERRORS are kept.
+
 #pragma once
 
 #include <algorithm>
@@ -14,6 +17,7 @@ struct Diagnostic {
     std::string message;
     bool is_error;
 
+    // Order by source position for printing.
     bool operator<(const Diagnostic& other) const {
         if (line != other.line) return line < other.line;
         return col < other.col;

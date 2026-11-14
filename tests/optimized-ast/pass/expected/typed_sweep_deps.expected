@@ -19,7 +19,7 @@ Program
 |           |   |-- Type 'Int' 4:5
 |           |   `-- BinaryExpr 2 4:15 : Int [deps=1]
 |           |       |-- Ident 'i' 4:13 : Int [deps=1]
-|           |       `-- Literal '7' <Int> 4:17
+|           |       `-- Literal '7' <Int> 4:17 : Int
 |           |-- VarDecl 'b' 5:5
 |           |   |-- Type 'Int' 5:5
 |           |   `-- BinaryExpr 0 5:15 : Int [deps=2]

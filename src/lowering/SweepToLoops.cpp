@@ -1,3 +1,9 @@
+// convert-vyoma-sweep-to-loops: turns each vyoma.sweep into nested loops, one
+// per axis, in the order given by schedule_order (from the sweep scheduling
+// pass). Collection axes become scf.for (scf.parallel when the sweep is marked
+// safe), the time axis counts steps of its time grid. A sweep marked by the
+// step-skip pass gets an scf.while time loop that can jump several steps.
+
 #include "SweepToLoops.h"
 #include "dialect/VyomaDialect.h"
 
@@ -22,6 +28,7 @@ namespace vyoma::lowering {
 
 namespace {
 
+// Element count of a literal array (looking through casts), or -1.
 int64_t getStaticCollectionSize(mlir::Value collection) {
     mlir::Operation* def = collection.getDefiningOp();
     if (!def) return -1;
@@ -61,6 +68,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
         if (bodyRegion.empty()) return mlir::failure();
         mlir::Block& bodyBlock = bodyRegion.front();
 
+        // Find the ops the step-skip pass tagged; parallel sweeps never skip.
         mlir::scf::IfOp skipGuard;
         mlir::Value skipMetric, skipRange2;
         if (op->hasAttr("skip_rate") && !isParallel) {
@@ -113,7 +121,6 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                 mlir::Value coll = op->getOperand(axisIdx);
                 mlir::Value upper;
 
-                // Resolve exact collection upper bound from type or defining operation
                 // Resolve exact collection upper bound from type or defining operation
                 if (auto memrefTy = mlir::dyn_cast<mlir::MemRefType>(coll.getType())) {
                     if (memrefTy.hasStaticShape() && memrefTy.getDimSize(0) > 0) {
@@ -214,6 +221,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                 }
 
                 if (!startEpoch || !endEpoch || !stepDur) {
+                    // A time grid already lowered to vector<3xf64> (start, end, step).
                     if (auto vecTy = mlir::dyn_cast<mlir::VectorType>(gridVal.getType())) {
                         mlir::Value c0 = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 0);
                         mlir::Value c1 = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 1);
@@ -337,6 +345,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                 continue;
             }
 
+            // Default is the innermost loop; schedule_level hoists an op outward.
             int64_t targetLevel = totalAxes > 0 ? (totalAxes - 1) : 0;
             if (auto lvlAttr = inner.getAttrOfType<mlir::IntegerAttr>("schedule_level")) {
                 targetLevel = std::max<int64_t>(0, std::min<int64_t>(lvlAttr.getInt(), totalAxes - 1));
@@ -355,6 +364,10 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
         }
 
         if (skip) {
+            // Step count for this iteration: 1 when the guard holds, otherwise the
+            // number of steps the elevation needs at least to climb to the mask,
+            // gap / (rate * dt). The time loop advances by the minimum over the inner
+            // loops.
             rewriter.setInsertionPoint(innermostBlock->getTerminator());
             auto increment = rewriter.create<mlir::scf::IfOp>(
                 loc, mlir::TypeRange{rewriter.getIndexType()}, skipGuard.getCondition(), true);
@@ -412,6 +425,7 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
     }
 };
 
+// Pass wrapper that applies the pattern to every sweep in the module.
 struct SweepToLoopsPass
     : public mlir::PassWrapper<SweepToLoopsPass, mlir::OperationPass<mlir::ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(SweepToLoopsPass)

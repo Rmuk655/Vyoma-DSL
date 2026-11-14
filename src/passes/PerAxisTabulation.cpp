@@ -112,7 +112,7 @@ bool deriveCollectionSize(mlir::Location loc, mlir::Value coll,
                     mlir::matchPattern(d, mlir::m_Constant(&dAttr)) &&
                     dAttr.getValueAsDouble() > 0.0) {
                     double span = eAttr.getValueAsDouble() - sAttr.getValueAsDouble();
-                    // floor(span/step + 1e-9) + 1 to fix rounding drops
+                    // Step count floor(span/step + 1e-9) + 1: the 1e-9 keeps an end point that rounding puts just below a whole step
                     int64_t steps = static_cast<int64_t>(std::floor(span / dAttr.getValueAsDouble() + 1e-9)) + 1;
                     if (steps > 0) {
                         staticCount = steps;

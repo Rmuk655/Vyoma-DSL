@@ -1,3 +1,9 @@
+// convert-vyoma-to-std: lowers every remaining vyoma op and type to standard
+// dialects (arith, math, memref, vector, scf, func) and calls into the C
+// runtime. Domain values get fixed layouts: an orbit is a vector<7xf64>
+// (a, e, i, raan, argp, mean anomaly, epoch) and ground assets and satellites
+// are f64 rows (see the *FieldIndex helpers).
+
 #include "VyomaToStd.h"
 #include "TypeConverter.h"
 #include "dialect/VyomaDialect.h"
@@ -466,6 +472,9 @@ mlir::LogicalResult emitArrayBoundsCheck(mlir::Operation* op, mlir::Value array,
     if (!callee)
         return op->emitOpError("requires the vy_bounds_check_fail runtime declaration");
 
+    // Blocks inside scf regions cannot be split, so there the failure call goes
+    // in an scf.if. Elsewhere split the block and branch with cf. The unsigned
+    // compare also catches negative indices.
     bool isInsideSCF = op->getParentOfType<mlir::scf::ForOp>() != nullptr ||
                        op->getParentOfType<mlir::scf::ParallelOp>() != nullptr ||
                        op->getParentOfType<mlir::scf::IfOp>() != nullptr;
@@ -532,6 +541,7 @@ mlir::LogicalResult emitArrayBoundsCheck(mlir::Operation* op, mlir::Value array,
     return mlir::success();
 }
 
+// Strided view of row `index` of a 2-D collection (no copy).
 mlir::Value collectionRowView(mlir::Location loc, mlir::Value collection,
                               mlir::Value index, mlir::MemRefType collectionType,
                               mlir::MemRefType rowType,
@@ -714,6 +724,7 @@ struct TabulateOpLowering : public mlir::OpRewritePattern<vyoma::dialect::Tabula
     mlir::LogicalResult matchAndRewrite(vyoma::dialect::TabulateOp op,
                                         mlir::PatternRewriter& rewriter) const override {
         mlir::Location loc = op.getLoc();
+        // One table entry per axis element; the count is static or an operand.
         auto countAttr = op->getAttrOfType<mlir::IntegerAttr>("element_count");
         bool hasDynamicCount = op->hasAttr("has_dynamic_count");
         mlir::Value count = hasDynamicCount ? op->getOperand(1) : mlir::Value();
@@ -744,6 +755,8 @@ struct TabulateOpLowering : public mlir::OpRewritePattern<vyoma::dialect::Tabula
         mlir::Type convertedCollectionType = typeConverter.convertType(collection.getType());
         if (!convertedCollectionType || convertedCollectionType != collection.getType())
             return rewriter.notifyMatchFailure(op, "axis collection must be lowered before tabulation");
+        // The axis is a time grid (timegrid op or vector<3xf64> start, end, step)
+        // or a collection (a memref, or a 1-D vector).
         auto collectionMemRef = mlir::dyn_cast<mlir::MemRefType>(convertedCollectionType);
         auto collectionVector = mlir::dyn_cast<mlir::VectorType>(convertedCollectionType);
         if (op->hasAttr("time_axis")) {
@@ -766,6 +779,7 @@ struct TabulateOpLowering : public mlir::OpRewritePattern<vyoma::dialect::Tabula
             return rewriter.notifyMatchFailure(op, "spatial tabulation requires a one-dimensional collection");
         }
 
+        // Buffer shape: [count] for scalars, [count, ...vector shape] for vectors.
         llvm::SmallVector<int64_t, 4> shape;
         llvm::SmallVector<mlir::Value, 2> dynamicSizes;
         mlir::Value loopUpper;
@@ -790,6 +804,7 @@ struct TabulateOpLowering : public mlir::OpRewritePattern<vyoma::dialect::Tabula
         auto loop = rewriter.create<mlir::scf::ForOp>(loc, zero, loopUpper, one);
         rewriter.setInsertionPointToStart(loop.getBody());
 
+        // Axis value for entry i: start + i * step for time, else element i.
         mlir::Value axisValue;
         if (op->hasAttr("time_axis")) {
             if (!timeStart || !timeStep) {
@@ -817,6 +832,8 @@ struct TabulateOpLowering : public mlir::OpRewritePattern<vyoma::dialect::Tabula
                 loc, collection, loop.getInductionVar());
         }
 
+        // Inline the body for this entry: arg 0 is the axis value, the rest are
+        // the captured operands.
         mlir::IRMapping mapping;
         mapping.map(body.front().getArgument(0), axisValue);
         unsigned captureStart = 1 + hasDynamicCount;
@@ -1557,6 +1574,7 @@ struct VectorCallOpLowering
                    resultVectorType.getNumElements() == 3 &&
                    resultVectorType.getElementType().isF64();
         };
+        // Shape checks: operands and results must be vector<3xf64> or f64.
         auto binaryVectors = [&]() {
             return op->getNumOperands() == 2 && vectorType(op->getOperand(0)) &&
                    vectorType(op->getOperand(1));
@@ -1564,6 +1582,7 @@ struct VectorCallOpLowering
 
         mlir::Location loc = op.getLoc();
         llvm::StringRef name = callee.getValue();
+        // Componentwise add and subtract.
         if (name == "vec_add" || name == "vec_sub") {
             if (!binaryVectors() || !vectorResult()) return mlir::failure();
             auto lhs = components(op->getOperand(0));
@@ -1582,6 +1601,7 @@ struct VectorCallOpLowering
             return mlir::success();
         }
 
+        // Vector times or divided by a scalar.
         if (name == "vec_scale" || name == "vec_div") {
             if (op->getNumOperands() != 2 ||
                 !vectorType(op->getOperand(0)) ||
@@ -1602,6 +1622,7 @@ struct VectorCallOpLowering
             return mlir::success();
         }
 
+        // One vector: negate, magnitude, unit vector.
         if (name == "vec_neg" || name == "vec_mag" || name == "vec_unit") {
             if (op->getNumOperands() != 1 || !vectorType(op->getOperand(0)))
                 return mlir::failure();
@@ -1638,6 +1659,7 @@ struct VectorCallOpLowering
             return mlir::success();
         }
 
+        // Two vectors: dot, cross, and == / != (all / any component).
         if (name == "vec_dot" || name == "vec_cross" ||
             name == "vec_eq" || name == "vec_neq") {
             if (!binaryVectors()) return mlir::failure();
@@ -1752,6 +1774,8 @@ mlir::Value makeVector(mlir::Location loc, llvm::ArrayRef<mlir::Value> values,
     return rewriter.create<mlir::vector::FromElementsOp>(loc, type, values);
 }
 
+// Lowers method calls on orbits (propagate) and matrices (transpose, inverse,
+// det, mult) to loops and runtime calls.
 struct DomainMethodCallOpLowering
     : public mlir::OpRewritePattern<vyoma::dialect::CallOp> {
     DomainMethodCallOpLowering(mlir::MLIRContext* context,
@@ -1777,6 +1801,9 @@ struct DomainMethodCallOpLowering
             return rewriter.create<mlir::arith::IndexCastOp>(
                 loc, rewriter.getI64Type(), value).getResult();
         };
+        // orbit.propagate(start:, duration:, step:) gives one 7-element orbit row
+        // per step: elements 0-4 copied, 5 = mean anomaly advanced to that epoch,
+        // 6 = the epoch.
         if (name == "propagate") {
             auto orbitType = mlir::dyn_cast<mlir::VectorType>(op->getOperand(0).getType());
             auto arrayType = mlir::dyn_cast<mlir::MemRefType>(resultType);
@@ -1787,6 +1814,7 @@ struct DomainMethodCallOpLowering
                 !names || names.size() != 3)
                 return rewriter.notifyMatchFailure(op, "expected an orbit and named propagation bounds");
 
+            // Named arguments may come in any order; map them to start/duration/step.
             llvm::SmallVector<mlir::Value, 3> bounds(3);
             for (unsigned index = 0; index < names.size(); ++index) {
                 auto argumentName = mlir::dyn_cast<mlir::StringAttr>(names[index]);
@@ -1809,6 +1837,7 @@ struct DomainMethodCallOpLowering
                     loc, op->getOperand(0), field);
                 orbitElements.push_back(element);
             }
+            // The runtime computes the row count; an scf.for fills the rows.
             auto countFunction = module.lookupSymbol<mlir::func::FuncOp>(
                 "vy_orbit_propagate_count");
             if (!countFunction)
@@ -1863,6 +1892,7 @@ struct DomainMethodCallOpLowering
             return mlir::success();
         }
 
+        // Matrix methods: operate on the raw data pointer through runtime calls.
         if (name != "transpose" && name != "inverse" && name != "det" && name != "mult")
             return mlir::failure();
         if ((name == "mult" && op->getNumOperands() != 2) ||
@@ -1922,6 +1952,7 @@ struct DomainMethodCallOpLowering
                 return mlir::success();
             }
 
+            // Matrix times matrix.
             auto rhsType = mlir::dyn_cast<mlir::MemRefType>(op->getOperand(1).getType());
             auto outputType = mlir::dyn_cast<mlir::MemRefType>(resultType);
             if (!rhsType || rhsType.getRank() != 2 || !rhsType.getElementType().isF64() ||
@@ -1945,6 +1976,7 @@ struct DomainMethodCallOpLowering
             return mlir::success();
         }
 
+        // transpose and inverse.
         auto outputType = mlir::dyn_cast<mlir::MemRefType>(resultType);
         if (!outputType || outputType.getRank() != 2 ||
             !outputType.getElementType().isF64())
@@ -2983,6 +3015,7 @@ struct CartesianStateCallOpLowering
                          .lookupSymbol<mlir::func::FuncOp>("vy_cartesian_state_check");
         if (!check) return mlir::failure();
         rewriter.create<mlir::func::CallOp>(
+            // The runtime stops on non-finite, radial or unbound (non-elliptic) states.
             loc, check, mlir::ValueRange{r[0], r[1], r[2], v[0], v[1], v[2]});
         auto add = [&](mlir::Value lhs, mlir::Value rhs) {
             return rewriter.create<mlir::arith::AddFOp>(loc, lhs, rhs).getResult();
@@ -3031,6 +3064,8 @@ struct CartesianStateCallOpLowering
                 f64Constant(loc, ORBIT_SINGULAR_EPSILON, rewriter)).getResult();
         };
 
+        // State vector to classical elements. h = r x v is the angular momentum
+        // and node = z x h points to the ascending node.
         mlir::Value radius = norm(r);
         llvm::SmallVector<mlir::Value, 3> h = cross(r, v);
         mlir::Value angularMomentum = norm(h);
@@ -3039,6 +3074,7 @@ struct CartesianStateCallOpLowering
             f64Constant(loc, 0.0, rewriter)};
         mlir::Value nodeMagnitude = norm(node);
 
+        // Eccentricity vector e = (v x h) / mu - r / |r|.
         llvm::SmallVector<mlir::Value, 3> velocityCrossMomentum = cross(v, h);
         llvm::SmallVector<mlir::Value, 3> eccentricityVector;
         for (unsigned axis = 0; axis < 3; ++axis) {
@@ -3051,6 +3087,7 @@ struct CartesianStateCallOpLowering
         mlir::Value nonEquatorial = greaterThanEpsilon(
             div(nodeMagnitude, angularMomentum));
 
+        // Inclination; clamp the cosine to [-1, 1] against rounding.
         mlir::Value inclinationCosine = div(h[2], angularMomentum);
         mlir::Value aboveUnit = rewriter.create<mlir::arith::CmpFOp>(
             loc, mlir::arith::CmpFPredicate::OGT, inclinationCosine,
@@ -3068,6 +3105,8 @@ struct CartesianStateCallOpLowering
         mlir::Value raan = normalizeAngle(select(
             nonEquatorial, raanRaw, f64Constant(loc, 0.0, rewriter)));
 
+        // Argument of perigee: angle from node to e. Equatorial orbits measure from
+        // the x axis; circular orbits use 0.
         llvm::SmallVector<mlir::Value, 3> nodeCrossEccentricity =
             cross(node, eccentricityVector);
         mlir::Value argpY = div(dot(nodeCrossEccentricity, h), angularMomentum);
@@ -3088,6 +3127,8 @@ struct CartesianStateCallOpLowering
             select(nonEquatorial, argpGeneral, argpEquatorial),
             f64Constant(loc, 0.0, rewriter)));
 
+        // True anomaly: from e to r; circular orbits use the argument of latitude
+        // (or the true longitude when also equatorial).
         llvm::SmallVector<mlir::Value, 3> eccentricityCrossPosition =
             cross(eccentricityVector, r);
         mlir::Value anomalyY = div(dot(eccentricityCrossPosition, h), angularMomentum);
@@ -3109,6 +3150,7 @@ struct CartesianStateCallOpLowering
         trueAnomaly = normalizeAngle(trueAnomaly);
 
         mlir::Value one = f64Constant(loc, 1.0, rewriter);
+        // True anomaly to eccentric anomaly to mean anomaly (Kepler equation).
         mlir::Value eccentricitySquared = mul(eccentricity, eccentricity);
         mlir::Value sqrtOneMinusEccentricitySquared = rewriter.create<mlir::math::SqrtOp>(
             loc, sub(one, eccentricitySquared));
@@ -3123,6 +3165,7 @@ struct CartesianStateCallOpLowering
             mul(eccentricity,
                 rewriter.create<mlir::math::SinOp>(loc, eccentricAnomaly))));
 
+        // Vis-viva: 1/a = 2/|r| - |v|^2/mu. The orbit epoch is 0.
         mlir::Value speedSquared = dot(v, v);
         mlir::Value semiMajorAxisDenominator = sub(
             div(f64Constant(loc, 2.0, rewriter), radius),
@@ -3768,6 +3811,8 @@ struct VyomaToStdPass
         }
 
         VyomaTypeConverter typeConverter;
+        // Convert function signatures and block arguments to standard types first,
+        // so the patterns see converted values.
         bool invalidFunctionType = false;
         module.walk([&](mlir::func::FuncOp func) {
             mlir::FunctionType functionType = func.getFunctionType();
@@ -3868,6 +3913,8 @@ struct VyomaToStdPass
             return;
         }
 
+        // Collection-length marker calls must all be gone; then drop their
+        // declarations.
         llvm::SmallVector<mlir::func::FuncOp, 4> collectionLengthFunctions;
         module.walk([&](mlir::func::FuncOp func) {
             if (func.getSymName().starts_with("vyoma_rt_collection_len_"))
@@ -3887,6 +3934,7 @@ struct VyomaToStdPass
         }
         for (mlir::func::FuncOp func : collectionLengthFunctions) func->erase();
 
+        // Fail if any vyoma op or type is left.
         bool hasUnloweredOperation = false;
         module.walk([&](mlir::Operation* op) {
             if (op->getName().getDialectNamespace() == "vyoma") {

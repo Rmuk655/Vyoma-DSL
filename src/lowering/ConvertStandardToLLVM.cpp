@@ -1,3 +1,7 @@
+// Final lowering step (convert-standard-to-llvm): runs the upstream MLIR
+// conversions that turn affine/scf/arith/math/memref/func into the LLVM
+// dialect, then checks that nothing outside the LLVM dialect is left.
+
 #include "ConvertStandardToLLVM.h"
 
 #include "mlir/Conversion/AffineToStandard/AffineToStandard.h"
@@ -24,6 +28,7 @@ namespace vyoma::lowering {
 
 namespace {
 
+// Types that must not survive into LLVM IR.
 bool isStandardType(mlir::Type type) {
     return mlir::isa<mlir::IndexType, mlir::MemRefType>(type);
 }
@@ -52,6 +57,8 @@ struct ConvertStandardToLLVMPass
     void runOnOperation() override {
         mlir::OpPassManager pipeline(mlir::ModuleOp::getOperationName());
 
+        // Structured ops first: affine and scf become plain branches, math
+        // ops become LLVM intrinsics or libm calls, memrefs become pointers.
         pipeline.addPass(mlir::memref::createExpandStridedMetadataPass());
         pipeline.addPass(mlir::createLowerAffinePass());
         pipeline.addPass(mlir::createSCFToControlFlowPass());
@@ -61,6 +68,8 @@ struct ConvertStandardToLLVMPass
         pipeline.addPass(mlir::createArithToLLVMConversionPass());
         pipeline.addPass(mlir::createFinalizeMemRefToLLVMConversionPass());
 
+        // Then branches and functions, and finally drop the casts left between
+        // the converted pieces.
         pipeline.addPass(mlir::createConvertControlFlowToLLVMPass());
         pipeline.addPass(mlir::createConvertFuncToLLVMPass());
         pipeline.addPass(mlir::createReconcileUnrealizedCastsPass());
@@ -70,6 +79,7 @@ struct ConvertStandardToLLVMPass
             return;
         }
 
+        // Report any op, operand, result or block argument not yet in LLVM form.
         bool hasUnloweredOperation = false;
         getOperation()->walk([&](mlir::Operation* op) {
             llvm::StringRef dialect = op->getName().getDialectNamespace();

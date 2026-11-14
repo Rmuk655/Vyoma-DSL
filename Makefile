@@ -19,7 +19,7 @@ SOURCES := \
 	$(LEXER_OUT) \
 	$(PARSER_SRC)
 
-.PHONY: all clean test check-tools
+.PHONY: all clean test test-all check-tools
 
 all: $(TARGET)
 
@@ -45,7 +45,7 @@ AST_TESTS := tests/run_ast_tests.sh
 SEMANTIC_TESTS := tests/run_semantic_tests.sh
 OPTIMIZED_AST_TESTS := tests/run_optimized_ast_tests.sh
 
-# make test             -> lexer + parser + ast + semantic suites
+# make test             -> lexer + parser + ast + semantic + optimized-AST suites
 # make test TEST=units  -> only tests whose name contains "units"
 test: $(TARGET)
 	@rc=0; \
@@ -57,6 +57,22 @@ test: $(TARGET)
 	$(OPTIMIZED_AST_TESTS) -b $(TARGET) $(TEST) || rc=1; \
 	exit $$rc
 
+# make test-all            -> front end + every backend suite (needs build-backend/vyoma and vyoma-opt); non-zero if any fails
+BACKEND_DIR := build-backend
+BACKEND_BIN := $(BACKEND_DIR)/vyoma
+BACKEND_OPT := $(BACKEND_DIR)/vyoma-opt
+test-all:
+	@test -x $(BACKEND_BIN) -a -x $(BACKEND_OPT) || { echo "test-all: build the backend first (cmake -S . -B $(BACKEND_DIR) -DVYOMA_BUILD_BACKEND=ON && cmake --build $(BACKEND_DIR))"; exit 1; }
+	@rc=0; \
+	$(MAKE) --no-print-directory test TEST=$(TEST) || rc=1; \
+	bash tests/run_pass_tests.sh -b $(BACKEND_OPT) || rc=1; \
+	bash tests/run_codegen_tests.sh -b $(BACKEND_BIN) || rc=1; \
+	bash tests/run_optimization_tests.sh -b $(BACKEND_BIN) || rc=1; \
+	python3 tests/run_regression_tests.py -b $(BACKEND_BIN) || rc=1; \
+	python3 tests/reference/vyoma_ref.py --vyoma $(BACKEND_BIN) || rc=1; \
+	bash demos/run.sh $(BACKEND_BIN) || rc=1; \
+	exit $$rc
+
 # make check-tools          -> are the build tools installed?  (make check-tools BACKEND=1 also checks MLIR 21)
 check-tools:
-	@scripts/check-requirements.sh $(if $(BACKEND),--backend,)
+	@bash scripts/check-requirements.sh $(if $(BACKEND),--backend,)

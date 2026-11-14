@@ -3,12 +3,13 @@
 
 .PHONY: test-parser clean-test-results
 
+SHELL := /bin/bash
 PARSER := ./build/vyoma
 TEST_DIR := tests/vyoma_parser_tests
 RESULTS := test_results.txt
 
 test-parser:
-	@{ \
+	@set -o pipefail; { \
 		echo "===== VYOMA PARSER TEST RESULTS ====="; \
 		echo "Date: $$(date)"; \
 		echo; \
@@ -41,6 +42,7 @@ test-parser:
 		echo "Valid tests accepted: $$pass_ok / $$pass_total"; \
 		echo "Invalid tests rejected: $$fail_ok / $$fail_total"; \
 		echo "Total tests: $$((pass_total + fail_total))"; \
+		[ $$pass_ok -eq $$pass_total ] && [ $$fail_ok -eq $$fail_total ]; \
 	} 2>&1 | tee $(RESULTS)
 
 clean-test-results:

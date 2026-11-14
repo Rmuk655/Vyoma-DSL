@@ -1,3 +1,6 @@
+/* Values the lexer hands to the parser. Token codes come from the bison
+   header vyoma.tab.h. */
+
 #ifndef VYOMA_LEXER_TOKEN_H
 #define VYOMA_LEXER_TOKEN_H
 
@@ -7,6 +10,7 @@
 #define TOK_EOF 0
 #endif
 
+/* Unit suffix of a unit literal such as 500.0km or 10deg */
 enum VyomaUnit {
     UNIT_M, UNIT_KM,
     UNIT_DEG, UNIT_RAD,
@@ -18,6 +22,7 @@ struct VyomaUnitValue {
     VyomaUnit unit;
 };
 
+/* Semantic value of the current token; which member is set depends on the token */
 union VyomaLVal {
     long long int_val;
     double double_val;

@@ -1,3 +1,6 @@
+// Prints the AST as an ASCII tree for the --dump-*-ast modes. With print_types set it
+// also shows each expression's semantic type and the optimizer's annotations.
+
 #pragma once
 
 #include "../parser/ast.hpp"
@@ -15,6 +18,7 @@ private:
     bool is_last = false;
     bool is_root = true;
 
+    // One node line, drawn with the branch for its position under the parent.
     void print_header(const std::string& label) {
         if (is_root) {
             std::cout << label << "\n";
@@ -24,6 +28,7 @@ private:
         }
     }
 
+    // Print each child one level deeper; the last child gets the `-- branch.
     void print_children(const std::vector<std::function<void()>>& child_printers) {
         for (size_t i = 0; i < child_printers.size(); ++i) {
             std::string saved_prefix = prefix;
@@ -41,6 +46,7 @@ private:
         }
     }
 
+    // Type and optimizer flags shown after an expression in typed mode.
     std::string typed_suffix(const ExprNode* node) const {
         std::string out;
         if (typed && node->semantic_type)

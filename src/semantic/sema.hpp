@@ -1558,7 +1558,8 @@ public:
             return;
         }
 
-        // User-defined function lookup and signature validation.
+        // Any other callee name: nothing declares a function symbol (the language
+        // has no function definitions), so these checks report an error.
         Symbol* sym = symtab_.lookup(func_name);
         if (!sym && !func_name.empty()) {
             diag_.error(node->line, node->col, "call to undeclared function '" + func_name + "'");

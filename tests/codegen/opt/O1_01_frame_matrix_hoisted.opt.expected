@@ -15,7 +15,7 @@ module {
     %cst_9 = arith.constant 1.000000e-03 : f64
     %cst_10 = arith.constant 7.000000e+06 : f64
     %alloca = memref.alloca() : memref<f64>
-    %0 = "vyoma.call"(%cst_10, %cst_9, %cst_8, %cst_7, %cst_7, %cst_7) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian", ecc_class = 1 : i64}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
+    %0 = "vyoma.call"(%cst_10, %cst_9, %cst_8, %cst_7, %cst_7, %cst_7) <{arg_names = ["a", "e", "i", "raan", "argp", "nu"], callee = "Keplerian"}> : (f64, f64, f64, f64, f64, f64) -> !vyoma.orbit
     %1 = "vyoma.const_string"() <{value = "sat1"}> : () -> !vyoma.string
     %2 = "vyoma.symbol"() <{name = "Sensor::None"}> : () -> !vyoma.sensor
     %3 = "vyoma.symbol"() <{name = "AttitudeLaw::NadirPointing"}> : () -> !vyoma.attitude_law
@@ -50,16 +50,16 @@ module {
       %26 = "vyoma.orbit_eval"(%24, %arg2) <{solver_mode = "unrolled_fixed8"}> {schedule_level = 2 : i64} : (!vyoma.orbit_prep, f64) -> !vyoma.vector<eci>
       %27 = "vyoma.lookup"(%23, %arg2) <{bounds_check}> : (!vyoma.tabulation_buffer, f64) -> !vyoma.matrix
       %28 = "vyoma.rotate"(%27, %26) {schedule_level = 2 : i64} : (!vyoma.matrix, !vyoma.vector<eci>) -> !vyoma.vector<ecef>
-      %29 = "vyoma.elevation"(%28, %arg1) {schedule_level = 2 : i64} : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
+      %29 = "vyoma.elevation"(%28, %arg1) {schedule_level = 2 : i64, skip_metric} : (!vyoma.vector<ecef>, !vyoma.ground_asset) -> f64
       memref.store %29, %alloca[] {schedule_level = 2 : i64} : memref<f64>
       %30 = memref.load %alloca[] {schedule_level = 2 : i64} : memref<f64>
       %31 = arith.cmpf oge, %30, %25 {schedule_level = 2 : i64} : f64
       scf.if %31 {
         %32 = memref.load %alloca[] : memref<f64>
         "vyoma.print"(%32) <{type_name = "val"}> : (f64) -> ()
-      } {schedule_level = 2 : i64}
+      } {schedule_level = 2 : i64, skip_guard}
       vyoma.yield
-    }) : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
+    }) {skip_min_el = 0.17453292519943295 : f64, skip_rate = 0.013114391180501134 : f64} : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
     return %c0_i32 : i32
   }
 }

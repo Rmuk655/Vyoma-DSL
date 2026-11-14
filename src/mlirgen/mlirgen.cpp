@@ -1,3 +1,8 @@
+// MLIR generation: walks the checked AST and emits a module with one function,
+// vyoma_main. Scalars become arith/memref ops (reassignable locals get a stack
+// slot), domain values and operations become vyoma dialect ops. Also builds
+// the domain optimization pipeline used by the driver.
+
 #include "mlirgen.h"
 
 #include <cctype>
@@ -71,6 +76,7 @@ inline constexpr llvm::StringLiteral Lookup("vyoma.lookup");
 inline constexpr llvm::StringLiteral Print("vyoma.print");
 }  // namespace opname
 
+// Name of a domain TypeKind as used in vyoma type mnemonics.
 const char* domainName(K k) {
     switch (k) {
         case K::String: return "string";
@@ -95,6 +101,7 @@ std::string lowered(std::string s) {
     return s;
 }
 
+// Vyoma dialect type text for a semantic type.
 std::string mnemonicOf(const semantic::Type* t) {
     if (!t) return "unknown";
     switch (t->kind) {
@@ -146,6 +153,7 @@ bool kindFromName(const std::string& name, K& out) {
     return true;
 }
 
+// Same, for a type written in the source (a TypeNode).
 std::string mnemonicOf(const TypeNode* t) {
     K kind;
     if (!t || !kindFromName(t->type_name, kind)) return "unknown";
@@ -187,6 +195,7 @@ std::string mnemonicOf(const TypeNode* t) {
     }
 }
 
+// Convert a unit literal such as "500.0km" to SI base units (m, rad, s).
 bool parseQuantity(llvm::StringRef lexeme, K kind, double& out) {
     size_t i = lexeme.size();
     while (i > 0 && std::isalpha(static_cast<unsigned char>(lexeme[i - 1]))) --i;
@@ -256,6 +265,7 @@ public:
     void visit(SweepAxis*) override {}
 };
 
+// The find* helpers return the node if it has that class, else nullptr.
 IdentifierNode* findIdentifier(ASTNode* node) {
     if (!node) return nullptr;
     IdentifierProbe probe;
@@ -335,6 +345,8 @@ AttributeAccessNode* findAttributeAccess(ASTNode* node) {
     return probe.result;
 }
 
+// The AST visitor that builds the module. Each expression visit leaves its
+// result in returnValue; eval() reads it.
 class Generator : public ASTVisitor {
 public:
     Generator(mlir::MLIRContext& ctx, llvm::StringRef source)
@@ -342,6 +354,7 @@ public:
         module = mlir::OwningOpRef<mlir::ModuleOp>(mlir::ModuleOp::create(builder.getUnknownLoc()));
     }
 
+    // Returns null if generation reported an error or the module fails to verify.
     mlir::OwningOpRef<mlir::ModuleOp> run(ProgramNode* root) {
         hadError = false;
         if (!root) return nullptr;
@@ -410,6 +423,7 @@ public:
         symbolTable.insert(node->var_name, slot);
     }
 
+    // Value to store for `cur op= rhs` (plain `=` gives rhs).
     mlir::Value computeAssignedValue(mlir::Location l, AssignOp op, mlir::Value cur, mlir::Value rhs) {
         // The parser already expands `x += e` to `x = x + e` but keeps the AssignOp tag.
         // Returning `rhs` directly prevents mlirgen from double-applying the operator.
@@ -493,6 +507,8 @@ public:
 
     void visit(ExprStmtNode* node) override { (void)eval(node->expr); }
 
+    // vyoma.sweep with the collections (and time grid) as operands and one
+    // region argument per axis.
     void visit(SweepStmtNode* node) override {
         mlir::Location l = locOf(node);
 
@@ -543,6 +559,7 @@ public:
         }
     }
 
+    // when (cond) { ... } becomes scf.if without an else branch.
     void visit(WhenStmtNode* node) override {
         mlir::Location l = locOf(node);
         mlir::Value cond = evalValue(node->condition);
@@ -786,8 +803,8 @@ public:
                             line = static_cast<int32_t>(fileLoc.getLine());
                             column = static_cast<int32_t>(fileLoc.getColumn());
                         }
-                        // We borrow vy_bounds_check_fail here as a generic runtime error hook since 
-                        // vy_div_zero does not exist yet. 
+                        // vy_bounds_check_fail is declared only later, during lowering (VyomaToStd),
+                        // so this lookup returns null here and no call is emitted.
                         auto fail = module.get().lookupSymbol<mlir::func::FuncOp>("vy_bounds_check_fail");
                         if (fail) {
                             builder.create<mlir::func::CallOp>(l, fail, mlir::ValueRange{
@@ -1134,12 +1151,14 @@ private:
     }
 
     template <typename NodeT>
+    // Like eval(), but an expression without a value is an error.
     mlir::Value evalValue(NodeT* n) {
         mlir::Value v = eval(n);
         if (!v && !hadError) fail(locOf(n)) << "expression does not produce a value";
         return v;
     }
 
+    // Generic op builder used for vyoma ops by name.
     mlir::Operation* emit(llvm::StringRef name, mlir::Location l, llvm::ArrayRef<mlir::Type> results,
                           llvm::ArrayRef<mlir::Value> operands,
                           llvm::ArrayRef<mlir::NamedAttribute> attrs = {}, unsigned regions = 0) {
@@ -1165,6 +1184,7 @@ private:
         return builder.create<mlir::arith::ConstantFloatOp>(l, builder.getF64Type(), llvm::APFloat(v));
     }
 
+    // Stack slot for a mutable local, placed at the top of vyoma_main.
     mlir::Value createSlot(mlir::Location l, mlir::Type elemTy) {
         mlir::OpBuilder::InsertionGuard guard(builder);
         builder.setInsertionPointToStart(entryBlock);
@@ -1210,6 +1230,7 @@ private:
         return lowerScalarOrOpaque(kind, mnemonicOf(t), l);
     }
 
+    // Type of the region argument for an axis over a value of type t.
     mlir::Type sweepElementType(const semantic::Type* t, mlir::Location l) {
         if (!t) {
             fail(l) << "sweep collection has no semantic type (did the semantic pass run?)";
@@ -1254,6 +1275,7 @@ private:
         return true;
     }
 
+    // Implicit conversions only: Int to Double, and casts between vyoma types.
     mlir::Value coerce(mlir::Location l, mlir::Value v, mlir::Type target) {
         if (!v) return nullptr;
         mlir::Type src = v.getType();
@@ -1269,6 +1291,7 @@ private:
         return nullptr;
     }
 
+    // Bring both operands of a binary op to one type (Double if either is).
     bool unify(mlir::Location l, mlir::Value& a, mlir::Value& b) {
         if (a.getType() == b.getType()) return true;
         const bool fa = mlir::isa<mlir::FloatType>(a.getType());
@@ -1313,6 +1336,8 @@ void registerDomainOptimizations(mlir::RewritePatternSet& patterns) {
     vyoma::opt::populatePerAxisTabulationPatterns(patterns);
 }
 
+// Run the optimization pipeline selected by the driver flags (-O, --parallel,
+// --no-domain-opts).
 mlir::LogicalResult runDomainOptimizations(mlir::ModuleOp module,
                                            const DriverOptions& driver) {
     mlir::PassManager pm(module.getContext());

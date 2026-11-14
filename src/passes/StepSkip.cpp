@@ -1,3 +1,11 @@
+// Step skipping pass (vyoma-step-skip). Matches a time sweep whose body is one
+// elevation guard (`if el >= mask { ... }`) over a Keplerian satellite and a
+// ground station with constant fields. It computes an upper bound on how fast
+// the elevation angle can change (rad/s) and stores it as attributes on the
+// sweep; lowering then jumps over time steps where the elevation is too far
+// below the mask to reach it. Safe because the bound is a worst case (perigee
+// speed plus Earth rotation) and any module with mutations is skipped.
+
 #include "Passes.h"
 #include "VisibilityAnalysis.h"
 #include "dialect/VyomaDialect.h"
@@ -20,6 +28,8 @@ using namespace vyoma::dialect;
 
 using namespace visibility;
 
+// Max elevation rate (rad/s) over all satellites and stations `pos` and
+// `station` can name. Returns false when any orbit or station is not constant.
 bool rateBound(Value pos, Value station, Operation* sweep, double& rate) {
     // An ECEF rotation of a two-body orbit evaluated at THIS sweep's epoch.
     auto rotate = pos.getDefiningOp<RotateOp>();
@@ -33,6 +43,7 @@ bool rateBound(Value pos, Value station, Operation* sweep, double& rate) {
     if (!prep || !matrix || matrix.getEpoch() != time || eval.getEpoch() != time) return false;
     SmallVector<Value> sats, stations;
     if (!objects(prep.getSatellite(), sweep, sats) || !objects(station, sweep, stations)) return false;
+    // Largest station distance from Earth's centre (equatorial radius + altitude).
     double radius = 0.0;
     for (Value s : stations) {
         double alt;
@@ -50,12 +61,14 @@ bool rateBound(Value pos, Value station, Operation* sweep, double& rate) {
             a <= 0.0 || e < 0.0 || e > 0.7) return false;
         // The bound assumes a converged two-body solve. The current fixed
         // Newton kernels are not certified for eccentricities above 0.7.
+        // Speed is highest and distance to the station smallest at perigee.
         double perigee = a * (1.0 - e);
         if (perigee <= radius) return false;
         double speed = std::sqrt(lowering::MU_EARTH * (1.0 + e) / perigee);
         // Account for rotating local up as well as relative inertial velocity.
         rate = std::max(rate, omega + (speed + omega * radius) / (perigee - radius));
     }
+    // Small margin against rounding.
     rate *= 1.0 + 1e-9;
     return std::isfinite(rate) && rate > 0.0;
 }
@@ -76,9 +89,11 @@ struct StepSkipPass : PassWrapper<StepSkipPass, OperationPass<ModuleOp>> {
             if (!sweep->hasAttr("has_time") || sweep->hasAttr("parallelized") ||
                 sweep->hasAttr("skip_rate") || sweep.getBody().empty()) return;
             auto& body = sweep.getBody().front();
+            // The time axis needs a constant positive step.
             auto grid = sweep->getOperand(sweep.getNAxes()).getDefiningOp<TimeGridOp>();
             double dt;
             if (!grid || !constant(grid.getStep(), dt) || dt <= 0.0) return;
+            // Exactly one if without else or results, and no nested sweep.
             scf::IfOp guard;
             for (Operation& op : body) {
                 if (auto candidate = dyn_cast<scf::IfOp>(op)) {
@@ -102,6 +117,8 @@ struct StepSkipPass : PassWrapper<StepSkipPass, OperationPass<ModuleOp>> {
                 }
             });
             if (!safe) return;
+            // Everything outside the guard must be pure or sweep-private, so
+            // skipping a step changes nothing except the guarded body.
             for (Operation& op : body) {
                 if (&op == guard.getOperation() || op.hasTrait<OpTrait::IsTerminator>()) continue;
                 if (isMemoryEffectFree(&op) || isa<GetFieldOp>(op)) continue;
@@ -126,6 +143,7 @@ struct StepSkipPass : PassWrapper<StepSkipPass, OperationPass<ModuleOp>> {
             Value pos, station, metric, range2;
             bool sine = false;
             double mask;
+            // Plain form: elevation(...) >= mask or sin_elevation(...) >= sin(mask).
             if (auto cmp = condition.getDefiningOp<arith::CmpFOp>()) {
                 if (cmp.getPredicate() != arith::CmpFPredicate::OGE) return;
                 metric = localValue(cmp.getLhs(), sweep);
@@ -169,6 +187,7 @@ struct StepSkipPass : PassWrapper<StepSkipPass, OperationPass<ModuleOp>> {
             if (!std::isfinite(mask) || std::abs(mask) > lowering::PI / 2.0 ||
                 !rateBound(pos, station, sweep, rate) ||
                 !std::isnormal(rate * dt)) return;
+            // Record the mask and rate; SweepToLoops reads these attributes.
             Builder b(&getContext());
             sweep->setAttr("skip_min_el", b.getF64FloatAttr(mask));
             sweep->setAttr("skip_rate", b.getF64FloatAttr(rate));

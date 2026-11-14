@@ -1,3 +1,7 @@
+// Back end of the driver: writes the optimized vyoma MLIR to a temporary file,
+// lowers it with vyoma-opt, translates it to LLVM IR with mlir-translate and,
+// for a native build, links it with the C runtime using clang.
+
 #include "driver/llvm_emitter.h"
 
 #include <filesystem>
@@ -14,6 +18,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Support/Program.h"
 
+// Tool paths are set by CMake; these defaults are only fallbacks.
 #ifndef VYOMA_MLIR_TRANSLATE_EXECUTABLE
 #define VYOMA_MLIR_TRANSLATE_EXECUTABLE "mlir-translate"
 #endif
@@ -29,6 +34,7 @@
 namespace vyoma::driver {
 namespace {
 
+// Unique scratch directory, deleted with its contents on destruction.
 class TemporaryDirectory {
 public:
     TemporaryDirectory()
@@ -55,6 +61,7 @@ public:
     std::filesystem::path path;
 };
 
+// Prefer a tool in the driver's own directory; otherwise return the bare name.
 std::string findTool(const char *name, const char *driverPath)
 {
     std::error_code error;
@@ -72,6 +79,7 @@ std::string findTool(const char *name, const char *driverPath)
     return name;
 }
 
+// Run a program and wait; returns its exit code and sets `error` on failure.
 int runTool(const std::string &program, const std::vector<std::string> &arguments,
             std::string &error)
 {
@@ -91,6 +99,7 @@ int runTool(const std::string &program, const std::vector<std::string> &argument
     return 0;
 }
 
+// Print the module as MLIR text to `path`.
 bool writeModule(mlir::ModuleOp module, const std::filesystem::path &path,
                  std::string &error)
 {
@@ -139,6 +148,7 @@ bool emitLLVM(mlir::ModuleOp module, const char *driverPath,
     if (!writeModule(module, input, error))
         return false;
 
+    // vyoma dialect -> loops -> std dialects -> LLVM dialect.
     if (runTool(optimizer,
                 {"--convert-vyoma-sweep-to-loops", "--convert-vyoma-to-std",
                  "--convert-standard-to-llvm", input.string(), "-o",
@@ -146,6 +156,8 @@ bool emitLLVM(mlir::ModuleOp module, const char *driverPath,
         return false;
 
     const std::string translator = VYOMA_MLIR_TRANSLATE_EXECUTABLE;
+    // LLVM IR goes to the temp file for a native build, to the output file
+    // if one was given, and to stdout otherwise.
     std::vector<std::string> translateArgs{"--mlir-to-llvmir", llvmDialect.string()};
     if (compileNative || !outputPath.empty())
     {
@@ -158,6 +170,7 @@ bool emitLLVM(mlir::ModuleOp module, const char *driverPath,
     if (!compileNative)
         return true;
 
+    // Generated code exports vyoma_main; a tiny C main() calls it.
     const auto wrapper = temporary.path / "main.c";
     std::ofstream wrapperFile(wrapper);
     if (!wrapperFile)

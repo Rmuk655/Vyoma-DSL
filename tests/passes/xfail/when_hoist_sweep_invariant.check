@@ -1,0 +1,3 @@
+# XFAIL, compiler gap: vyoma-when-hoist only hoists an scf.if whose condition is defined OUTSIDE vyoma.sweep (src/passes/WhenHoisting.cpp).
+# Here the condition is computed inside the body from a station field, so it is not hoisted out of the time loop. Plan promise: guard before the time loop.
+<scf\.if|scf\.for 0x0p+0rg2

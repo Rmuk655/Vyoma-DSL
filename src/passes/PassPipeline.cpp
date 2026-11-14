@@ -62,7 +62,8 @@ void buildVyomaOptimizationPipeline(mlir::OpPassManager& pm, const PipelineOptio
         return;
     }
 
-    // Canonical optimization order: O3 -> O1 -> O4 -> O2
+    // Pass order: O3, early O6, visibility prune (-O2), O1, O4, step skip
+    // (serial -O2), O2, O5, O7, late O6, O8 (when parallel).
 
     // 1. O3: Orbit preparation/evaluation split
     pm.addPass(createOrbitPositionSplitPass());
