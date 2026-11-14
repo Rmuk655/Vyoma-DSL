@@ -152,6 +152,36 @@ private:
             }
         }
 
+        // Fix: Force exact integer comparisons without casting to double
+        const bool comparison_op =
+            binary->op == BinOp::Eq || binary->op == BinOp::Neq ||
+            binary->op == BinOp::Lt || binary->op == BinOp::Le ||
+            binary->op == BinOp::Gt || binary->op == BinOp::Ge;
+
+        if (lhs->literal_type == "Int" && rhs->literal_type == "Int" && comparison_op) {
+            try {
+                long long a = std::stoll(lhs->value);
+                long long b = std::stoll(rhs->value);
+                bool result = false;
+
+                switch (binary->op) {
+                case BinOp::Eq:  result = a == b; break;
+                case BinOp::Neq: result = a != b; break;
+                case BinOp::Lt:  result = a < b; break;
+                case BinOp::Le:  result = a <= b; break;
+                case BinOp::Gt:  result = a > b; break;
+                case BinOp::Ge:  result = a >= b; break;
+                default: return nullptr;
+                }
+
+                auto* folded = make_bool(result, binary->line, binary->col);
+                delete binary;
+                return folded;
+            } catch (...) {
+                return nullptr;
+            }
+        }
+
         double a, b;
         if (!numeric_literal(lhs, a) ||
             !numeric_literal(rhs, b)) {
