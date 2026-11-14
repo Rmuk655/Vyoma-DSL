@@ -7,6 +7,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/IRMapping.h"
@@ -111,7 +112,8 @@ bool deriveCollectionSize(mlir::Location loc, mlir::Value coll,
                     mlir::matchPattern(d, mlir::m_Constant(&dAttr)) &&
                     dAttr.getValueAsDouble() > 0.0) {
                     double span = eAttr.getValueAsDouble() - sAttr.getValueAsDouble();
-                    int64_t steps = static_cast<int64_t>(span / dAttr.getValueAsDouble()) + 1;
+                    // floor(span/step + 1e-9) + 1 to fix rounding drops
+                    int64_t steps = static_cast<int64_t>(std::floor(span / dAttr.getValueAsDouble() + 1e-9)) + 1;
                     if (steps > 0) {
                         staticCount = steps;
                         return true;
@@ -119,9 +121,13 @@ bool deriveCollectionSize(mlir::Location loc, mlir::Value coll,
                 } else {
                     // Dynamic timegrid calculation
                     mlir::Value span = rewriter.create<mlir::arith::SubFOp>(loc, e, s);
-                    mlir::Value stepsF = rewriter.create<mlir::arith::DivFOp>(loc, span, d);
+                    mlir::Value stepsRaw = rewriter.create<mlir::arith::DivFOp>(loc, span, d);
+                    mlir::Value epsilon = rewriter.create<mlir::arith::ConstantFloatOp>(
+                        loc, rewriter.getF64Type(), llvm::APFloat(1e-9));
+                    mlir::Value stepsPadded = rewriter.create<mlir::arith::AddFOp>(loc, stepsRaw, epsilon);
+                    mlir::Value stepsFloor = rewriter.create<mlir::math::FloorOp>(loc, rewriter.getF64Type(), stepsPadded);
                     mlir::Value stepsI = rewriter.create<mlir::arith::FPToSIOp>(
-                        loc, rewriter.getI64Type(), stepsF);
+                        loc, rewriter.getI64Type(), stepsFloor);
                     mlir::Value oneI = rewriter.create<mlir::arith::ConstantIntOp>(loc, 1, 64);
                     mlir::Value totalI = rewriter.create<mlir::arith::AddIOp>(loc, stepsI, oneI);
                     dynamicCount = rewriter.create<mlir::arith::IndexCastOp>(
@@ -310,6 +316,10 @@ struct PerAxisTabulationPass
     llvm::StringRef getArgument() const override { return "vyoma-tabulate"; }
     llvm::StringRef getDescription() const override {
         return "O2: Per-axis pre-computation and tabulation buffer lookup with genuine bound derivation";
+    }
+
+    void getDependentDialects(mlir::DialectRegistry& registry) const override {
+        registry.insert<mlir::math::MathDialect>();
     }
 
     void runOnOperation() override {
