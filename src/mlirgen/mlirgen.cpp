@@ -772,6 +772,32 @@ public:
         auto arith = [&](auto fTag, auto iTag) -> mlir::Value {
             using FOp = decltype(fTag);
             using IOp = decltype(iTag);
+            if (!isFloat) {
+                // Prevent division/modulo by zero crashes
+                if (std::is_same_v<IOp, mlir::arith::DivSIOp> || std::is_same_v<IOp, mlir::arith::RemSIOp>) {
+                    mlir::Value zero = builder.create<mlir::arith::ConstantIntOp>(l, 0, rhs.getType().getIntOrFloatBitWidth());
+                    mlir::Value isZero = builder.create<mlir::arith::CmpIOp>(l, mlir::arith::CmpIPredicate::eq, rhs, zero);
+                    auto ifOp = builder.create<mlir::scf::IfOp>(l, isZero, /*withElse=*/false);
+                    {
+                        mlir::OpBuilder::InsertionGuard guard(builder);
+                        builder.setInsertionPointToStart(ifOp.thenBlock());
+                        int32_t line = 0, column = 0;
+                        if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(l)) {
+                            line = static_cast<int32_t>(fileLoc.getLine());
+                            column = static_cast<int32_t>(fileLoc.getColumn());
+                        }
+                        // We borrow vy_bounds_check_fail here as a generic runtime error hook since 
+                        // vy_div_zero does not exist yet. 
+                        auto fail = module.get().lookupSymbol<mlir::func::FuncOp>("vy_bounds_check_fail");
+                        if (fail) {
+                            builder.create<mlir::func::CallOp>(l, fail, mlir::ValueRange{
+                                zero, zero,
+                                builder.create<mlir::arith::ConstantIntOp>(l, line, 32),
+                                builder.create<mlir::arith::ConstantIntOp>(l, column, 32)});
+                        }
+                    }
+                }
+            }
             return isFloat ? builder.create<FOp>(l, lhs, rhs).getResult()
                            : builder.create<IOp>(l, lhs, rhs).getResult();
         };
