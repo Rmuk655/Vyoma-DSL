@@ -21,8 +21,12 @@ class ConstantPropagation {
             auto it = constants.find(id->resolved_symbol);
             if (id->resolved_symbol && !id->resolved_symbol->is_mutated && it != constants.end()) {
                 const auto& value = it->second;
+                // If the identifier had already been promoted or typed differently (e.g. Int to Double),
+                // use that semantic type name so the literal type matches the expression's expected type.
+                std::string target_type = id->semantic_type ? id->semantic_type->to_string() : value.type;
                 auto* replacement = new LiteralNode(
-                    value.value, value.type, id->line, id->col);
+                    value.value, target_type, id->line, id->col);
+                replacement->semantic_type = id->semantic_type;
                 replacement->flags =
                     ExprPure | ExprConstant | ExprParallelSafe;
                 delete id;
