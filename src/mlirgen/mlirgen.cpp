@@ -411,47 +411,8 @@ public:
     }
 
     mlir::Value computeAssignedValue(mlir::Location l, AssignOp op, mlir::Value cur, mlir::Value rhs) {
-        if (op == AssignOp::Set) return rhs;
-        mlir::Type ty = cur.getType();
-        const bool isFloat = mlir::isa<mlir::FloatType>(ty);
-        const bool isInt = mlir::isa<mlir::IntegerType>(ty);
-        const bool isVec = isSpatialVectorType(ty);
-        if (isFloat) {
-            switch (op) {
-                case AssignOp::Add: return builder.create<mlir::arith::AddFOp>(l, cur, rhs);
-                case AssignOp::Sub: return builder.create<mlir::arith::SubFOp>(l, cur, rhs);
-                case AssignOp::Mul: return builder.create<mlir::arith::MulFOp>(l, cur, rhs);
-                case AssignOp::Div: return builder.create<mlir::arith::DivFOp>(l, cur, rhs);
-                default: return rhs;
-            }
-        } else if (isInt) {
-            switch (op) {
-                case AssignOp::Add: return builder.create<mlir::arith::AddIOp>(l, cur, rhs);
-                case AssignOp::Sub: return builder.create<mlir::arith::SubIOp>(l, cur, rhs);
-                case AssignOp::Mul: return builder.create<mlir::arith::MulIOp>(l, cur, rhs);
-                case AssignOp::Div: return builder.create<mlir::arith::DivSIOp>(l, cur, rhs);
-                default: return rhs;
-            }
-        } else if (isVec) {
-            auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
-            if (op == AssignOp::Add) {
-                return emit1(opname::Call, l, ty, {cur, rhs},
-                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_add")),
-                              builder.getNamedAttr("arg_names", emptyNames)});
-            } else if (op == AssignOp::Sub) {
-                return emit1(opname::Call, l, ty, {cur, rhs},
-                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_sub")),
-                              builder.getNamedAttr("arg_names", emptyNames)});
-            } else if (op == AssignOp::Mul) {
-                return emit1(opname::Call, l, ty, {cur, rhs},
-                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_scale")),
-                              builder.getNamedAttr("arg_names", emptyNames)});
-            } else if (op == AssignOp::Div) {
-                return emit1(opname::Call, l, ty, {cur, rhs},
-                             {builder.getNamedAttr("callee", builder.getStringAttr("vec_div")),
-                              builder.getNamedAttr("arg_names", emptyNames)});
-            }
-        }
+        // The parser already expands `x += e` to `x = x + e` but keeps the AssignOp tag.
+        // Returning `rhs` directly prevents mlirgen from double-applying the operator.
         return rhs;
     }
 
