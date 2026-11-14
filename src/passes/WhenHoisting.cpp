@@ -48,28 +48,6 @@ struct WhenConditionHoistingPattern : public mlir::OpRewritePattern<mlir::scf::I
             }
         }
 
-        // 2. Check if condition is invariant to the sweep
-        mlir::Operation* defOp = cond.getDefiningOp();
-        if (defOp && !parentOp->isProperAncestor(defOp)) {
-            // Condition is defined outside sweep: can hoist guard before sweep
-            // Check that all ops inside then block can be moved or executed conditionally
-            bool canHoist = true;
-            for (mlir::Operation& op : ifOp.thenBlock()->without_terminator()) {
-                for (mlir::Value operand : op.getOperands()) {
-                    if (parentOp->isProperAncestor(operand.getParentRegion()->getParentOp())) {
-                        canHoist = false;
-                        break;
-                    }
-                }
-                if (!canHoist) break;
-            }
-
-            if (canHoist) {
-                rewriter.moveOpBefore(ifOp, parentOp);
-                return mlir::success();
-            }
-        }
-
         return mlir::failure();
     }
 };
