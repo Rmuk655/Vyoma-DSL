@@ -937,8 +937,14 @@ struct ArrayConstructOpLowering
                 mlir::OpBuilder::InsertionGuard guard(rewriter);
                 rewriter.setInsertionPointToStart(loop.getBody());
                 mlir::Value iv = loop.getInductionVar();
-                rewriter.create<mlir::memref::StoreOp>(
-                    loc, fill, array, mlir::ValueRange(iv));
+                for (int64_t field = 0; field < 7; ++field) {
+                    mlir::Value value = rewriter.create<mlir::vector::ExtractOp>(
+                        loc, fill, field);
+                    mlir::Value col = rewriter.create<mlir::arith::ConstantIndexOp>(loc, field);
+                    mlir::Value indices[] = {iv, col};
+                    rewriter.create<mlir::memref::StoreOp>(
+                        loc, value, array, indices);
+                }
             }
 
             rewriter.replaceOp(op, array);
