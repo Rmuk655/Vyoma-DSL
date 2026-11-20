@@ -1,4 +1,4 @@
-// Whitepaper section 3.1, with its position placeholders filled in.
+
 Orbit orb = Keplerian(a: 7000.0km, e: 0.001, i: 98.2deg, raan: 0.0deg, argp: 0.0deg, nu: 0.0deg);
 Satellite sat1 = Satellite { orbit: orb };
 GroundStation shar = GroundStation { latitude: 13.72deg, longitude: 80.23deg, altitude: 1.0m, min_elevation: 10.0deg };
