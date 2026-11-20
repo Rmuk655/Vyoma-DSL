@@ -1,0 +1,3 @@
+# vyoma-when-hoist unswitches a when guard whose condition depends only on a station field:
+# the scf.if must come before the time loop (scf.for %arg2), not inside it (src/passes/WhenHoisting.cpp).
+<scf\.if|scf\.for %arg2

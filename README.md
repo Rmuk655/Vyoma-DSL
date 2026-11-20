@@ -47,11 +47,17 @@ These are known open issues; small fixes for them may still be committed until 2
 - Declarations without an initializer (`TimeGrid grid;`) and empty arrays `[]` pass `--check` but fail in code generation.
 - Use of a variable before its declaration is not rejected by `--check`.
 - TLE epochs are ignored, and the epoch calendar treats every month as 30 days.
+- The ECI to ECEF rotation has no precession or nutation (Earth-fixed positions at a 2026 epoch differ from NASA GMAT by up to 45.7 km), and station latitude/longitude are not range-checked.
 - Reading `orbit.nu` back is wrong for `e > 0`; the Kepler solve can diverge for `e >= 0.99`.
 - Compound assignment on an array element (`a[0] += 1`) and assigning a whole matrix row fail.
-- `has_line_of_sight` ignores the elevation mask at `-O1`/`-O2`.
+- `has_line_of_sight` ignores the station's elevation mask at `-O1`/`-O2` (it uses 10 degrees).
 - Some sweep end points are dropped by floating-point rounding, and `orbit.propagate` can take one step fewer than an equivalent sweep.
-- `Array<Orbit>(n, o)` and `v.frame` fail in code generation.
+- `v.frame` fails in code generation.
+- Integer division or modulo by a value that is zero at run time is not trapped (`Int n = 5; print(n / (n - 5));` prints 1).
+- A station position used directly inside a sweep (for example `print(station_pos.x);`) fails IR verification at `-O1`/`-O2`.
+- At `-O1`/`-O2`, strength reduction ignores a conditional reassignment of the elevation variable.
+- `Keplerian(e: 0, ...)` with an `Int` eccentricity and `String == String` pass `--check` but fail in code generation.
+- `m.inverse()` of a singular matrix returns a large wrong value instead of an error.
 - `.label` on collections and `.distance(groundEntity)` from the whitepaper are not implemented.
 - Long sweeps that call `inverse()` or tabulation leak memory.
 
@@ -151,7 +157,7 @@ Or use `make test` from the repository root. In a CMake build directory,
 
 The frontend target runs six suites: the lexer suite (`tests/lexer`, 20 tests), the parser smoke suite
 (`tests/parser`, 17), the parser requirement suite (`tests/vyoma_parser_tests`, 56), the
-AST golden suite (`tests/ast`, 34), the semantic suite (`tests/semantic`, 46), and the
+AST golden suite (`tests/ast`, 34), the semantic suite (`tests/semantic`, 47), and the
 optimized-AST suite (`tests/optimized-ast`, 28).
 Each prints `passed N / N`; all suites must end with `all tests passed`.
 
