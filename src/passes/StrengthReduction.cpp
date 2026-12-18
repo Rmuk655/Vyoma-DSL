@@ -6,6 +6,7 @@
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/Matchers.h"
+#include "mlir/Interfaces/FunctionInterfaces.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
@@ -144,7 +145,8 @@ mlir::Value emitQuadraticComparison(mlir::PatternRewriter& rewriter, mlir::Locat
         }
     } else {
         if (sinM >= 0.0) {
-            FP signP = FP::OLE;
+            // Strict: x == 0 is elevation 0, which is not below a 0 mask.
+            FP signP = isStrict ? FP::OLT : FP::OLE;
             FP quadP = isStrict ? FP::OLT : FP::OLE;
             mlir::Value cSign = rewriter.create<mlir::arith::CmpFOp>(loc, signP, x, zeroF);
             mlir::Value cQuad = rewriter.create<mlir::arith::CmpFOp>(loc, quadP, x2, rhs);
@@ -181,7 +183,20 @@ static mlir::Value resolveDefiningValue(mlir::Value v) {
                 if (storeOp.getMemref() == mem) {
                     return storeOp.getValueToStore();
                 }
+                continue;
             }
+            // A nested region (scf.if, loop) or any other op that may write the
+            // memref (a call taking it, a copy) makes the last store unknown.
+            bool mayWrite = false;
+            for (mlir::Value operand : cur->getOperands())
+                if (operand == mem && !mlir::isa<mlir::memref::LoadOp>(cur)) mayWrite = true;
+            if (cur->getNumRegions() > 0) {
+                cur->walk([&](mlir::Operation* nested) {
+                    for (mlir::Value operand : nested->getOperands())
+                        if (operand == mem && !mlir::isa<mlir::memref::LoadOp>(nested)) mayWrite = true;
+                });
+            }
+            if (mayWrite) return v;
         }
     }
     return v;
@@ -313,8 +328,27 @@ struct HasLosStrengthReductionPattern : public mlir::OpRewritePattern<vyoma::dia
             }
         }
 
-        // Validate domain bounds [-pi/2, pi/2]
-        if (std::abs(minEl) > llvm::numbers::pi / 2.0)
+        // Without a mask known at compile time, the generic lowering reads the
+        // station's min_elevation field at run time; do not guess one here.
+        if (!foundMask)
+            return mlir::failure();
+        // A mask written after construction (s.min_elevation = ...) is not the
+        // constructor's value: if any station's mask is written in this
+        // function, leave has_los to the generic lowering.
+        bool maskWritten = false;
+        if (mlir::Operation* scope = op->getParentOfType<mlir::FunctionOpInterface>()) {
+            scope->walk([&](mlir::Operation* nested) {
+                if (nested->getName().getStringRef() != "vyoma.set_field") return;
+                auto field = nested->getAttrOfType<mlir::StringAttr>("field");
+                if (!field || field.getValue() == "min_elevation") maskWritten = true;
+            });
+        }
+        if (maskWritten)
+            return mlir::failure();
+
+        // Validate domain bounds [0, pi/2]: a negative mask also needs the
+        // Earth-occlusion test of the generic lowering.
+        if (minEl < 0.0 || minEl > llvm::numbers::pi / 2.0)
             return mlir::failure();
 
         mlir::ValueRange extra = op->getNumOperands() > 2 ? op->getOperands().drop_front(2) : mlir::ValueRange{};

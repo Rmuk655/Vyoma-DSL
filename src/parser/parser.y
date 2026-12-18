@@ -31,12 +31,43 @@ static ExprNode* clone_lvalue(ExprNode* node){
         return new IdentifierNode(id->name, id->line, id->col);
     }
     if (auto attr = dynamic_cast<AttributeAccessNode*>(node)) {
-        return new AttributeAccessNode(clone_lvalue(attr->object), attr->field, attr->line, attr->col);
+        ExprNode* obj = clone_lvalue(attr->object);
+        if (!obj) return nullptr;
+        return new AttributeAccessNode(obj, attr->field, attr->line, attr->col);
     }
     if (auto idx = dynamic_cast<ArrayIndexNode*>(node)) {
-        return new ArrayIndexNode(clone_lvalue(idx->array_obj), clone_lvalue(idx->index), idx->line, idx->col);
+        ExprNode* arr = clone_lvalue(idx->array_obj);
+        ExprNode* index = clone_lvalue(idx->index);
+        if (!arr || !index) { delete arr; delete index; return nullptr; }
+        return new ArrayIndexNode(arr, index, idx->line, idx->col);
+    }
+    // Index expressions inside an lvalue: a[0], a[i + 1], a[-1].
+    if (auto lit = dynamic_cast<LiteralNode*>(node)) {
+        return new LiteralNode(lit->value, lit->literal_type, lit->line, lit->col);
+    }
+    if (auto bin = dynamic_cast<BinaryExprNode*>(node)) {
+        ExprNode* l = clone_lvalue(bin->left);
+        ExprNode* r = clone_lvalue(bin->right);
+        if (!l || !r) { delete l; delete r; return nullptr; }
+        return new BinaryExprNode(bin->op, l, r, bin->line, bin->col);
+    }
+    if (auto un = dynamic_cast<UnaryExprNode*>(node)) {
+        ExprNode* operand = clone_lvalue(un->operand);
+        if (!operand) return nullptr;
+        return new UnaryExprNode(un->op, operand, un->line, un->col);
     }
     return nullptr;
+}
+
+// Right-hand side of `target op= value`: `target op value`. Reports an error
+// (and keeps `value` alone) when the target cannot be copied.
+static ExprNode* compound_rhs(BinOp op, ExprNode* target, ExprNode* value, int line, int col) {
+    ExprNode* copy = clone_lvalue(target);
+    if (!copy) {
+        yyerror("unsupported target for a compound assignment");
+        return value;
+    }
+    return new BinaryExprNode(op, copy, value, line, col);
 }
 %}
 
@@ -251,16 +282,16 @@ assign
         $$ = new AssignNode($1, $3, AssignOp::Set, @1.first_line, @1.first_column);
     }
     | lvalue TOK_PLUS_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Add, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Add, @1.first_line, @1.first_column);
+        $$ = new AssignNode($1, compound_rhs(BinOp::Add, $1, $3, @2.first_line, @2.first_column), AssignOp::Add, @1.first_line, @1.first_column);
     }
     | lvalue TOK_MINUS_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Sub, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Sub, @1.first_line, @1.first_column);
+        $$ = new AssignNode($1, compound_rhs(BinOp::Sub, $1, $3, @2.first_line, @2.first_column), AssignOp::Sub, @1.first_line, @1.first_column);
     }
     | lvalue TOK_STAR_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Mul, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Mul, @1.first_line, @1.first_column);
+        $$ = new AssignNode($1, compound_rhs(BinOp::Mul, $1, $3, @2.first_line, @2.first_column), AssignOp::Mul, @1.first_line, @1.first_column);
     }
     | lvalue TOK_SLASH_ASSIGN expr { 
-        $$ = new AssignNode($1, new BinaryExprNode(BinOp::Div, clone_lvalue($1), $3, @2.first_line, @2.first_column), AssignOp::Div, @1.first_line, @1.first_column);
+        $$ = new AssignNode($1, compound_rhs(BinOp::Div, $1, $3, @2.first_line, @2.first_column), AssignOp::Div, @1.first_line, @1.first_column);
     }
     ;
 
@@ -335,8 +366,8 @@ expr
 
 unary_expr
     : postfix_expr { $$ = $1; }
-    | TOK_MINUS unary_expr { $$ = new UnaryExprNode(UnOp::Neg, $2); }
-    | TOK_NOT unary_expr   { $$ = new UnaryExprNode(UnOp::Not, $2); }
+    | TOK_MINUS unary_expr { $$ = new UnaryExprNode(UnOp::Neg, $2, @1.first_line, @1.first_column); }
+    | TOK_NOT unary_expr   { $$ = new UnaryExprNode(UnOp::Not, $2, @1.first_line, @1.first_column); }
     ;
 
 postfix_expr

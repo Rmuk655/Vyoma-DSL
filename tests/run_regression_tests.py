@@ -185,6 +185,157 @@ sweep (i in indices) {
         assert 'vyoma.sweep' in mixed_ir, 'mixed constellation should not prune sweep'
         assert native(mixed_src) == native(mixed_src, ['--no-domain-opts']), 'mixed_visibility native mismatch'
         print('PASS visibility pruning (impossible pruned, -O1/--no-domain-opts/mixed preserved)')
+        # ---- Bug-fix regressions (plan.md parts C and E) ----
+        levels = [['-O0'], ['-O1'], []]
+        orbit_line = 'Orbit orb = Keplerian(a: 7000.0km, e: 0.001, i: 98.2deg, raan: 0.0deg, argp: 0.0deg, nu: 0.0deg);\n'
+        fleet_lines = orbit_line + 'Satellite sat1 = Satellite { orbit: orb };\nConstellation fleet = [sat1];\n'
+
+        def write(name, text):
+            source = work / (name + '.vy')
+            source.write_bytes(text if isinstance(text, bytes) else text.encode())
+            return source
+
+        # Output of the program at each level in `levels`; all levels must agree.
+        def outputs(name, text):
+            source = write(name, text)
+            results = [native(source, flags).decode() for flags in levels]
+            assert all(r == results[0] for r in results), (name, results)
+            return results[0]
+
+        # The program must compile, then stop with a runtime error naming `needle`.
+        def runtime_error(name, text, needle):
+            source = write(name, text)
+            for flags in levels:
+                run([compiler, *flags, '-o', binary, source])
+                result = subprocess.run([str(binary)], capture_output=True, timeout=120)
+                err = result.stderr.decode()
+                assert result.returncode != 0 and needle in err, (name, flags, result.returncode, err)
+            return err
+
+        # The driver must exit nonzero with `needle` on stderr.
+        def driver_error(arguments, needle):
+            result = subprocess.run([str(v) for v in [compiler, *arguments]], capture_output=True, timeout=120)
+            err = result.stderr.decode()
+            assert result.returncode != 0 and needle in err, (arguments, result.returncode, err)
+            return err
+
+        # C9: an identity (+0.0) must keep the Double promotion.
+        assert outputs('c9_identity', 'Int a = 1;\na = 7;\nprint((a + 0.0) / 2);\n').startswith('3.5'), 'C9'
+        # C8: compound assignment on an element.
+        assert outputs('c8_compound', 'Array<Int> a = [1, 2];\nInt i = 0;\na[0] += 1;\na[i + 1] *= 5;\nprint(a[0]);\nprint(a[1]);\n').split() == ['2', '10'], 'C8'
+        # C3: Gregorian calendar (2000 is a leap year: Feb 28 to Mar 1 is 2 days).
+        assert '172800' in outputs('c3_calendar', 'Duration d = Epoch("2000-03-01T00:00:00Z") - Epoch("2000-02-28T00:00:00Z");\nprint(d);\n'), 'C3'
+        # C14: a grid ending at start + 0.3 s with step 0.1 s has 4 samples, 0.7 s has 8.
+        for span, count in [('0.3s', 4), ('0.7s', 8)]:
+            grid = (fleet_lines + 'Epoch e0 = Epoch("2026-10-01T00:00:00Z");\nTimeGrid w = e0 to e0 + ' + span +
+                    ' step 0.1s;\nsweep (s in fleet) over (t in w) {\n    print(t);\n}\n')
+            assert len(outputs('c14_grid', grid).splitlines()) == count, ('C14', span)
+        # C18: propagate over 7 s at 0.07 s gives 101 states, like a sweep.
+        outputs('c18_propagate', orbit_line + 'Array<Orbit> p = orb.propagate(start: Epoch("2026-10-01T00:00:00Z"), duration: 7.0s, step: 0.07s);\nprint(p[100].e);\n')
+        # C7: true anomaly read back from an eccentric orbit.
+        assert outputs('c7_nu', 'Orbit o = Keplerian(a: 7000.0km, e: 0.9, i: 0.0deg, raan: 0.0deg, argp: 0.0deg, nu: 5.0deg);\nprint(o.nu);\n').startswith('0.08726'), 'C7'
+        # C19: near-parabolic orbit; every level must agree (outputs() checks it).
+        outputs('c19_high_e', 'Orbit o = Keplerian(a: 70000.0km, e: 0.995, i: 10.0deg, raan: 0.0deg, argp: 0.0deg, nu: 1.0deg);\n'
+                'Satellite s1 = Satellite { orbit: o };\nprint(s1.position(Epoch("2000-01-01T12:10:00Z")).x);\n')
+        # C10, C20, C24: Int for Double fields, Int eccentricity, distance to a station.
+        out = outputs('c24_ground_distance', 'Orbit o = Keplerian(a: 7000.0km, e: 0, i: 0.0deg, raan: 0.0deg, argp: 0.0deg, nu: 0.0deg);\n'
+                      'Satellite s1 = Satellite { orbit: o, mass: 5 };\nprint(s1.mass);\n'
+                      'GroundStation g = GroundStation { latitude: 0.0deg, longitude: 0.0deg, altitude: 0.0m, min_elevation: 10.0deg };\n'
+                      'SpatialVector<Frame::ECEF> q = SpatialVector<Frame::ECEF>(x: 6379137.0, y: 0.0, z: 0.0);\nprint(q.distance(g));\n').split()
+        assert out[0].startswith('5') and out[1].startswith('1000'), ('C10/C20/C24', out)
+        # C15, E4: frame comparison and String equality.
+        assert outputs('e4_equality', 'SpatialVector<Frame::ECI> p = SpatialVector<Frame::ECI>(x: 1.0, y: 2.0, z: 3.0);\nprint(p.frame == Frame::ECI);\n'
+                       'print("a" == "a");\nprint("a" == "b");\nprint("ab" != "a");\n').split() == ['true', 'true', 'false', 'true'], 'C15/E4'
+        # C5: row assignment copies the elements.
+        assert outputs('c5_row', 'Array<Array<Double>> m = [[1.0, 2.0], [3.0, 4.0]];\nm[0] = [5.0, 6.0];\nprint(m[0][1]);\nprint(m[1][0]);\n').split()[0].startswith('6'), 'C5'
+        # E19: one spelling of zero for tiny values.
+        tiny = outputs('e19_tiny', 'print(0.0000001);\nprint(-0.0000001);\nprint(0.000001);\n').split()
+        assert tiny[0] == tiny[1] and '-' not in tiny[1] and tiny[2] != tiny[0], ('E19', tiny)
+        # E3: Int division by a run-time zero, and INT64_MIN / -1 without a crash.
+        runtime_error('e3_div_zero', 'Array<Int> v = [5, 0];\nprint(v[0] / v[1]);\n', 'division by zero at line 2')
+        runtime_error('e3_mod_zero', 'Array<Int> v = [5, 0];\nprint(v[0] % v[1]);\n', 'division by zero')
+        assert outputs('e3_int_min', 'Array<Int> v = [0, -1];\nInt m = -9223372036854775807 - 1 + v[0];\nprint(m % v[1]);\n').split() == ['0'], 'E3 INT_MIN'
+        # C6/C28: negative array size has its own message.
+        runtime_error('c28_negative_size', 'Array<Int> v = [-3];\nArray<Int> a = Array<Int>(v[0], 0);\nprint(a[0]);\n', 'array size -3 is negative or too large')
+        # C26: a missing file is an error, not an empty collection.
+        runtime_error('c26_missing_file', 'GroundNetwork n = LoadGroundStations("' + str(work / 'missing.csv') + '");\nprint(n[0].latitude);\n', 'cannot open')
+        # E8: inverse of a singular matrix.
+        runtime_error('e8_singular', 'Array<Array<Double>> m = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];\nprint(m.inverse()[0][0]);\n', 'nonsingular')
+        # E10: unit() of the zero vector.
+        runtime_error('e10_zero_unit', 'Array<Double> z = [0.0];\nSpatialVector<Frame::ECI> v = SpatialVector<Frame::ECI>(x: z[0], y: z[0], z: z[0]);\nprint(v.unit().x);\n', 'zero-length vector')
+        # E13: a step of zero known only at run time.
+        runtime_error('e13_zero_step', fleet_lines + 'Array<Double> a = [0.0];\nDuration d = a[0] * 1.0s;\nEpoch e0 = Epoch("2026-10-01T00:00:00Z");\n'
+                      'TimeGrid w = e0 to e0 + 10.0s step d;\nsweep (s in fleet) over (t in w) {\n    print(t);\n}\n', 'step must be positive')
+        # E14: WalkerDelta arguments known only at run time.
+        runtime_error('e14_walker', 'Array<Int> v = [7];\nConstellation c = WalkerDelta(sats: v[0], planes: 3, inc: 53.0deg, alt: 550.0km);\n'
+                      'print(c[0].position(Epoch("2026-10-01T00:00:00Z")).x);\n', 'WalkerDelta needs positive')
+        # E1: the runtime error names the .vy line, at -O0 and -O2.
+        runtime_error('e1_position', 'Array<Int> a = [1, 2];\nArray<Int> v = [5];\nprint(a[v[0]]);\n', 'at line 3')
+        # E7: a point 3 degrees below the horizon whose line passes under the Earth.
+        import math
+        station = 6378137.0
+        def los(range_m, elevation_deg):
+            e = math.radians(elevation_deg)
+            x, y = station - range_m * math.sin(-e), range_m * math.cos(e)
+            return ('GroundStation g = GroundStation { latitude: 0.0deg, longitude: 0.0deg, altitude: 0.0m, min_elevation: -5.0deg };\n'
+                    'SpatialVector<Frame::ECEF> p = SpatialVector<Frame::ECEF>(x: ' + repr(x) + ', y: ' + repr(y) + ', z: 0.0);\n'
+                    'print(p.has_line_of_sight(g, Epoch("2026-10-01T00:00:00Z")));\n')
+        assert outputs('e7_hidden', los(2000000.0, -3.0)).split() == ['false'], 'E7 hidden'
+        assert outputs('e7_visible', los(2000000.0, 10.0)).split() == ['true'], 'E7 visible'
+        # C11, C12, C21, E21: example 01 variants must print the same at every level.
+        base01 = (ROOT / 'examples/01_ground_access.vy').read_text()
+        variants = {
+            'c11_conditional_write': base01.replace('    when (el >= g.min_elevation) {',
+                '    when (el < -60.0deg) {\n        el = 1.0rad;\n    }\n    when (el >= 10.0deg) {\n        print(el);\n    }\n    when (el >= g.min_elevation) {'),
+            'c12_mask_40': base01.replace('min_elevation: 10.0deg', 'min_elevation: 40.0deg').replace('when (el >= g.min_elevation)', 'when (sat_pos.has_line_of_sight(g, t))'),
+            'c12_mask_set': base01.replace('min_elevation: 10.0deg', 'min_elevation: 0.0deg').replace('Constellation fleet', 'shar.min_elevation = 40.0deg;\nConstellation fleet')
+                .replace('when (el >= g.min_elevation)', 'when (sat_pos.has_line_of_sight(g, t))'),
+            'c21_station_print': base01.replace('g.position();\n', 'g.position();\n    print(station_pos.x);\n'),
+            'e21_strict_zero': base01.replace('when (el >= g.min_elevation)', 'when (el > 0.0deg)'),
+        }
+        for name, text in variants.items():
+            outputs(name, text)
+        # C2/E9: TLE epoch is used; a wrong checksum warns but still loads.
+        def tle_line(body):
+            total = sum(int(c) if c.isdigit() else (1 if c == '-' else 0) for c in body[:68])
+            return body[:68] + str(total % 10)
+        l1a = tle_line('1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  292')
+        l1b = tle_line('1 25544U 98067A   08265.51782528 -.00002182  00000-0 -11606-4 0  292')
+        l2 = tle_line('2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.7212539156353')
+        tle = work / 'pair.tle'
+        tle.write_text('\n'.join([l1a, l2, l1b, l2]) + '\n')
+        tle_prog = ('Constellation c = LoadTLE("' + str(tle) + '");\nEpoch e = Epoch("2008-09-25T00:00:00Z");\n'
+                    'print(c[0].position(e).x);\nprint(c[1].position(e).x);\n')
+        first, second = outputs('c2_tle_epoch', tle_prog).split()
+        assert first != second, 'C2: TLE epoch ignored'
+        tle.write_text('\n'.join([l1a, l2[:68] + str((int(l2[68]) + 1) % 10)]) + '\n')
+        source = write('e9_checksum', 'Constellation c = LoadTLE("' + str(tle) + '");\nprint(c[0].position(Epoch("2008-09-25T00:00:00Z")).x);\n')
+        run([compiler, '-o', binary, source])
+        result = subprocess.run([str(binary)], capture_output=True, timeout=120)
+        assert result.returncode == 0 and b'wrong checksum' in result.stderr, ('E9', result.stderr)
+        # E15, E6: driver argument checks.
+        one = write('one', 'print(1);\n')
+        two = write('two', 'print(2);\n')
+        driver_error([one, two], 'more than one input file')
+        driver_error(['--emit-mlir', '--emit-llvm', one], 'conflicting modes')
+        driver_error([work], 'is a directory')
+        before = one.read_bytes()
+        driver_error(['-o', one, one], 'is the input file')
+        assert one.read_bytes() == before, 'E6: source overwritten'
+        # E17: an out-of-range literal gives one error, no follow-on syntax error; a BOM is skipped.
+        err = driver_error(['--check', write('e17_range', 'Int x = 99999999999999999999;\n')], 'integer out of range')
+        assert 'syntax error' not in err, ('E17', err)
+        run([compiler, '--check', write('e17_bom', b'\xef\xbb\xbfprint(1);\n')])
+        # E2: a constant index past a literal held in a never-reassigned variable warns at
+        # compile time; the program is still accepted and the run-time check stops it.
+        e2 = 'Array<Double> masses = [1.0, 2.0, 3.0];\nprint(masses[3]);\n'
+        check = subprocess.run([str(compiler), '--check', str(write('e2_index', e2))], capture_output=True, timeout=120)
+        assert check.returncode == 0 and "2:7: warning: array index is out of bounds for 'masses'" in check.stderr.decode(), ('E2', check)
+        runtime_error('e2_index', e2, 'array index out of bounds')
+        e2_reassigned = 'Array<Double> masses = [1.0, 2.0, 3.0];\nmasses = [1.0, 2.0, 3.0, 4.0];\nprint(masses[3]);\n'
+        check = subprocess.run([str(compiler), '--check', str(write('e2_reassigned', e2_reassigned))], capture_output=True, timeout=120)
+        assert check.returncode == 0 and 'warning' not in check.stderr.decode(), ('E2 reassigned', check)
+        print('PASS bug-fix regressions (C2-C28, E1-E21)')
     print('all regression tests passed')
 
 

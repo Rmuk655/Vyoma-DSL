@@ -5,6 +5,9 @@
 #include <string>
 #include <sstream>
 #include <iostream>
+#include <iterator>
+
+#include <sys/stat.h>
 
 #include "lexer/lexer.h"
 #include "ast.hpp"
@@ -132,9 +135,26 @@ int main(int argc, char **argv)
     bool parallel = false;
     bool dumpPasses = false;
 
+    // One output mode per run: two different mode flags are an error, not
+    // "last flag wins".
+    static const char *const modeFlags[] = {
+        "--dump-tokens", "--parse", "--dump-ast", "--dump-typed-ast", "--dump-optimized-ast",
+        "--dump-constant-propagated-ast", "--dump-combined-optimized-ast", "--emit-mlir",
+        "--emit-opt-mlir", "--emit-llvm", "--check"};
+    const char *modeFlag = nullptr;
+
     for (int i = 1; i < argc; ++i)
     {
         std::string arg = argv[i];
+        if (std::find(std::begin(modeFlags), std::end(modeFlags), arg) != std::end(modeFlags))
+        {
+            if (modeFlag && arg != modeFlag)
+            {
+                std::fprintf(stderr, "error: conflicting modes '%s' and '%s'\n", modeFlag, argv[i]);
+                return 2;
+            }
+            modeFlag = argv[i];
+        }
         if (arg == "--dump-tokens")
         {
             mode = DriverMode::DumpTokens;
@@ -242,6 +262,11 @@ int main(int argc, char **argv)
         }
         else
         {
+            if (filepath)
+            {
+                std::fprintf(stderr, "error: more than one input file ('%s' and '%s')\n", filepath, argv[i]);
+                return 2;
+            }
             filepath = argv[i];
         }
     }
@@ -258,6 +283,25 @@ int main(int argc, char **argv)
     {
         std::fprintf(stderr, "error: no input file specified\n");
         return 2;
+    }
+
+    struct stat inputStat;
+    if (::stat(filepath, &inputStat) == 0 && S_ISDIR(inputStat.st_mode))
+    {
+        std::fprintf(stderr, "error: '%s' is a directory\n", filepath);
+        return 2;
+    }
+    if (outputPath)
+    {
+        // Writing the binary over the source would destroy it.
+        struct stat outputStat;
+        if (std::strcmp(outputPath, filepath) == 0 ||
+            (::stat(outputPath, &outputStat) == 0 && ::stat(filepath, &inputStat) == 0 &&
+             outputStat.st_dev == inputStat.st_dev && outputStat.st_ino == inputStat.st_ino))
+        {
+            std::fprintf(stderr, "error: output path '%s' is the input file\n", outputPath);
+            return 2;
+        }
     }
 
     std::FILE *in = std::fopen(filepath, "r");

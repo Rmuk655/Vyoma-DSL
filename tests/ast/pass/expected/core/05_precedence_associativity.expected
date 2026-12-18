@@ -32,7 +32,7 @@ Program
 |   `-- VarDecl 't5' 11:1
 |       |-- Type 'Boolean' 11:1
 |       `-- BinaryExpr 12 11:17
-|           |-- UnaryExpr 1 0:0
+|           |-- UnaryExpr 1 11:14
 |           |   `-- Ident 'x' 11:15
 |           `-- BinaryExpr 11 11:22
 |               |-- Ident 'y' 11:20

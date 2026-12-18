@@ -94,6 +94,7 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
                     yylloc.first_line = yylloc.last_line = vyoma_line;
                     yylloc.first_column = yylloc.last_column = vyoma_col;
                     yyterminate(); }
+^\xEF\xBB\xBF       { if (yylineno == 1) { yycol = 1; } else { lex_error(vyoma_line, vyoma_col, "unexpected byte-order mark"); } }
 [ \t\r]+            { }
 \n                  { yycol = 1; }
 "//".*              { }
@@ -174,6 +175,9 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
         long long v = strtoll(yytext, nullptr, 10);
         if (errno == ERANGE) {
             lex_error(vyoma_line, vyoma_col, "integer out of range '%s'", yytext);
+            // Hand the parser a placeholder so no extra syntax error follows.
+            vyoma_lval.int_val = 0;
+            return TOK_INT_LIT;
         } else {
             vyoma_lval.int_val = v;
             return TOK_INT_LIT;

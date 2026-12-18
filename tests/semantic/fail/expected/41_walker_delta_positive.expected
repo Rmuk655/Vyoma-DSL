@@ -1,0 +1,4 @@
+2:19: error: WalkerDelta planes must be positive
+3:19: error: WalkerDelta sats must be positive
+3:19: error: WalkerDelta alt must be positive
+3 semantic error(s)

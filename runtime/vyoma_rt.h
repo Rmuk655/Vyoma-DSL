@@ -20,6 +20,11 @@ double vy_epoch_parse(const char* iso8601);
 
 // Bounds check failure, orbit row count and matrix helpers
 void vy_bounds_check_fail(int64_t index, int64_t size, int32_t line, int32_t col);
+int32_t vy_str_eq(const char* a, int64_t a_len, const char* b, int64_t b_len);
+void vy_div_zero(int32_t line, int32_t col);
+void vy_array_size_fail(int64_t size, int32_t line, int32_t col);
+void vy_zero_vector_fail(int32_t line, int32_t col);
+void vy_step_fail(int32_t line, int32_t col);
 int64_t vy_orbit_propagate_count(double start, double duration, double step,
                                  double semi_major_axis, double eccentricity);
 void vy_matrix_dimension_fail(int64_t expected, int64_t actual);

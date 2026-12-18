@@ -1,0 +1,4 @@
+2:1: error: variable 'grid' of type TimeGrid requires an initializer
+3:1: error: variable 'v' of type SpatialVector requires an initializer
+4:1: error: empty array literal '[]' is not supported for 'empty'; use Array<T>(size, value)
+3 semantic error(s)

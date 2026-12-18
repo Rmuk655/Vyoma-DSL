@@ -360,7 +360,7 @@ struct SweepSchedulePass
 
     llvm::StringRef getArgument() const override { return "vyoma-sweep-schedule"; }
     llvm::StringRef getDescription() const override {
-        return "O1: Sweep dependency analysis, scheduling, and loop-invariant hoisting";
+        return "O1: sweep loop-order annotation";
     }
 
     void runOnOperation() override {

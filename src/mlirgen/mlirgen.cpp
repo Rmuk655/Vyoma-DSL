@@ -790,9 +790,13 @@ public:
             using FOp = decltype(fTag);
             using IOp = decltype(iTag);
             if (!isFloat) {
-                // Prevent division/modulo by zero crashes
+                // Int division and remainder: a zero divisor is a runtime error
+                // (vy_div_zero prints the position and exits). INT64_MIN / -1
+                // wraps like other Int overflow: divide by 1 instead (MIN / 1 = MIN
+                // = -MIN wrapped, MIN % 1 = 0).
                 if (std::is_same_v<IOp, mlir::arith::DivSIOp> || std::is_same_v<IOp, mlir::arith::RemSIOp>) {
-                    mlir::Value zero = builder.create<mlir::arith::ConstantIntOp>(l, 0, rhs.getType().getIntOrFloatBitWidth());
+                    const unsigned width = rhs.getType().getIntOrFloatBitWidth();
+                    mlir::Value zero = builder.create<mlir::arith::ConstantIntOp>(l, 0, width);
                     mlir::Value isZero = builder.create<mlir::arith::CmpIOp>(l, mlir::arith::CmpIPredicate::eq, rhs, zero);
                     auto ifOp = builder.create<mlir::scf::IfOp>(l, isZero, /*withElse=*/false);
                     {
@@ -803,16 +807,19 @@ public:
                             line = static_cast<int32_t>(fileLoc.getLine());
                             column = static_cast<int32_t>(fileLoc.getColumn());
                         }
-                        // vy_bounds_check_fail is declared only later, during lowering (VyomaToStd),
-                        // so this lookup returns null here and no call is emitted.
-                        auto fail = module.get().lookupSymbol<mlir::func::FuncOp>("vy_bounds_check_fail");
-                        if (fail) {
-                            builder.create<mlir::func::CallOp>(l, fail, mlir::ValueRange{
-                                zero, zero,
-                                builder.create<mlir::arith::ConstantIntOp>(l, line, 32),
-                                builder.create<mlir::arith::ConstantIntOp>(l, column, 32)});
-                        }
+                        builder.create<mlir::func::CallOp>(l, divZeroFunction(), mlir::ValueRange{
+                            builder.create<mlir::arith::ConstantIntOp>(l, line, 32),
+                            builder.create<mlir::arith::ConstantIntOp>(l, column, 32)});
                     }
+                    mlir::Value minusOne = builder.create<mlir::arith::ConstantIntOp>(l, -1, width);
+                    mlir::Value one = builder.create<mlir::arith::ConstantIntOp>(l, 1, width);
+                    mlir::Value minValue = builder.create<mlir::arith::ConstantOp>(
+                        l, builder.getIntegerAttr(rhs.getType(), llvm::APInt::getSignedMinValue(width)));
+                    mlir::Value overflow = builder.create<mlir::arith::AndIOp>(l,
+                        builder.create<mlir::arith::CmpIOp>(l, mlir::arith::CmpIPredicate::eq, lhs, minValue),
+                        builder.create<mlir::arith::CmpIOp>(l, mlir::arith::CmpIPredicate::eq, rhs, minusOne));
+                    mlir::Value divisor = builder.create<mlir::arith::SelectOp>(l, overflow, one, rhs);
+                    return builder.create<IOp>(l, lhs, divisor).getResult();
                 }
             }
             return isFloat ? builder.create<FOp>(l, lhs, rhs).getResult()
@@ -881,6 +888,15 @@ public:
         mlir::Value obj = evalValue(node->object);
         mlir::Type ty = lowerType(node->semantic_type, l);
         if (!obj || !ty) return;
+        // v.frame: the frame is part of the vector's type, so it is a constant.
+        const semantic::Type* objType = node->object->semantic_type;
+        if (node->field == "frame" && objType && objType->kind == K::SpatialVector &&
+            objType->frame != semantic::FrameKind::Unknown) {
+            returnValue = emit1(opname::Symbol, l, ty, {},
+                                {builder.getNamedAttr("name", builder.getStringAttr(
+                                    "Frame::" + semantic::frame_to_string(objType->frame)))});
+            return;
+        }
         returnValue = emit1(opname::GetField, l, ty, {obj},
                             {builder.getNamedAttr("field", builder.getStringAttr(node->field))});
     }
@@ -993,7 +1009,15 @@ public:
         // 5. SpatialVector distance
         if (node->method_name == "distance" && args.size() == 1) {
             mlir::Type resTy = results.empty() ? builder.getF64Type() : results[0];
-            returnValue = emit1(opname::Distance, l, resTy, {obj, args[0]});
+            mlir::Value other = args[0];
+            const semantic::Type* argType =
+                node->args[0]->value ? node->args[0]->value->semantic_type : nullptr;
+            if (argType && (argType->kind == K::GroundStation || argType->kind == K::Target ||
+                            argType->kind == K::GroundAsset)) {
+                // A ground entity stands for its ECEF position.
+                other = emit1(opname::StationPosition, l, obj.getType(), {other});
+            }
+            returnValue = emit1(opname::Distance, l, resTy, {obj, other});
             return;
         }
 
@@ -1063,6 +1087,16 @@ public:
             return;
         }
 
+        // Keplerian takes six Doubles; an Int argument (e: 0) is promoted.
+        if (callee->name == "Keplerian") {
+            for (mlir::Value& arg : args) {
+                if (arg.getType().isSignlessInteger() && !arg.getType().isInteger(1)) {
+                    arg = coerce(l, arg, builder.getF64Type());
+                    if (!arg) return;
+                }
+            }
+        }
+
         llvm::SmallVector<mlir::Type, 1> results;
         if (!resultTypes(node->semantic_type, l, results)) return;
 
@@ -1109,6 +1143,11 @@ public:
             }
             mlir::Value v = evalValue(f->value);
             if (!v) return;
+            // Domain records have no Int fields; an Int value fills a Double field.
+            if (v.getType().isSignlessInteger() && !v.getType().isInteger(1)) {
+                v = coerce(l, v, builder.getF64Type());
+                if (!v) return;
+            }
             vals.push_back(v);
             names.push_back(builder.getStringAttr(f->name));
         }
@@ -1135,6 +1174,18 @@ private:
     mlir::InFlightDiagnostic fail(mlir::Location l) {
         hadError = true;
         return mlir::emitError(l);
+    }
+
+    // Private declaration of the runtime's `void vy_div_zero(i32 line, i32 col)`.
+    mlir::func::FuncOp divZeroFunction() {
+        if (auto existing = module->lookupSymbol<mlir::func::FuncOp>("vy_div_zero"))
+            return existing;
+        mlir::OpBuilder::InsertionGuard guard(builder);
+        builder.setInsertionPointToStart(module->getBody());
+        auto type = builder.getFunctionType({builder.getI32Type(), builder.getI32Type()}, {});
+        auto function = builder.create<mlir::func::FuncOp>(builder.getUnknownLoc(), "vy_div_zero", type);
+        function.setPrivate();
+        return function;
     }
 
     mlir::Location locOf(const ASTNode* n) {

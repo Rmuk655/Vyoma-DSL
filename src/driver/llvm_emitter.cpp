@@ -111,7 +111,9 @@ bool writeModule(mlir::ModuleOp module, const std::filesystem::path &path,
         return false;
     }
 
-    module.print(output);
+    // Keep the .vy locations: vyoma-opt re-parses this file, and the runtime
+    // error messages take their line/col from these locations.
+    module.print(output, mlir::OpPrintingFlags().enableDebugInfo());
     output << '\n';
     output.flush();
     if (output.has_error())

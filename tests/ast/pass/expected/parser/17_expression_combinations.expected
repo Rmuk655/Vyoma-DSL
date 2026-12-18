@@ -2,7 +2,7 @@ Program
 |   |-- VarDecl 'ready' 2:1
 |   |   |-- Type 'Boolean' 2:1
 |   |   `-- BinaryExpr 11 2:37
-|   |       |-- UnaryExpr 1 0:0
+|   |       |-- UnaryExpr 1 2:17
 |   |       |   `-- BinaryExpr 12 2:26
 |   |       |       |-- Ident 'closed' 2:19
 |   |       |       `-- Ident 'paused' 2:29
@@ -34,7 +34,7 @@ Program
 |       `-- FunctionCall 5:17
 |           |-- Ident 'choose' 5:17
 |           |-- Ident 'flag' 5:24
-|           |-- UnaryExpr 0 0:0
+|           |-- UnaryExpr 0 5:30
 |           |   `-- AttributeAccess 'value' 5:31
 |           |       `-- Ident 'object' 5:31
 |           `-- BinaryExpr 0 5:58

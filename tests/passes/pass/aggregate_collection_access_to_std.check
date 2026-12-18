@@ -1,5 +1,6 @@
 +memref.subview
-+memref.copy
++scf.for
+-memref.copy
 +memref.load
 +cf.cond_br
 +call @vy_bounds_check_fail

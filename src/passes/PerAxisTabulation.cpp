@@ -2,6 +2,8 @@
 #include "dialect/VyomaDialect.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <unordered_map>
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
@@ -112,8 +114,12 @@ bool deriveCollectionSize(mlir::Location loc, mlir::Value coll,
                     mlir::matchPattern(d, mlir::m_Constant(&dAttr)) &&
                     dAttr.getValueAsDouble() > 0.0) {
                     double span = eAttr.getValueAsDouble() - sAttr.getValueAsDouble();
-                    // Step count floor(span/step + 1e-9) + 1: the 1e-9 keeps an end point that rounding puts just below a whole step
-                    int64_t steps = static_cast<int64_t>(std::floor(span / dAttr.getValueAsDouble() + 1e-9)) + 1;
+                    // Step count floor(span/step + eps) + 1: eps keeps an end point that rounding puts just below
+                    // a whole step. Same formula as the sweep loop (SweepToLoops): 4 ulp of the larger epoch, in
+                    // steps, plus 1e-9.
+                    double scale = std::max(std::fabs(sAttr.getValueAsDouble()), std::fabs(eAttr.getValueAsDouble()));
+                    double eps = 4.0 * std::numeric_limits<double>::epsilon() * scale / dAttr.getValueAsDouble() + 1e-9;
+                    int64_t steps = static_cast<int64_t>(std::floor(span / dAttr.getValueAsDouble() + eps)) + 1;
                     if (steps > 0) {
                         staticCount = steps;
                         return true;
@@ -122,8 +128,17 @@ bool deriveCollectionSize(mlir::Location loc, mlir::Value coll,
                     // Dynamic timegrid calculation
                     mlir::Value span = rewriter.create<mlir::arith::SubFOp>(loc, e, s);
                     mlir::Value stepsRaw = rewriter.create<mlir::arith::DivFOp>(loc, span, d);
-                    mlir::Value epsilon = rewriter.create<mlir::arith::ConstantFloatOp>(
-                        loc, rewriter.getF64Type(), llvm::APFloat(1e-9));
+                    mlir::Value scale = rewriter.create<mlir::arith::MaximumFOp>(loc,
+                        rewriter.create<mlir::math::AbsFOp>(loc, s),
+                        rewriter.create<mlir::math::AbsFOp>(loc, e));
+                    mlir::Value epsilon = rewriter.create<mlir::arith::AddFOp>(loc,
+                        rewriter.create<mlir::arith::DivFOp>(loc,
+                            rewriter.create<mlir::arith::MulFOp>(loc, scale,
+                                rewriter.create<mlir::arith::ConstantFloatOp>(loc, rewriter.getF64Type(),
+                                    llvm::APFloat(4.0 * std::numeric_limits<double>::epsilon()))),
+                            d),
+                        rewriter.create<mlir::arith::ConstantFloatOp>(
+                            loc, rewriter.getF64Type(), llvm::APFloat(1e-9)));
                     mlir::Value stepsPadded = rewriter.create<mlir::arith::AddFOp>(loc, stepsRaw, epsilon);
                     mlir::Value stepsFloor = rewriter.create<mlir::math::FloorOp>(loc, rewriter.getF64Type(), stepsPadded);
                     mlir::Value stepsI = rewriter.create<mlir::arith::FPToSIOp>(
@@ -296,6 +311,10 @@ struct PerAxisTabulationPattern : public mlir::RewritePattern {
                     if (staticCount > 0) {
                         lookupState.addAttribute("upper_bound", rewriter.getI64IntegerAttr(staticCount));
                     }
+                    // Keep the replaced op's loop level, so SweepToLoops places the lookup
+                    // where its users expect it.
+                    if (auto level = op.getAttr("schedule_level"))
+                        lookupState.addAttribute("schedule_level", level);
 
                     mlir::Value lookupVal = rewriter.create(lookupState)->getResult(0);
                     valueAxisMap[lookupVal] = singleAxis;

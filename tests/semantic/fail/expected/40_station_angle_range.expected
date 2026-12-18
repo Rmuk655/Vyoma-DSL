@@ -1,0 +1,4 @@
+3:19: error: field 'latitude' in GroundStation must be within -90deg and 90deg
+3:19: error: field 'longitude' in GroundStation must be within -360deg and 360deg
+3:19: error: field 'min_elevation' in GroundStation must be within -90deg and 90deg
+3 semantic error(s)

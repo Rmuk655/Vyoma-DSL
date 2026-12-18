@@ -72,8 +72,11 @@ namespace vyoma
             t.unit = unit_name(vyoma_lval.unit_val.unit);
             break;
         case TOK_STRING_LIT:
-            break;
         case TOK_IDENT:
+            // The token keeps its text in lexeme; the lexer's malloc'd copy
+            // is only for the parser, so free it here.
+            std::free(vyoma_lval.str_val);
+            vyoma_lval.str_val = nullptr;
             break;
         default:
             break;

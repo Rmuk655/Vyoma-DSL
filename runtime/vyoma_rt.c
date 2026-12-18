@@ -5,6 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include <limits.h>
+#include <float.h>
 
 static const double VY_MU_EARTH = 3.986004418e14;
 
@@ -13,7 +14,8 @@ void vy_print_i64(int64_t v) {
 }
 
 void vy_print_f64(double v) {
-    if (fabs(v) < 1e-12) {
+    // Anything that %.6f would print as 0.000000 or -0.000000 prints as 0.0.
+    if (fabs(v) < 5e-7) {
         printf("0.0\n");
     } else {
         printf("%.6f\n", v);
@@ -38,16 +40,30 @@ void vy_print_newline(void) {
     printf("\n");
 }
 
+// Days from 1970-01-01 to the given Gregorian date (H. Hinnant's days_from_civil).
+static int64_t days_from_civil(int64_t y, int64_t m, int64_t d) {
+    y -= m <= 2;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const int64_t yoe = y - era * 400;
+    const int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+// Seconds since J2000 (2000-01-01T12:00:00Z) for a date and time of day.
+static double seconds_since_j2000(int64_t year, int64_t month, int64_t day,
+                                  double seconds_of_day) {
+    int64_t days = days_from_civil(year, month, day) - days_from_civil(2000, 1, 1);
+    return (double)days * 86400.0 + seconds_of_day - 43200.0;
+}
+
 double vy_epoch_parse(const char* iso8601) {
     if (!iso8601) return 0.0;
     int year = 2000, month = 1, day = 1, hour = 12, min = 0;
     double sec = 0.0;
     sscanf(iso8601, "%d-%d-%dT%d:%d:%lf", &year, &month, &day, &hour, &min, &sec);
-
-    // Approximate seconds since J2000 (2000-01-01T12:00:00Z)
-    int64_t days = (year - 2000) * 365 + (year - 2000) / 4 + (month - 1) * 30 + (day - 1);
-    double total_sec = (double)days * 86400.0 + ((double)hour - 12.0) * 3600.0 + (double)min * 60.0 + sec;
-    return total_sec;
+    return seconds_since_j2000(year, month, day,
+                               (double)hour * 3600.0 + (double)min * 60.0 + sec);
 }
 
 void vy_bounds_check_fail(int64_t index, int64_t size, int32_t line, int32_t col) {
@@ -59,6 +75,31 @@ void vy_bounds_check_fail(int64_t index, int64_t size, int32_t line, int32_t col
 static void runtime_fail(const char* message) {
     fprintf(stderr, "Runtime error: %s\n", message);
     abort();
+}
+
+int32_t vy_str_eq(const char* a, int64_t a_len, const char* b, int64_t b_len) {
+    return a_len == b_len && (a_len == 0 || memcmp(a, b, (size_t)a_len) == 0);
+}
+
+void vy_div_zero(int32_t line, int32_t col) {
+    fprintf(stderr, "Runtime error: division by zero at line %d, col %d\n", line, col);
+    exit(1);
+}
+
+void vy_array_size_fail(int64_t size, int32_t line, int32_t col) {
+    fprintf(stderr, "Runtime error: array size %ld is negative or too large at line %d, col %d\n",
+            (long)size, line, col);
+    exit(1);
+}
+
+void vy_zero_vector_fail(int32_t line, int32_t col) {
+    fprintf(stderr, "Runtime error: unit() of a zero-length vector at line %d, col %d\n", line, col);
+    exit(1);
+}
+
+void vy_step_fail(int32_t line, int32_t col) {
+    fprintf(stderr, "Runtime error: TimeGrid step must be positive at line %d, col %d\n", line, col);
+    exit(1);
 }
 
 static int64_t checked_matrix_elements(int64_t rows, int64_t columns) {
@@ -77,7 +118,8 @@ int64_t vy_orbit_propagate_count(double start, double duration, double step,
     if (!isfinite(semi_major_axis) || semi_major_axis <= 0.0 ||
         !isfinite(eccentricity) || eccentricity < 0.0 || eccentricity >= 1.0)
         runtime_fail("Orbit.propagate requires a valid bound Keplerian orbit");
-    double intervals = floor(duration / step);
+    // duration is a length, not an epoch, so a fixed tolerance is enough (7 / 0.07).
+    double intervals = floor(duration / step + 1e-9);
     if (!isfinite(intervals) || intervals >= (double)INT64_MAX - 1.0)
         runtime_fail("Orbit.propagate result is too large");
     return (int64_t)intervals + 1;
@@ -138,6 +180,10 @@ double vy_matrix_determinant(const double* matrix, int64_t rows, int64_t columns
     double* work = (double*)malloc((size_t)count * sizeof(double));
     if (!work) runtime_fail("matrix determinant allocation failed");
     memcpy(work, matrix, (size_t)count * sizeof(double));
+    double largest = 0.0;
+    for (int64_t k = 0; k < count; ++k)
+        if (fabs(work[k]) > largest) largest = fabs(work[k]);
+    const double tiny = (double)rows * DBL_EPSILON * largest;
     double determinant = 1.0;
     int sign = 1;
     for (int64_t column = 0; column < rows; ++column) {
@@ -146,7 +192,7 @@ double vy_matrix_determinant(const double* matrix, int64_t rows, int64_t columns
             if (fabs(work[row * rows + column]) > fabs(work[pivot * rows + column]))
                 pivot = row;
         double pivot_value = work[pivot * rows + column];
-        if (pivot_value == 0.0) {
+        if (fabs(pivot_value) <= tiny) {
             free(work);
             return 0.0;
         }
@@ -186,12 +232,16 @@ void vy_matrix_inverse(const double* matrix, double* output,
             work[row * width + column] = matrix[row * rows + column];
         work[row * width + rows + row] = 1.0;
     }
+    double largest = 0.0;
+    for (int64_t k = 0; k < count; ++k)
+        if (fabs(matrix[k]) > largest) largest = fabs(matrix[k]);
+    const double tiny = (double)rows * DBL_EPSILON * largest;
     for (int64_t column = 0; column < rows; ++column) {
         int64_t pivot = column;
         for (int64_t row = column + 1; row < rows; ++row)
             if (fabs(work[row * width + column]) > fabs(work[pivot * width + column]))
                 pivot = row;
-        if (work[pivot * width + column] == 0.0) {
+        if (fabs(work[pivot * width + column]) <= tiny) {
             free(work);
             runtime_fail("matrix inverse requires a nonsingular matrix");
         }
@@ -264,8 +314,9 @@ void vy_cartesian_state_check(double rx, double ry, double rz,
 
 double vy_kepler_solve(double M, double e) {
     if (e < 1e-4) return M;
-    double E = M + e * sin(M);
-    for (int k = 0; k < 10; ++k) {
+    // Danby's starter converges for every e < 1; the old one did not near M = 0.
+    double E = e > 0.8 ? M + 0.85 * e * (sin(M) < 0.0 ? -1.0 : 1.0) : M + e * sin(M);
+    for (int k = 0; k < 50; ++k) {
         double f = E - e * sin(E) - M;
         double f_prime = 1.0 - e * cos(E);
         double delta = f / f_prime;
@@ -285,7 +336,7 @@ static int64_t walker_delta(int64_t num_sats, int64_t num_planes, int64_t f_phas
     const double mu = VY_MU_EARTH;
     (void)mu;
     const double a = 6378137.0 + altitude;
-    const double e = 0.001; // Circular / near-circular default
+    const double e = 0.0; // circular orbits at the requested altitude
     const int64_t sats_per_plane = num_sats / num_planes;
     if (sats_per_plane <= 0) return 0;
 
@@ -344,6 +395,14 @@ int64_t vy_walker_delta(int32_t num_sats, int32_t num_planes, int32_t f_phasing,
 
 int64_t vy_walker_delta_dsl(int64_t num_sats, int64_t num_planes,
                             double altitude, double inclination, double* out_buffer) {
+    // Arguments known only at run time get the same rules sema applies to constants.
+    if (num_sats <= 0 || num_planes <= 0 || altitude <= 0.0 || num_sats % num_planes != 0) {
+        fprintf(stderr,
+                "Runtime error: WalkerDelta needs positive sats, planes and alt, with sats a "
+                "multiple of planes (sats %lld, planes %lld)\n",
+                (long long)num_sats, (long long)num_planes);
+        exit(1);
+    }
     return walker_delta(num_sats, num_planes, 0, altitude, inclination, out_buffer);
 }
 
@@ -352,22 +411,51 @@ int64_t vy_walk_delta(int32_t num_sats, int32_t num_planes, int32_t f_phasing,
     return vy_walker_delta(num_sats, num_planes, f_phasing, altitude, inclination, out_buffer);
 }
 
+static void strip_line_end(char* line) {
+    size_t n = strlen(line);
+    while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == '\n')) line[--n] = '\0';
+}
+
+// TLE mod-10 checksum: digits count their value, '-' counts 1; column 69 holds it.
+static int tle_checksum_ok(const char* line) {
+    if (strlen(line) < 69 || line[68] < '0' || line[68] > '9') return 1;  // no checksum given
+    int sum = 0;
+    for (int k = 0; k < 68; ++k) {
+        if (line[k] >= '0' && line[k] <= '9') sum += line[k] - '0';
+        else if (line[k] == '-') sum += 1;
+    }
+    return sum % 10 == line[68] - '0';
+}
+
+// Line 1 columns 19-32: epoch as YYDDD.DDDDDDDD (YY < 57 means 20YY). Seconds since J2000.
+static double tle_epoch(const char* line1) {
+    if (strlen(line1) < 32) return 0.0;
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%.2s", line1 + 18);
+    int yy = atoi(buf);
+    snprintf(buf, sizeof(buf), "%.12s", line1 + 20);
+    double day_of_year = strtod(buf, NULL);
+    int64_t year = yy < 57 ? 2000 + yy : 1900 + yy;
+    return seconds_since_j2000(year, 1, 1, 0.0) + (day_of_year - 1.0) * 86400.0;
+}
+
 static int64_t load_tle(const char* path, double* out_buffer, int64_t capacity) {
     if (!path) return 0;
     FILE* f = fopen(path, "r");
-    if (!f) return 0;
+    if (!f) {
+        fprintf(stderr, "Runtime error: cannot open %s\n", path);
+        exit(1);
+    }
 
     char line1[256];
     char line2[256];
     int64_t sat_count = 0;
     const double mu = VY_MU_EARTH;
 
-    while (fgets(line1, sizeof(line1), f)) {
-        // Strip trailing newlines
-        size_t l1 = strlen(line1);
-        while (l1 > 0 && (line1[l1 - 1] == '\r' || line1[l1 - 1] == '\n')) {
-            line1[--l1] = '\0';
-        }
+    int have_line1 = 0;  // line1 already holds a line read as a possible line 2
+    while (have_line1 || fgets(line1, sizeof(line1), f)) {
+        have_line1 = 0;
+        strip_line_end(line1);
 
         // If line is header (doesn't start with '1 '), advance
         if (line1[0] != '1' || line1[1] != ' ') {
@@ -377,12 +465,24 @@ static int64_t load_tle(const char* path, double* out_buffer, int64_t capacity) 
         if (!fgets(line2, sizeof(line2), f)) {
             break;
         }
+        strip_line_end(line2);
         size_t l2 = strlen(line2);
-        while (l2 > 0 && (line2[l2 - 1] == '\r' || line2[l2 - 1] == '\n')) {
-            line2[--l2] = '\0';
-        }
 
+        if (line2[0] == '1' && line2[1] == ' ') {
+            // Line 1 with no line 2: start again from this line.
+            memcpy(line1, line2, sizeof(line1));
+            have_line1 = 1;
+            continue;
+        }
         if (line2[0] != '2' || line2[1] != ' ') {
+            continue;
+        }
+        if (!tle_checksum_ok(line1) || !tle_checksum_ok(line2)) {
+            // Still loaded: a hand-edited TLE often has a stale checksum.
+            fprintf(stderr, "warning: %s: TLE record with a wrong checksum\n", path);
+        }
+        if (strlen(line1) >= 7 && l2 >= 7 && strncmp(line1 + 2, line2 + 2, 5) != 0) {
+            fprintf(stderr, "warning: %s: skipping a TLE record whose lines have different catalog numbers\n", path);
             continue;
         }
 
@@ -436,7 +536,7 @@ static int64_t load_tle(const char* path, double* out_buffer, int64_t capacity) 
                     row[3] = raan_rad;
                     row[4] = argp_rad;
                     row[5] = m0_rad;
-                    row[6] = 0.0; // t0
+                    row[6] = tle_epoch(line1); // t0: epoch of the mean anomaly
                     row[7] = 100.0;
                     row[8] = 2.2;
                     row[9] = 0.0;
@@ -472,7 +572,10 @@ static int64_t load_ground_stations(const char* path, double* out_buffer,
                                     int64_t capacity) {
     if (!path) return 0;
     FILE* f = fopen(path, "r");
-    if (!f) return 0;
+    if (!f) {
+        fprintf(stderr, "Runtime error: cannot open %s\n", path);
+        exit(1);
+    }
 
     char line[256];
     int64_t stn_count = 0;

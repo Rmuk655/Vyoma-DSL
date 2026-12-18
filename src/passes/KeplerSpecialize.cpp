@@ -65,7 +65,7 @@ struct KeplerSpecializationPass
 
     llvm::StringRef getArgument() const override { return "vyoma-kepler-specialize"; }
     llvm::StringRef getDescription() const override {
-        return "O5: Specialize Kepler equation solver for circular and eccentricity classes";
+        return "O5: Specialize the Kepler solver by eccentricity class (uses the ecc_class attribute set by mlirgen)";
     }
 
     void runOnOperation() override {

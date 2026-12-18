@@ -10,7 +10,7 @@ Program
 |   |   `-- Literal '10' <Double> 3:24
 |   |-- VarDecl 'd' 4:1
 |   |   |-- Type 'Double' 4:1
-|   |   `-- Literal '3' <Double> 0:0
+|   |   `-- Literal '3' <Double> 4:12
 |   |-- VarDecl 'f' 5:1
 |   |   |-- Type 'Int' 5:1
 |   |   `-- Literal '3' <Int> 5:11

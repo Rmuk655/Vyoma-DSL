@@ -10,6 +10,7 @@ with this reference.
   python3 tests/reference/vyoma_ref.py --vyoma build-backend/vyoma
 """
 import argparse
+import datetime
 import math
 import os
 import subprocess
@@ -26,12 +27,11 @@ DEG = math.pi / 180.0
 
 
 def epoch_seconds(iso):
-    """Seconds since J2000, using the runtime's calendar rule
-    (365-day years plus one day every 4 years, 30-day months)."""
+    """Seconds since J2000 (2000-01-01T12:00:00Z), Gregorian calendar."""
     date, time = iso.rstrip("Z").split("T")
     year, month, day = (int(x) for x in date.split("-"))
     hour, minute, sec = time.split(":")
-    days = (year - 2000) * 365 + int((year - 2000) / 4) + (month - 1) * 30 + (day - 1)
+    days = (datetime.date(year, month, day) - datetime.date(2000, 1, 1)).days
     return days * 86400.0 + (int(hour) - 12) * 3600.0 + int(minute) * 60.0 + float(sec)
 
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../parser/ast.hpp"
+#include "types.hpp"
 
 #include <cmath>
 #include <string>
@@ -308,28 +309,38 @@ private:
             if (ExprNode* folded = fold_binary(binary))
                 return folded;
 
+            // An identity may drop an operand only if the kept operand already has
+            // the node's type: `a + 0.0` with Int `a` is a Double, and dropping
+            // `+ 0.0` would make it an Int (and `(a + 0.0) / 2` an Int division).
+            auto keeps_type = [binary](const ExprNode* kept) {
+                const auto* want = binary->semantic_type;
+                const auto* have = kept->semantic_type;
+                if (!want || !have) return true;
+                return want->kind == have->kind;
+            };
+
             switch (binary->op) {
             case BinOp::Add:
-                if (is_zero(binary->right))
+                if (is_zero(binary->right) && keeps_type(binary->left))
                     return promote_left(binary);
-                if (is_zero(binary->left))
+                if (is_zero(binary->left) && keeps_type(binary->right))
                     return promote_right(binary);
                 break;
 
             case BinOp::Sub:
-                if (is_zero(binary->right))
+                if (is_zero(binary->right) && keeps_type(binary->left))
                     return promote_left(binary);
                 break;
 
             case BinOp::Mul:
-                if (is_one(binary->right))
+                if (is_one(binary->right) && keeps_type(binary->left))
                     return promote_left(binary);
-                if (is_one(binary->left))
+                if (is_one(binary->left) && keeps_type(binary->right))
                     return promote_right(binary);
                 break;
 
             case BinOp::Div:
-                if (is_one(binary->right))
+                if (is_one(binary->right) && keeps_type(binary->left))
                     return promote_left(binary);
                 break;
 

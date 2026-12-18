@@ -29,6 +29,8 @@ private:
     int sweep_depth_ = 0;
     std::unordered_map<Symbol*, int> sym_depth_;
     std::unordered_set<Symbol*> defined_symbols_;
+    std::unordered_map<Symbol*, std::size_t> literal_length_;
+    std::vector<std::pair<ArrayIndexNode*, Symbol*>> pending_index_checks_;
     std::string current_decl_var_name_ = "";
     std::unordered_map<VarDeclNode*, Symbol*> declared_vars_;
     std::unordered_set<VarDeclNode*> top_level_declarations_;
@@ -46,6 +48,31 @@ private:
         if (!id || id->name.rfind("Frame::", 0) != 0) return false;
         frame = frame_from_string(id->name.substr(7));
         return frame != FrameKind::Unknown;
+    }
+
+    // Value in degrees of a constant Angle literal such as 45deg, 0.5rad or -10deg.
+    static bool constant_angle_degrees(const ExprNode* node, double& degrees) {
+        if (auto unary = dynamic_cast<const UnaryExprNode*>(node)) {
+            if (unary->op == UnOp::Neg && constant_angle_degrees(unary->operand, degrees)) {
+                degrees = -degrees;
+                return true;
+            }
+            return false;
+        }
+        auto literal = dynamic_cast<const LiteralNode*>(node);
+        if (!literal || literal->literal_type != "Angle") return false;
+        std::size_t used = 0;
+        double v = 0.0;
+        try {
+            v = std::stod(literal->value, &used);
+        } catch (...) {
+            return false;
+        }
+        const std::string unit = literal->value.substr(used);
+        if (unit == "deg") degrees = v;
+        else if (unit == "rad") degrees = v * 180.0 / 3.14159265358979323846;
+        else return false;
+        return true;
     }
 
     static bool constant_value(const ExprNode* node, double& value) {
@@ -140,7 +167,6 @@ private:
                 declared_vars_[decl] = sym;
                 decl->resolved_symbol = sym;
                 sym_depth_[sym] = 0;
-                defined_symbols_.insert(sym);
             }
         }
 
@@ -242,6 +268,16 @@ public:
         root->accept(this);
         phase_ = Phase::Flow;
         root->accept(this);
+        // A warning, not an error: the program stays valid and the run-time
+        // bounds check reports the access (only literal indexing is a hard error).
+        for (const auto& check : pending_index_checks_) {
+            if (!check.second->is_mutated) {
+                std::cerr << check.first->line << ":" << check.first->col
+                          << ": warning: array index is out of bounds for '"
+                          << check.second->name << "'; the run-time bounds check will stop the program\n";
+            }
+        }
+        pending_index_checks_.clear();
         phase_ = Phase::Type;
         run_annotation_pass(root);
         return !diag_.has_errors();
@@ -279,13 +315,32 @@ public:
                         "variables cannot have type 'Void'");
         }
 
+        if (!node->initializer && phase_ == Phase::Type && !decl_type->is_error()) {
+            switch (decl_type->kind) {
+                case TypeKind::Int: case TypeKind::Double: case TypeKind::Boolean:
+                case TypeKind::Distance: case TypeKind::Angle: case TypeKind::Duration:
+                case TypeKind::Epoch: case TypeKind::Void:
+                    break;  // scalars start at zero
+                default:
+                    diag_.error(node->line, node->col,
+                                "variable '" + node->var_name + "' of type " + node->type->type_name +
+                                " requires an initializer");
+            }
+        }
+
         if (node->initializer) {
             current_decl_var_name_ = node->var_name;
             node->initializer->accept(this);
             current_decl_var_name_ = "";
             const Type* init_type = get_type(node->initializer);
 
-            if (!types_.is_assignable(decl_type, init_type)) {
+            auto* lit = dynamic_cast<ArrayLiteralNode*>(node->initializer);
+            if (lit && lit->elements.empty() && decl_type->kind == TypeKind::Array) {
+                // Code generation needs an element count and values; `[]` gives neither.
+                diag_.error(node->line, node->col,
+                            "empty array literal '[]' is not supported for '" + node->var_name +
+                            "'; use Array<T>(size, value)");
+            } else if (!types_.is_assignable(decl_type, init_type)) {
                 diag_.error(node->line, node->col,
                             "cannot initialize variable '" + node->var_name + "' of type '" +
                             decl_type->to_string() + "' with value of type '" +
@@ -317,6 +372,10 @@ public:
         if (node->resolved_symbol) {
             sym_depth_[node->resolved_symbol] = sweep_depth_;
             if (phase_ == Phase::Type) defined_symbols_.insert(node->resolved_symbol);
+            auto* init_literal = dynamic_cast<ArrayLiteralNode*>(node->initializer);
+            if (phase_ == Phase::Type && init_literal && decl_type->kind == TypeKind::Array) {
+                literal_length_[node->resolved_symbol] = init_literal->elements.size();
+            }
         }
     }
 
@@ -344,17 +403,6 @@ public:
             return;
         }
         if (!node->lvalue) return;
-
-        // Prevent mutation of collection membership (Whitepaper §2.4)
-        if (auto arr_idx = dynamic_cast<ArrayIndexNode*>(node->lvalue)) {
-            if (arr_idx->array_obj) {
-                const Type* arr_t = get_type(arr_idx->array_obj);
-                if (arr_t->kind == TypeKind::Constellation || arr_t->kind == TypeKind::GroundNetwork) {
-                    diag_.error(node->line, node->col, "collection membership is immutable");
-                    return;
-                }
-            }
-        }
 
         // Check lvalue validity (S-A1)
         bool valid_lvalue = false;
@@ -408,6 +456,18 @@ public:
 
         node->lvalue->accept(this);
         const Type* target_type = get_type(node->lvalue);
+
+        // Prevent mutation of collection membership (Whitepaper §2.4).
+        // Checked after the lvalue is visited, so the collection's type is known.
+        if (auto arr_idx = dynamic_cast<ArrayIndexNode*>(node->lvalue)) {
+            if (arr_idx->array_obj) {
+                const Type* arr_t = get_type(arr_idx->array_obj);
+                if (arr_t->kind == TypeKind::Constellation || arr_t->kind == TypeKind::GroundNetwork) {
+                    diag_.error(node->line, node->col, "collection membership is immutable");
+                    return;
+                }
+            }
+        }
 
         if (node->rvalue) {
             node->rvalue->accept(this);
@@ -497,6 +557,9 @@ public:
                             "sweep temporal axis requires TimeGrid, got '" + time_coll_type->to_string() + "'");
             }
 
+            if (!symtab_.lookup_local(t_axis->var_name) && symtab_.lookup(t_axis->var_name)) {
+                diag_.error(node->line, node->col, "sweep axis '" + t_axis->var_name + "' shadows an existing variable");
+            }
             Symbol* sym = symtab_.declare(t_axis->var_name, SymbolKind::AxisVar, types_.epoch_type(),
                                           node->line, node->col, true /* is_readonly */);
             if (!sym) {
@@ -882,6 +945,23 @@ public:
         if (literal_array && constant_value(node->index, index) && index < 0.0) {
             diag_.error(node->line, node->col, "array index is out of bounds for this literal");
         }
+        // A variable declared with an array literal keeps that length unless the
+        // whole variable is assigned again; checked after all phases, once
+        // is_mutated is known.
+        if (phase_ == Phase::Type && !literal_array && constant_value(node->index, index)) {
+            if (auto id = dynamic_cast<IdentifierNode*>(node->array_obj)) {
+                Symbol* sym = symtab_.lookup(id->name);
+                auto known = sym ? literal_length_.find(sym) : literal_length_.end();
+                if (known != literal_length_.end() &&
+                    (index < 0.0 || index >= static_cast<double>(known->second))) {
+                    const std::pair<ArrayIndexNode*, Symbol*> check{node, sym};
+                    if (std::find(pending_index_checks_.begin(), pending_index_checks_.end(), check) ==
+                        pending_index_checks_.end()) {
+                        pending_index_checks_.push_back(check);
+                    }
+                }
+            }
+        }
 
         if (at->kind == TypeKind::Array) {
             set_type(node, at->elem_type ? at->elem_type : types_.error_type());
@@ -1025,7 +1105,16 @@ public:
                     return;
                 }
                 const Type* arg_t = get_type(node->args[0]->value);
-                if (arg_t->kind != TypeKind::SpatialVector && !arg_t->is_error()) {
+                const bool ground_arg = arg_t->kind == TypeKind::GroundStation ||
+                                        arg_t->kind == TypeKind::Target ||
+                                        arg_t->kind == TypeKind::GroundAsset;
+                if (method == "distance" && ground_arg) {
+                    // Distance to a ground entity uses its ECEF position.
+                    if (ot->frame != FrameKind::ECEF) {
+                        diag_.error(node->line, node->col,
+                                    "distance() to a ground entity requires receiver to be SpatialVector<Frame::ECEF>");
+                    }
+                } else if (arg_t->kind != TypeKind::SpatialVector && !arg_t->is_error()) {
                     diag_.error(node->line, node->col, method + "() expects a SpatialVector argument");
                 } else if (arg_t->kind == TypeKind::SpatialVector && arg_t->frame != ot->frame) {
                     diag_.error(node->line, node->col,
@@ -1124,6 +1213,11 @@ public:
                         diag_.error(node->line, node->col,
                                     "third argument to in_frame() must be Epoch");
                     }
+                }
+                if (argc == 1 ||
+                    (argc == 2 && get_type(node->args[1]->value)->kind == TypeKind::AttitudeLaw)) {
+                    diag_.error(node->line, node->col,
+                                "ECI-to-ECEF in_frame() conversion requires an Epoch argument");
                 }
                 set_type(node, types_.get_spatial_vector(target));
                 return;
@@ -1535,6 +1629,15 @@ public:
                 check_param("planes", TypeKind::Int, "Int");
                 check_param("inc", TypeKind::Angle, "Angle");
                 check_param("alt", TypeKind::Distance, "Distance");
+                // A constellation needs at least one satellite, one plane and
+                // an altitude above the surface.
+                for (const char* positive : {"sats", "planes", "alt"}) {
+                    double v = 0.0;
+                    if (constant_value(named_map[positive], v) && v <= 0.0) {
+                        diag_.error(node->line, node->col,
+                                    std::string("WalkerDelta ") + positive + " must be positive");
+                    }
+                }
                 double sats = 0.0, planes = 0.0;
                 if (constant_value(named_map["sats"], sats) &&
                     constant_value(named_map["planes"], planes) &&
@@ -1777,7 +1880,9 @@ public:
                 field->value->accept(this);
                 const Type* val_type = get_type(field->value);
 
-                if (!val_type->is_error() && val_type->kind != it->expected_kind) {
+                const bool int_to_double = val_type->kind == TypeKind::Int &&
+                                           it->expected_kind == TypeKind::Double;
+                if (!val_type->is_error() && val_type->kind != it->expected_kind && !int_to_double) {
                     auto kind_name = [](TypeKind k) {
                         switch(k) {
                             case TypeKind::Int: return "Int"; case TypeKind::Double: return "Double";
@@ -1797,6 +1902,22 @@ public:
                                 "field '" + field->name + "' in " + type_name +
                                 " expects type '" + std::string(kind_name(it->expected_kind)) +
                                 "', but got '" + val_type->to_string() + "'");
+                }
+                else if (!val_type->is_error() && val_type->kind == TypeKind::Angle &&
+                         (field->name == "latitude" || field->name == "min_elevation" ||
+                          field->name == "longitude")) {
+                    // Constant angles only; values known at run time are not checked.
+                    // Longitude wraps, so both the -180..180 and the 0..360 conventions
+                    // (and negative turns such as -280deg) are valid; only a value past a
+                    // full turn is rejected.
+                    double degrees = 0.0;
+                    const double limit = field->name == "longitude" ? 360.0 : 90.0;
+                    if (constant_angle_degrees(field->value, degrees) && std::fabs(degrees) > limit) {
+                        const std::string bound = field->name == "longitude" ? "360deg" : "90deg";
+                        diag_.error(node->line, node->col,
+                                    "field '" + field->name + "' in " + type_name +
+                                    " must be within -" + bound + " and " + bound);
+                    }
                 }
                 else if (!val_type->is_error() && it->expected_frame != FrameKind::Unknown &&
                          val_type->frame != it->expected_frame) {
@@ -2009,8 +2130,15 @@ public:
     void visit(BinaryExprNode* node) override {
         node->left->accept(this);
         node->right->accept(this);
-        const bool pure = (node->left->flags & ExprPure) && (node->right->flags & ExprPure);
+        bool pure = (node->left->flags & ExprPure) && (node->right->flags & ExprPure);
         const auto deps = dependencies(node->left) | dependencies(node->right);
+        // Int `/` and `%` stop the program on a zero divisor, so they are pure
+        // only when the divisor is a known non-zero constant.
+        if ((node->op == BinOp::Div || node->op == BinOp::Mod) && node->semantic_type &&
+            node->semantic_type->kind == TypeKind::Int) {
+            double divisor = 0.0;
+            if (!constant_number(node->right, divisor) || divisor == 0.0) pure = false;
+        }
         double left = 0.0, right = 0.0;
         if (constant_number(node->left, left) && constant_number(node->right, right)) {
             vyoma::semantic::ConstVal value;
@@ -2068,7 +2196,15 @@ public:
 
     void visit(ArrayIndexNode* node) override {
         node->array_obj->accept(this); node->index->accept(this);
-        mark(node, (node->array_obj->flags & ExprPure) && (node->index->flags & ExprPure),
+        // An index can fail the run-time bounds check, so it is pure only when
+        // it is a constant inside an array literal.
+        bool in_bounds = false;
+        double index = 0.0;
+        if (auto literal = dynamic_cast<ArrayLiteralNode*>(node->array_obj)) {
+            in_bounds = constant_number(node->index, index) && index >= 0.0 &&
+                        index < static_cast<double>(literal->elements.size());
+        }
+        mark(node, in_bounds && (node->array_obj->flags & ExprPure) && (node->index->flags & ExprPure),
              dependencies(node->array_obj) | dependencies(node->index));
     }
 

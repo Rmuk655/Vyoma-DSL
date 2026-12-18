@@ -48,7 +48,7 @@ struct ParallelSweepPass
 
     llvm::StringRef getArgument() const override { return "vyoma-parallel-sweep"; }
     llvm::StringRef getDescription() const override {
-        return "O8: Parallel sweep lowering and OpenMP runtime coordination";
+        return "O8: mark parallel-safe sweeps for scf.parallel";
     }
 
     void runOnOperation() override {

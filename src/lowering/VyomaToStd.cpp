@@ -27,6 +27,7 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -442,6 +443,30 @@ struct LookupOpLowering : public mlir::OpRewritePattern<vyoma::dialect::LookupOp
 
         if (!idx.getType().isIndex())
             idx = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getIndexType(), idx);
+        // PerAxisTabulation asks for a checked lookup (bounds_check). The check
+        // goes in an scf.if: lookups sit inside sweep loops (scf.for/while).
+        if (op->hasAttr("bounds_check")) {
+            if (auto fail = op->getParentOfType<mlir::ModuleOp>()
+                                .lookupSymbol<mlir::func::FuncOp>("vy_bounds_check_fail")) {
+                mlir::Value size = rewriter.create<mlir::memref::DimOp>(
+                    loc, buf, indexConstant(loc, 0, rewriter));
+                mlir::Value outOfBounds = rewriter.create<mlir::arith::CmpIOp>(
+                    loc, mlir::arith::CmpIPredicate::uge, idx, size);
+                auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, outOfBounds, /*withElse=*/false);
+                mlir::OpBuilder::InsertionGuard guard(rewriter);
+                rewriter.setInsertionPointToStart(ifOp.thenBlock());
+                int32_t line = 0, column = 0;
+                if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
+                    line = static_cast<int32_t>(fileLoc.getLine());
+                    column = static_cast<int32_t>(fileLoc.getColumn());
+                }
+                rewriter.create<mlir::func::CallOp>(loc, fail, mlir::ValueRange{
+                    rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getI64Type(), idx),
+                    rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getI64Type(), size),
+                    rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32),
+                    rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32)});
+            }
+        }
 
         if (mlir::isa<mlir::VectorType>(resultType)) {
             mlir::OperationState state(loc, "vector.load");
@@ -705,9 +730,35 @@ struct SetIndexOpLowering : public mlir::OpRewritePattern<vyoma::dialect::SetInd
             index = rewriter.create<mlir::arith::IndexCastOp>(
                 op.getLoc(), rewriter.getIndexType(), index);
 
-        mlir::Value view = collectionRowView(
-            op.getLoc(), op.getArray(), index, arrayType, rowType, rewriter);
-        rewriter.create<mlir::memref::CopyOp>(op.getLoc(), op.getValue(), view);
+        // Row copy as an element loop: memref.copy would need the MLIR C
+        // runner library (memrefCopy) at link time. A row of the wrong
+        // length is a runtime error, as for matrix operations.
+        mlir::Location loc = op.getLoc();
+        mlir::Value one = indexConstant(loc, 1, rewriter);
+        mlir::Value zero = indexConstant(loc, 0, rewriter);
+        mlir::Value width = rewriter.create<mlir::memref::DimOp>(loc, op.getArray(), one);
+        mlir::Value rowLength = rewriter.create<mlir::memref::DimOp>(loc, op.getValue(), zero);
+        if (auto fail = op->getParentOfType<mlir::ModuleOp>()
+                            .lookupSymbol<mlir::func::FuncOp>("vy_matrix_dimension_fail")) {
+            mlir::Value mismatch = rewriter.create<mlir::arith::CmpIOp>(
+                loc, mlir::arith::CmpIPredicate::ne, width, rowLength);
+            auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, mismatch, /*withElse=*/false);
+            mlir::OpBuilder::InsertionGuard guard(rewriter);
+            rewriter.setInsertionPointToStart(ifOp.thenBlock());
+            rewriter.create<mlir::func::CallOp>(loc, fail, mlir::ValueRange{
+                rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getI64Type(), width),
+                rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getI64Type(), rowLength)});
+        }
+        auto loop = rewriter.create<mlir::scf::ForOp>(loc, zero, width, one);
+        {
+            mlir::OpBuilder::InsertionGuard guard(rewriter);
+            rewriter.setInsertionPointToStart(loop.getBody());
+            mlir::Value column = loop.getInductionVar();
+            mlir::Value element = rewriter.create<mlir::memref::LoadOp>(
+                loc, op.getValue(), mlir::ValueRange{column});
+            rewriter.create<mlir::memref::StoreOp>(
+                loc, element, op.getArray(), mlir::ValueRange{index, column});
+        }
         rewriter.eraseOp(op);
         return mlir::success();
     }
@@ -900,7 +951,13 @@ struct ArrayConstructOpLowering
             sizeI64 = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getI64Type(), size);
         }
         mlir::Value zeroI64 = rewriter.create<mlir::arith::ConstantIntOp>(loc, 0, 64);
-        mlir::Value maxSize = rewriter.create<mlir::arith::ConstantIntOp>(loc, 2305843009213693951LL, 64); // SIZE_MAX / 8
+        // Largest element count whose byte size still fits in a signed 64-bit
+        // value: 8-byte elements times the static row width (7 for Orbit rows).
+        int64_t rowWidth = 1;
+        for (int64_t dim = 1; dim < resultType.getRank(); ++dim)
+            if (!resultType.isDynamicDim(dim)) rowWidth *= resultType.getDimSize(dim);
+        mlir::Value maxSize = rewriter.create<mlir::arith::ConstantIntOp>(
+            loc, INT64_MAX / (8 * std::max<int64_t>(rowWidth, 1)), 64);
         mlir::Value isNeg = rewriter.create<mlir::arith::CmpIOp>(loc, mlir::arith::CmpIPredicate::slt, sizeI64, zeroI64);
         mlir::Value isTooBig = rewriter.create<mlir::arith::CmpIOp>(loc, mlir::arith::CmpIPredicate::sgt, sizeI64, maxSize);
         mlir::Value invalidSize = rewriter.create<mlir::arith::OrIOp>(loc, isNeg, isTooBig);
@@ -912,11 +969,11 @@ struct ArrayConstructOpLowering
             line = static_cast<int32_t>(fileLoc.getLine());
             column = static_cast<int32_t>(fileLoc.getColumn());
         }
-        auto fail = op->getParentOfType<mlir::ModuleOp>().lookupSymbol<mlir::func::FuncOp>("vy_bounds_check_fail");
+        auto fail = op->getParentOfType<mlir::ModuleOp>().lookupSymbol<mlir::func::FuncOp>("vy_array_size_fail");
         if (fail) {
             mlir::Value lineVal = rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32).getResult();
             mlir::Value colVal = rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32).getResult();
-            rewriter.create<mlir::func::CallOp>(loc, fail, mlir::ValueRange{sizeI64, maxSize, lineVal, colVal});
+            rewriter.create<mlir::func::CallOp>(loc, fail, mlir::ValueRange{sizeI64, lineVal, colVal});
         }
         rewriter.setInsertionPointAfter(ifOp);
 
@@ -1538,6 +1595,48 @@ struct CollectionLengthCallOpLowering
     }
 };
 
+// Lowers == and != on Frame values (i32 codes) and Strings (pointer, length).
+struct DomainEqCallOpLowering
+    : public mlir::OpRewritePattern<vyoma::dialect::CallOp> {
+    explicit DomainEqCallOpLowering(mlir::MLIRContext* context)
+        : OpRewritePattern(context) {}
+
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::CallOp op,
+                                        mlir::PatternRewriter& rewriter) const override {
+        auto callee = op->getAttrOfType<mlir::StringAttr>("callee");
+        if (!callee || (callee.getValue() != "domain_eq" && callee.getValue() != "domain_neq") ||
+            op->getNumOperands() != 2 || op->getNumResults() != 1)
+            return mlir::failure();
+        const bool equal = callee.getValue() == "domain_eq";
+        mlir::Location loc = op.getLoc();
+        mlir::Value lhs = op->getOperand(0);
+        mlir::Value rhs = op->getOperand(1);
+
+        if (mlir::isa<mlir::IntegerType>(lhs.getType()) && lhs.getType() == rhs.getType()) {
+            rewriter.replaceOpWithNewOp<mlir::arith::CmpIOp>(
+                op, equal ? mlir::arith::CmpIPredicate::eq : mlir::arith::CmpIPredicate::ne, lhs, rhs);
+            return mlir::success();
+        }
+
+        mlir::Value lhsPointer = stringPointer(loc, lhs, rewriter);
+        mlir::Value rhsPointer = lhsPointer ? stringPointer(loc, rhs, rewriter) : mlir::Value();
+        if (!lhsPointer || !rhsPointer)
+            return rewriter.notifyMatchFailure(op, "operands are not lowered frames or strings yet");
+        auto function = op->getParentOfType<mlir::ModuleOp>()
+                            .lookupSymbol<mlir::func::FuncOp>("vy_str_eq");
+        if (!function)
+            return op->emitOpError("requires the vy_str_eq runtime declaration");
+        mlir::Value lhsLength = rewriter.create<mlir::LLVM::ExtractValueOp>(loc, lhs, 1);
+        mlir::Value rhsLength = rewriter.create<mlir::LLVM::ExtractValueOp>(loc, rhs, 1);
+        mlir::Value same = rewriter.create<mlir::func::CallOp>(
+            loc, function, mlir::ValueRange{lhsPointer, lhsLength, rhsPointer, rhsLength}).getResult(0);
+        mlir::Value zero = rewriter.create<mlir::arith::ConstantIntOp>(loc, 0, 32);
+        rewriter.replaceOpWithNewOp<mlir::arith::CmpIOp>(
+            op, equal ? mlir::arith::CmpIPredicate::ne : mlir::arith::CmpIPredicate::eq, same, zero);
+        return mlir::success();
+    }
+};
+
 // Lowers spatial vector calls to arithmetic and vector operations
 struct VectorCallOpLowering
     : public mlir::OpRewritePattern<vyoma::dialect::CallOp> {
@@ -1656,6 +1755,26 @@ struct VectorCallOpLowering
             if (name == "vec_mag") {
                 rewriter.replaceOp(op, magnitude);
                 return mlir::success();
+            }
+            // unit() of a zero vector has no direction: stop with a runtime error
+            // instead of returning NaN components.
+            if (auto fail = op->getParentOfType<mlir::ModuleOp>()
+                                .lookupSymbol<mlir::func::FuncOp>("vy_zero_vector_fail")) {
+                mlir::Value zero = rewriter.create<mlir::arith::ConstantFloatOp>(
+                    loc, rewriter.getF64Type(), llvm::APFloat(0.0));
+                mlir::Value isZero = rewriter.create<mlir::arith::CmpFOp>(
+                    loc, mlir::arith::CmpFPredicate::OEQ, magnitude, zero);
+                auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, isZero, /*withElse=*/false);
+                mlir::OpBuilder::InsertionGuard guard(rewriter);
+                rewriter.setInsertionPointToStart(ifOp.thenBlock());
+                int32_t line = 0, column = 0;
+                if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
+                    line = static_cast<int32_t>(fileLoc.getLine());
+                    column = static_cast<int32_t>(fileLoc.getColumn());
+                }
+                rewriter.create<mlir::func::CallOp>(loc, fail, mlir::ValueRange{
+                    rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32),
+                    rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32)});
             }
             llvm::SmallVector<mlir::Value, 3> values;
             for (mlir::Value component : input)
@@ -2712,6 +2831,43 @@ struct SensorGetFieldOpLowering
     }
 };
 
+// Inline Newton solve of Kepler's equation E - e sin E = M. The starter is
+// M + e sin M for e <= 0.8 and Danby's M + 0.85 e sign(sin M) above that,
+// which keeps Newton convergent up to e close to 1. A step below 1e-15 rad is
+// not applied, so once converged E stays fixed and solvers with different
+// iteration counts (O5 modes, -O0) give bit-identical results.
+static mlir::Value solveKeplerInline(mlir::Location loc, mlir::Value e, mlir::Value M,
+                                     unsigned iterations, mlir::PatternRewriter& rewriter) {
+    mlir::Value one = f64Constant(loc, 1.0, rewriter);
+    mlir::Value tolerance = f64Constant(loc, 1e-15, rewriter);
+    mlir::Value sinM = rewriter.create<mlir::math::SinOp>(loc, M);
+    mlir::Value lowStart = rewriter.create<mlir::arith::AddFOp>(
+        loc, M, rewriter.create<mlir::arith::MulFOp>(loc, e, sinM));
+    mlir::Value sign = rewriter.create<mlir::math::CopySignOp>(loc, one, sinM);
+    mlir::Value highStart = rewriter.create<mlir::arith::AddFOp>(
+        loc, M, rewriter.create<mlir::arith::MulFOp>(loc,
+            rewriter.create<mlir::arith::MulFOp>(loc, f64Constant(loc, 0.85, rewriter), e), sign));
+    mlir::Value isHighEcc = rewriter.create<mlir::arith::CmpFOp>(
+        loc, mlir::arith::CmpFPredicate::OGT, e, f64Constant(loc, 0.8, rewriter));
+    mlir::Value E = rewriter.create<mlir::arith::SelectOp>(loc, isHighEcc, highStart, lowStart);
+    for (unsigned iteration = 0; iteration < iterations; ++iteration) {
+        mlir::Value sinE = rewriter.create<mlir::math::SinOp>(loc, E);
+        mlir::Value cosE = rewriter.create<mlir::math::CosOp>(loc, E);
+        mlir::Value residual = rewriter.create<mlir::arith::SubFOp>(
+            loc, rewriter.create<mlir::arith::SubFOp>(
+                loc, E, rewriter.create<mlir::arith::MulFOp>(loc, e, sinE)), M);
+        mlir::Value slope = rewriter.create<mlir::arith::SubFOp>(
+            loc, one, rewriter.create<mlir::arith::MulFOp>(loc, e, cosE));
+        mlir::Value step = rewriter.create<mlir::arith::DivFOp>(loc, residual, slope);
+        mlir::Value converged = rewriter.create<mlir::arith::CmpFOp>(
+            loc, mlir::arith::CmpFPredicate::OLE,
+            rewriter.create<mlir::math::AbsFOp>(loc, step), tolerance);
+        E = rewriter.create<mlir::arith::SelectOp>(
+            loc, converged, E, rewriter.create<mlir::arith::SubFOp>(loc, E, step));
+    }
+    return E;
+}
+
 // Lowers orbit field reads to vector operations
 struct OrbitGetFieldOpLowering
     : public mlir::OpRewritePattern<vyoma::dialect::GetFieldOp> {
@@ -2744,9 +2900,7 @@ struct OrbitGetFieldOpLowering
         if (field == "nu") {
             mlir::Value e = rewriter.create<mlir::vector::ExtractOp>(loc, op.getObject(), 1);
             mlir::Value M = rewriter.create<mlir::vector::ExtractOp>(loc, op.getObject(), 5);
-            mlir::Value sinM = rewriter.create<mlir::math::SinOp>(loc, M);
-            mlir::Value eSinM = rewriter.create<mlir::arith::MulFOp>(loc, e, sinM);
-            mlir::Value E = rewriter.create<mlir::arith::AddFOp>(loc, M, eSinM);
+            mlir::Value E = solveKeplerInline(loc, e, M, 15, rewriter);
             mlir::Value sinE = rewriter.create<mlir::math::SinOp>(loc, E);
             mlir::Value cosE = rewriter.create<mlir::math::CosOp>(loc, E);
             mlir::Value e2 = rewriter.create<mlir::arith::MulFOp>(loc, e, e);
@@ -2778,16 +2932,7 @@ struct OrbitGetFieldOpLowering
             auto cos = [&](mlir::Value x) { return rewriter.create<mlir::math::CosOp>(loc, x).getResult(); };
             mlir::Value a = get(0), e = get(1), M = get(5);
             mlir::Value one = f64Constant(loc, 1.0, rewriter);
-            mlir::Value initialE = add(M, mul(e, sin(M)));
-            mlir::Value isHighEcc = rewriter.create<mlir::arith::CmpFOp>(
-                loc, mlir::arith::CmpFPredicate::OGT, e, f64Constant(loc, 0.8, rewriter));
-            mlir::Value E = rewriter.create<mlir::arith::SelectOp>(
-                loc, isHighEcc, f64Constant(loc, PI, rewriter), initialE);
-            for (int iteration = 0; iteration < 10; ++iteration) {
-                mlir::Value residual = sub(sub(E, mul(e, sin(E))), M);
-                mlir::Value slope = sub(one, mul(e, cos(E)));
-                E = sub(E, rewriter.create<mlir::arith::DivFOp>(loc, residual, slope));
-            }
+            mlir::Value E = solveKeplerInline(loc, e, M, 15, rewriter);
             mlir::Value sinE = sin(E), cosE = cos(E);
             mlir::Value root = rewriter.create<mlir::math::SqrtOp>(loc, sub(one, mul(e, e)));
             mlir::Value xp, yp;
@@ -3345,20 +3490,22 @@ struct OrbitEvalOpLowering
             !resultType.getElementType().isF64())
             return rewriter.notifyMatchFailure(op, "expected a thirteen-field preparation vector and epoch");
 
-        unsigned iterations = 10;
+        unsigned iterations = 15;
         if (auto mode = op->getAttrOfType<mlir::StringAttr>("solver_mode")) {
-            if (mode.getValue() == "unrolled_fixed8") {
-                iterations = 8;
-            } else {
-                return rewriter.notifyMatchFailure(op, "unsupported Kepler solver mode");
-            }
+            llvm::StringRef name = mode.getValue();
+            if (name == "unrolled_fixed8") iterations = 8;
+            else if (name == "circular") iterations = 0;
+            else if (name == "low_e") iterations = 3;
+            else if (name == "moderate_e") iterations = 6;
+            else if (name == "high_e") iterations = 15;
+            else return rewriter.notifyMatchFailure(op, "unsupported Kepler solver mode");
         } else if (mlir::Operation* prepOp = op.getPrep().getDefiningOp()) {
             if (auto attr = prepOp->getAttrOfType<mlir::IntegerAttr>("ecc_class")) {
                 switch (attr.getInt()) {
                     case 0: iterations = 0; break;
                     case 1: iterations = 3; break;
                     case 2: iterations = 6; break;
-                    case 3: iterations = 10; break;
+                    case 3: iterations = 15; break;
                     default:
                         return rewriter.notifyMatchFailure(op, "unsupported eccentricity class");
                 }
@@ -3395,28 +3542,7 @@ struct OrbitEvalOpLowering
         meanAnomaly = rewriter.create<mlir::arith::SelectOp>(
             loc, isNegative,
             rewriter.create<mlir::arith::AddFOp>(loc, meanAnomaly, twoPi), meanAnomaly);
-        mlir::Value initialE = rewriter.create<mlir::arith::AddFOp>(
-            loc, meanAnomaly,
-            rewriter.create<mlir::arith::MulFOp>(
-                loc, e, rewriter.create<mlir::math::SinOp>(loc, meanAnomaly)));
-        mlir::Value isHighEcc = rewriter.create<mlir::arith::CmpFOp>(
-            loc, mlir::arith::CmpFPredicate::OGT, e, f64Constant(loc, 0.8, rewriter));
-        mlir::Value eccentricAnomaly = rewriter.create<mlir::arith::SelectOp>(
-            loc, isHighEcc, f64Constant(loc, PI, rewriter), initialE);
-        for (unsigned iteration = 0; iteration < iterations; ++iteration) {
-            mlir::Value sinE = rewriter.create<mlir::math::SinOp>(loc, eccentricAnomaly);
-            mlir::Value cosE = rewriter.create<mlir::math::CosOp>(loc, eccentricAnomaly);
-            mlir::Value residual = rewriter.create<mlir::arith::SubFOp>(
-                loc, rewriter.create<mlir::arith::SubFOp>(
-                    loc, eccentricAnomaly,
-                    rewriter.create<mlir::arith::MulFOp>(loc, e, sinE)), meanAnomaly);
-            mlir::Value derivative = rewriter.create<mlir::arith::SubFOp>(
-                loc, f64Constant(loc, 1.0, rewriter),
-                rewriter.create<mlir::arith::MulFOp>(loc, e, cosE));
-            eccentricAnomaly = rewriter.create<mlir::arith::SubFOp>(
-                loc, eccentricAnomaly,
-                rewriter.create<mlir::arith::DivFOp>(loc, residual, derivative));
-        }
+        mlir::Value eccentricAnomaly = solveKeplerInline(loc, e, meanAnomaly, iterations, rewriter);
 
         mlir::Value cosE = rewriter.create<mlir::math::CosOp>(loc, eccentricAnomaly);
         mlir::Value sinE = rewriter.create<mlir::math::SinOp>(loc, eccentricAnomaly);
@@ -3689,6 +3815,51 @@ struct HasLosOpLowering : public mlir::OpRewritePattern<vyoma::dialect::HasLosOp
         mlir::Value angle = rewriter.create<mlir::math::AsinOp>(loc, sinEl);
         mlir::Value visible = rewriter.create<mlir::arith::CmpFOp>(
             loc, mlir::arith::CmpFPredicate::OGE, angle, mask);
+
+        // A negative mask lets a point below the local horizon count, but the
+        // line must still clear the Earth. Scale z by a/b so the WGS84
+        // ellipsoid becomes a sphere of radius a, then check the closest point
+        // of the segment station -> position against that sphere.
+        auto add = [&](mlir::Value x, mlir::Value y) {
+            return rewriter.create<mlir::arith::AddFOp>(loc, x, y).getResult();
+        };
+        auto mul = [&](mlir::Value x, mlir::Value y) {
+            return rewriter.create<mlir::arith::MulFOp>(loc, x, y).getResult();
+        };
+        auto component = [&](mlir::Value vector, int64_t index) {
+            return rewriter.create<mlir::vector::ExtractOp>(loc, vector, index).getResult();
+        };
+        mlir::Value stationPos = stationPosition(loc, op.getStation(), rewriter);
+        mlir::Value zScale = f64Constant(loc, 1.0 / std::sqrt(1.0 - WGS84_E2), rewriter);
+        llvm::SmallVector<mlir::Value, 3> start, delta;
+        for (int64_t index = 0; index < 3; ++index) {
+            mlir::Value s = component(stationPos, index);
+            mlir::Value d = rewriter.create<mlir::arith::SubFOp>(
+                loc, component(op.getPosition(), index), s);
+            if (index == 2) { s = mul(s, zScale); d = mul(d, zScale); }
+            start.push_back(s);
+            delta.push_back(d);
+        }
+        mlir::Value sd = add(add(mul(start[0], delta[0]), mul(start[1], delta[1])), mul(start[2], delta[2]));
+        mlir::Value dd = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
+        mlir::Value zero = f64Constant(loc, 0.0, rewriter);
+        mlir::Value one = f64Constant(loc, 1.0, rewriter);
+        mlir::Value t = rewriter.create<mlir::arith::DivFOp>(
+            loc, rewriter.create<mlir::arith::NegFOp>(loc, sd), dd);
+        t = rewriter.create<mlir::arith::MinimumFOp>(loc,
+            rewriter.create<mlir::arith::MaximumFOp>(loc, t, zero), one);
+        mlir::Value closest2 = zero;
+        for (int64_t index = 0; index < 3; ++index) {
+            mlir::Value c = add(start[index], mul(t, delta[index]));
+            closest2 = add(closest2, mul(c, c));
+        }
+        mlir::Value clears = rewriter.create<mlir::arith::CmpFOp>(
+            loc, mlir::arith::CmpFPredicate::OGE, closest2,
+            f64Constant(loc, WGS84_A * WGS84_A * (1.0 - 1e-12), rewriter));
+        mlir::Value aboveHorizon = rewriter.create<mlir::arith::CmpFOp>(
+            loc, mlir::arith::CmpFPredicate::OGE, angle, zero);
+        visible = rewriter.create<mlir::arith::AndIOp>(loc, visible,
+            rewriter.create<mlir::arith::OrIOp>(loc, aboveHorizon, clears));
         rewriter.replaceOp(op, visible);
         return mlir::success();
     }
@@ -3804,6 +3975,12 @@ struct VyomaToStdPass
                        {builder.getF64Type()});
         declareRuntime("vy_matrix_inverse",
                        {pointerType, pointerType, builder.getI64Type(), builder.getI64Type()}, {});
+        declareRuntime("vy_array_size_fail",
+                       {builder.getI64Type(), builder.getI32Type(), builder.getI32Type()}, {});
+        declareRuntime("vy_zero_vector_fail", {builder.getI32Type(), builder.getI32Type()}, {});
+        declareRuntime("vy_str_eq",
+                       {pointerType, builder.getI64Type(), pointerType, builder.getI64Type()},
+                       {builder.getI32Type()});
         if (!symbolTable.lookup("vy_bounds_check_fail")) {
             mlir::OpBuilder::InsertionGuard guard(builder);
             builder.setInsertionPointToStart(module.getBody());
@@ -3903,6 +4080,7 @@ struct VyomaToStdPass
         patterns.add<OrbitGetFieldOpLowering, CollectionSizeGetFieldOpLowering,
                      FovGetFieldOpLowering>(ctx);
         patterns.add<VectorCallOpLowering>(ctx, typeConverter);
+        patterns.add<DomainEqCallOpLowering>(ctx);
         patterns.add<EnuCallOpLowering>(ctx);
         patterns.add<DomainMethodCallOpLowering>(ctx, typeConverter);
         patterns.add<KeplerianCallOpLowering, CartesianStateCallOpLowering,
