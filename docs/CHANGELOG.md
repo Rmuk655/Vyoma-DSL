@@ -1,5 +1,23 @@
 # Changelog
 
+## Bug fixes (2026-12-19, main)
+
+### Fixed
+- Memory: the MLIR buffer-deallocation pipeline runs before LLVM lowering, so tabulation buffers and matrix results are freed. Max RSS of a long `inverse()` sweep drops from 218 MB (-O0) and 69 MB (-O2) to 2.1 MB.
+- Earth rotation: `frame_matrix` applies IAU-1976 precession, IAU-1980 nutation and the equation of the equinoxes (`vy_frame_matrix` in the runtime). Earth-fixed positions are within 0.061 km of NASA GMAT at a 2026 epoch (was 45.7 km) and 0.18 km at J2000 (was 0.34 km).
+- `Constellation.label` and `GroundNetwork.label` give the variable name; assigning to them is rejected.
+- `LoadGroundStations` reads JSON as well as CSV; bad JSON is a runtime error.
+- Runtime checks: Keplerian `0 <= e < 1` for runtime values, and TimeGrid start before end.
+- `--dump-passes` without `--emit-opt-mlir`, `--emit-llvm` or `-o` is rejected.
+- Lexer: an error token no longer causes a follow-on syntax error; a non-ASCII UTF-8 character gives one error.
+- Array bounds checks use `scf.if` at every level (needed by buffer deallocation).
+- `label` on a Satellite, GroundStation or Target is a read-only `String`: the initializer's label, the fifth CSV column or JSON `label` of `LoadGroundStations` (else `station-N`), the TLE title line (else the catalog number), or `sat-N` for `WalkerDelta`. Assigning it is rejected.
+- `in_frame` converts between every pair of ECI, ECEF and ENU: ECEF to ECI uses the transposed frame matrix, ENU to ECEF rotates the local offset back and adds the station, and ECI to ENU and ENU to ECI compose them. Each pair round-trips to within 1e-6 m.
+- Latitude, longitude and `min_elevation` known only at run time (constructor, assignment, `LoadGroundStations` row) are range-checked, with the same limits as constants (K7).
+- Matrix shapes known at compile time (literals, matrix variables never reassigned, row-assigned or passed to a function, and `transpose`/`inverse`/`mult` of those) are checked at `--check`: `det()`/`inverse()` of a non-square matrix, `mult()` dimension mismatch, `mult(SpatialVector)` of a non-3x3 matrix, rows of different lengths. Other shapes keep the run-time check (K5).
+- Earth orientation data: `--eop <file>` or `VYOMA_EOP_FILE` loads an IERS EOP C04 file in GMAT's format; ECI to ECEF then applies UT1-UTC and polar motion. Against GMAT the largest ECEF difference over 24 h falls from 0.18 km (J2000) and 0.061 km (2026) to 1.0 m at both epochs. Without a file the output is unchanged (K2).
+- Signed Int `+`, `-`, `*`, unary `-` and `INT64_MIN / -1` overflow is a runtime error (`Int overflow at line L, col C`), and a compile-time error in a constant expression. Cost: `bash bench/run.sh` (no `Int` arithmetic in its loop) shows no change beyond run-to-run noise (driver -O2 median 258 ms with the checks, 270 ms without, same loaded machine); a loop of 2e8 iterations doing only `Int` `+`, `*` and `/` runs 1.31 s without the checks and 1.55 s with them (about 18 % slower).
+
 ## MLIR generation (2026-11-03, branch feature/vyoma-mlir-codegen)
 
 ### Added
@@ -14,7 +32,7 @@
 
 ### Known gaps
 - No lowering, `vyoma-opt`, C runtime or native binary; no MLIR golden tests or benchmarks.
-- Dialect still differs from `docs/archive/codegen-plan.md` §3.5 (no `print_*` ops, no `memref` layouts). Submission date for everything: 2026-11-20.
+- Dialect still differs from `docs/archive/codegen-plan.md` §3.5 (no `print_*` ops, no `memref` layouts).
 
 ## AST optimization 1 (2026-10-26)
 
@@ -69,7 +87,7 @@
 - Accepted with no error: `latitude: 120.0deg`, `WalkerDelta` with `planes: 0` or negative values, changing collection membership (`f[0] = sat1`).
 - The AST optimizer turns some Double results into Int (`Int a = 7; print((a + 0.0) / 2);` prints 3).
 
-## Parser phase (due 2026-10-15)
+## Parser phase (2026-10-15)
 
 ### Added
 - `src/parser/parser.y`: full grammar (plan §3). Types, declarations, assignment (`= += -= *= /=`), functions,
@@ -107,16 +125,6 @@
   ASan + LeakSanitizer are clean on all 102 inputs in both `--parse` and `--dump-tokens`.
 - **K2.** Syntax error messages use bison's verbose text (`unexpected ;`) and do not always list the expected tokens.
 - **K3.** Whitepaper §2.8 snippets do not parse verbatim (`Bool`, `...`, `Quaternion`); tests use substituted forms.
-
-### Lines of code per member (git, `src include tests docs`, added / removed)
-Author aliases are merged through `.mailmap`. Tests, expected files and docs are included.
-
-| Author | Added | Removed |
-|---|---|---|
-| Xen00n | 2540 | 0 |
-| Krishnan R | 1773 | 344 |
-| Dhathvi | 621 | 70 |
-| jkskymit | 262 | 38 |
 
 ## Lexer phase (2026-10-07)
 Flex lexer with unit literals, token dump driver and 20 tests. See `docs/archive/lexer-plan.md`.

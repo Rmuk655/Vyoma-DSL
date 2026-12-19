@@ -41,13 +41,26 @@ If apt cannot find the LLVM 21 packages, add the apt.llvm.org repository (`llvm.
 The same build by hand:
 
 ```bash
-sudo apt install $(grep -vE '^\s*#|^\s*$' requirements.txt | awk '{print $1}')
+sudo apt install $(grep -vE '^\s*#|^\s*$|run:' requirements.txt | awk '{print $1}')
+bash scripts/get-gmat.sh            # NASA GMAT, only for the GMAT comparison runs
 cmake -S . -B build
 cmake --build build
 cmake -S . -B build-backend -G Ninja -DVYOMA_BUILD_BACKEND=ON \
       -DMLIR_DIR=/usr/lib/llvm-21/lib/cmake/mlir -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
 cmake --build build-backend
 ```
+
+### Without sudo
+
+`setup.sh --conda` takes g++, flex, bison, cmake, ninja and LLVM/MLIR/Clang 21.1.8 from conda-forge instead of apt. They go into a micromamba environment (about 3.3 GB) in `~/.vyoma-env`, or in `$VYOMA_CONDA_PREFIX` if set. micromamba is downloaded to `~/.local/bin` if it is not on `PATH`. The script then builds the same two directories and installs GMAT:
+
+```bash
+bash setup.sh --conda
+export PATH="$HOME/.vyoma-env/bin:$PATH"    # the environment's tools, for make and the tests
+make test-all
+```
+
+`--conda --no-install` builds with an existing environment. GMAT needs libexpat and libpython 3.12, which Ubuntu 24.04 normally has. If `GmatConsole` reports one of them missing, get both from conda-forge with `micromamba install -p ~/.vyoma-env -c conda-forge expat python=3.12` and run GMAT with `LD_LIBRARY_PATH=$HOME/.vyoma-env/lib`.
 
 ## Example
 
@@ -164,11 +177,7 @@ Benchmarks: `bash bench/run.sh --compiler build-backend/vyoma` (see [bench/resul
 
 ## Known Limitations
 
-- `LoadGroundStations` reads CSV or space-separated lines, not JSON.
-- Matrix results and tabulation buffers are not freed, so very long sweeps that call `inverse()` grow in memory.
-- The ECI to ECEF rotation uses GMST only, without precession or nutation: Earth-fixed positions at a 2026 epoch differ from NASA GMAT by up to 45.7 km ([docs/gmat-comparison.md](docs/gmat-comparison.md)).
-- `.label` on `Constellation` and `GroundNetwork` is not implemented.
-- A run-time `Keplerian` eccentricity is not range-checked, and Int arithmetic wraps on overflow.
+- Earth orientation data (polar motion, UT1-UTC) is optional. Without a file, Earth-fixed positions differ from NASA GMAT by 0.06 to 0.18 km; with GMAT's IERS file (`vyoma --eop <file>` or `VYOMA_EOP_FILE`), by 1.0 m ([docs/gmat-comparison.md](docs/gmat-comparison.md)). `scripts/get-gmat.sh` prints the file's path.
 
 ## Team
 

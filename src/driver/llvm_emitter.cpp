@@ -128,6 +128,7 @@ bool writeModule(mlir::ModuleOp module, const std::filesystem::path &path,
 
 bool emitLLVM(mlir::ModuleOp module, const char *driverPath,
               const std::string &outputPath, bool compileNative,
+              const std::string &eopPath,
               std::string &error)
 {
     const std::string optimizer = findTool("vyoma-opt", driverPath);
@@ -180,8 +181,26 @@ bool emitLLVM(mlir::ModuleOp module, const char *driverPath,
         error = "cannot create temporary C entry point";
         return false;
     }
-    wrapperFile << "extern int vyoma_main(void);\n"
-                   "int main(void) { return vyoma_main(); }\n";
+    if (eopPath.empty())
+    {
+        wrapperFile << "extern int vyoma_main(void);\n"
+                       "int main(void) { return vyoma_main(); }\n";
+    }
+    else
+    {
+        // --eop: the program loads this Earth orientation file on first use.
+        std::string literal;
+        for (char c : std::filesystem::absolute(eopPath).string())
+        {
+            if (c == '\\' || c == '"')
+                literal += '\\';
+            literal += c;
+        }
+        wrapperFile << "extern int vyoma_main(void);\n"
+                       "extern void vy_eop_set_path(const char *);\n"
+                       "int main(void) { vy_eop_set_path(\""
+                    << literal << "\"); return vyoma_main(); }\n";
+    }
     wrapperFile.close();
     if (!wrapperFile)
     {

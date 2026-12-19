@@ -103,7 +103,7 @@ Grammar rules are written as `name := alternatives`. Alternatives are separated 
 | S-N2 | No redeclaration in the same scope. Shadowing a variable of an enclosing scope is allowed. |
 | S-N3 | Scopes are the global scope, every `{ }` block, and each `sweep` (axis variables live in the body only). |
 | S-N5 | A user declaration cannot shadow a built-in function or constructor (`Keplerian`, `print`, ...). |
-| S-N6 | Inside a `{ }` block or sweep body, using a variable before its declaration is an error (`use of undeclared identifier`). At the top level the checker does not enforce this: `Int z = w; Int w = 1;` passes `--check` and then fails in MLIR generation with `use of undeclared identifier`. A declaration without an initialiser is allowed; use before initialisation is not analysed. |
+| S-N6 | Inside a `{ }` block or sweep body, using a variable before its declaration is an error (`use of undeclared identifier`). At the top level it is the error `use of variable 'w' before its declaration` (`Int z = w; Int w = 1;`). A declaration without an initialiser is allowed; use before initialisation is not analysed. |
 
 ### 4.2 Types
 
@@ -153,28 +153,29 @@ Values carry a normalised unit: `Distance` in metres, `Angle` in radians, `Durat
 | ID | Rule |
 |---|---|
 | S-D1 | Block initialisers `Satellite { }`, `GroundStation { }`, `Target { }`, `Sensor { }`: an unknown or duplicate field is an error; each field has the type in the table below; the mandatory fields must be present (`orbit`; `latitude` and `longitude`; `latitude` and `longitude`; `fov`). `{` after any other type is an error. |
-| S-D2 | Defaults: `Satellite.mass` 100.0, `drag_coefficient` 2.2, `attitude` NadirPointing, `primary_sensor` `Sensor::None`; `GroundStation.min_elevation` 10.0deg and `altitude` 0.0m; Sensor `boresight` (0,0,1) and `range_limit` 10000.0km; `label` is accepted in an initializer but has no effect: reading it (`s.label`) or assigning it is the error `reading the 'label' field is not supported in the compiler`, and `Constellation` and `GroundNetwork` have no `label` attribute. |
-| S-D6 | Attribute access is checked against the table below; an unknown attribute is an error. Everything on `Orbit`, `FOV` and `SpatialVector` is read-only, as are `Constellation.size` and `GroundNetwork.size`. `Satellite`, `GroundStation` and `Target` attributes are writable: `fleet[0].mass = 150.0;` is legal, `fleet.size = 3;` and `orb.a = 1.0km;` are not. Assigning to a collection element, `fleet[0] = sat1;`, is accepted although the whitepaper calls membership immutable. |
+| S-D2 | Defaults: `Satellite.mass` 100.0, `drag_coefficient` 2.2, `attitude` NadirPointing, `primary_sensor` `Sensor::None`; `GroundStation.min_elevation` 10.0deg and `altitude` 0.0m; Sensor `boresight` (0,0,1) and `range_limit` 10000.0km; `label` is a read-only `String`: `s.label` gives the initializer's label (a string literal), and assigning it is the error `cannot assign to read-only attribute 'label' of <type>`. Without a label, assets from `LoadGroundStations` are named by the optional fifth CSV column or JSON `label` key, else `station-N`; `LoadTLE` satellites by the TLE title line, else the catalog number; `WalkerDelta` satellites `sat-N`; a constructed asset without one reads as `""`. `Constellation.label` and `GroundNetwork.label` are the collection's variable name as a `String` (`fleet.label` is `"fleet"`); on an expression that is not a variable (`f().label`) it is the error `'label' of a collection needs a named variable`. |
+| S-D6 | Attribute access is checked against the table below; an unknown attribute is an error. Everything on `Orbit`, `FOV` and `SpatialVector` is read-only, as are `size` and `label` on `Constellation` and `GroundNetwork`. `Satellite`, `GroundStation` and `Target` attributes are writable: `fleet[0].mass = 150.0;` is legal, `fleet.size = 3;` and `orb.a = 1.0km;` are not. Assigning to a collection element, `fleet[0] = sat1;`, is accepted although the whitepaper calls membership immutable. |
 
 | Type | Attribute | Type | Required | Default | Writable |
 |---|---|---|---|---|---|
 | Satellite | orbit | Orbit | yes | | yes |
-| | label | String | no | variable name | not readable or assignable in the checker |
+| | label | String | no | variable name | no (readable) |
 | | mass | Double | no | 100.0 | yes |
 | | drag_coefficient | Double | no | 2.2 | yes |
 | | primary_sensor | Sensor | no | `Sensor::None` | yes |
 | | attitude | AttitudeLaw | no | NadirPointing | yes |
 | GroundStation | latitude, longitude | Angle | yes | | yes |
-| | label | String | no | variable name | not readable or assignable in the checker |
+| | label | String | no | variable name | no (readable) |
 | | altitude | Distance | no | 0.0m | yes |
 | | min_elevation | Angle | no | 10.0deg | yes |
 | Target | latitude, longitude | Angle | yes | | yes |
-| | label | String | no | name | not readable or assignable in the checker |
+| | label | String | no | name | no (readable) |
 | | altitude | Distance | no | 0.0m | yes |
 | Sensor | fov | FOV | yes | | yes |
 | | boresight | SpatialVector<Body> | no | (0,0,1) | yes |
 | | range_limit | Distance | no | 10000.0km | yes |
 | Constellation, GroundNetwork | size | Int | n/a | | no |
+| | label | String | n/a | variable name | no |
 | Orbit | a, e, i, raan, argp, nu (Keplerian) or pos, vel (Cartesian) | per constructor | n/a | | no |
 | FOV | half_angle (Circular), azimuth, elevation (Rectangular) | Angle | n/a | | no |
 | SpatialVector<F> | x, y, z | Double | n/a | | no |
@@ -272,9 +273,9 @@ A sweep has one of three forms: `sweep (s in A) { }` (one or more asset axes, a 
 |---|---|
 | S-D3 | `Keplerian(a:, e:, i:, raan:, argp:, nu:)` with all six named; `CartesianState(pos:, vel:)` (S-F7). A constant `e` must satisfy `0 <= e < 1`; a constant `a` must be greater than 0. |
 | S-D4 | `FOV::Circular(half_angle:)` and `FOV::Rectangular(azimuth:, elevation:)`; `AttitudeLaw::NadirPointing` and `AttitudeLaw::SunPointing` (no call); `AttitudeLaw::TargetTracking(target)` with one argument (positional or `target:`) of type `GroundStation` or `Target`. `Sensor::None` is a `Sensor`. Only `Frame::` and `FOV::` members are checked: an unknown `AttitudeLaw::Foo` passes `--check`. |
-| S-D5 | `LoadTLE(String)` gives a `Constellation`; `LoadGroundStations(String)` gives a `GroundNetwork`; `WalkerDelta(sats:, planes:, inc:, alt:)` gives a `Constellation` (all four required; `sats` a multiple of `planes` when both are constants). `Epoch(String)`: a string literal must match `YYYY-MM-DDTHH:MM:SSZ` and is parsed at compile time. |
+| S-D5 | `LoadTLE(String)` gives a `Constellation`; `LoadGroundStations(String)` gives a `GroundNetwork` (file format in §10); `WalkerDelta(sats:, planes:, inc:, alt:)` gives a `Constellation` (all four required; `sats` a multiple of `planes` when both are constants). `Epoch(String)`: a string literal must match `YYYY-MM-DDTHH:MM:SSZ` and is parsed at compile time. |
 | S-D7 | `Orbit.propagate(start:, duration:, step:)` gives `Array<Orbit>`; all three are required. |
-| S-D8 | Matrix methods on `Array<Array<Double>>`: `transpose()`, `mult(matrix)`, `mult(SpatialVector<F>)`, `det()`, `inverse()`. Dimension mismatches, even for literal matrices, are found only at run time (`Runtime error: matrix multiplication dimensions do not match`). |
+| S-D8 | Matrix methods on `Array<Array<Double>>`: `transpose()`, `mult(matrix)`, `mult(SpatialVector<F>)`, `det()`, `inverse()`. When the shapes are known at compile time (a literal, a matrix variable that is never reassigned, row-assigned or passed to a function, and `transpose`/`inverse`/`mult` of those), the checker reports `det() requires a square matrix`, `inverse() requires a square matrix`, `matrix dimensions are incompatible for mult()`, `mult() with a SpatialVector requires a 3x3 matrix` and rows of different lengths. Other shapes are checked at run time (`Runtime error: matrix multiplication dimensions do not match`). |
 | S-D9 | `print(...)` is a `Void` function taking printable values (`Int Double Boolean String Distance Angle Duration Epoch`). |
 
 Vector methods (`dot`, `cross`, `magnitude`, `unit`, `distance`, `elevation`, `has_line_of_sight`) and the `position` methods are listed in §4.4.
@@ -286,23 +287,29 @@ Vector methods (`dot`, `cross`, `magnitude`, `unit`, `distance`, `elevation`, `h
 | `SpatialVector<F>` | `(Frame::F)` with any further arguments | the same vector (no conversion) |
 | `SpatialVector<ECI>` | `(Frame::ECEF, Epoch)` | `SpatialVector<ECEF>` |
 | `SpatialVector<ECEF>` | `(Frame::ENU, GroundStation or Target)` | `SpatialVector<ENU>`, the offset from the asset in its local axes |
-| `SpatialVector<ECEF>` or `<ENU>` | `(Frame::ECI, ...)` | error: `in_frame() only supports ECI to ECEF and ECEF to ENU` |
-| `SpatialVector<ECI>` | `(Frame::ENU, ...)` | error: `in_frame(Frame::ENU, ...) requires a SpatialVector<Frame::ECEF>, got 'SpatialVector<Frame::ECI>'` |
-| `SpatialVector<ENU>` | `(Frame::ECEF, ...)` | error: `in_frame(Frame::ECEF) requires a SpatialVector<Frame::ECI>` |
+| `SpatialVector<ECI>` | `(Frame::ENU, GroundStation or Target, Epoch)` | `SpatialVector<ENU>` (ECI to ECEF, then ECEF to ENU) |
+| `SpatialVector<ECEF>` | `(Frame::ECI, Epoch)` | `SpatialVector<ECI>`, the inverse (transposed) rotation |
+| `SpatialVector<ENU>` | `(Frame::ECEF, GroundStation or Target)` | `SpatialVector<ECEF>`: the local offset rotated back and added to the asset position |
+| `SpatialVector<ENU>` | `(Frame::ECI, GroundStation or Target, Epoch)` | `SpatialVector<ECI>` (ENU to ECEF, then ECEF to ECI) |
 | any | `(Frame::Body, ...)` | error: `in_frame(Frame::Body, ...) is not supported: the Body frame is out of scope` |
 | any | wrong arity or kinds | error naming the expected form |
 
-The `Epoch` of the ECI-to-ECEF conversion is required by code generation; `in_frame(Frame::ECEF)` without it passes `--check`.
+A conversion that enters or leaves ECI needs an `Epoch`, and one that enters or leaves ENU needs a `GroundStation` or `Target` before it: `in_frame(Frame::ECEF)` on an ECI vector is the error `ECI-to-ECEF in_frame() conversion requires an Epoch argument`. An `AttitudeLaw` argument is accepted only by the ECI-to-ECEF conversion. Every pair round-trips to within 1e-6 m (`tests/run_regression_tests.py`, K3).
 
 ## 10. Runtime behaviour
 
 * **Bounds checking** (whitepaper §2.2): every `a[i]` is compared against the array size; an index out of range prints `Runtime error: array index out of bounds: index 5, size 2 at line L, col C` and aborts. Checks on constant in-range indices are removed by `canonicalize`.
-* **Integer division by zero:** a constant zero divisor is a semantic error (S-U7). A zero divisor at run time is not checked and the result is undefined (known bug).
-* **Int overflow** wraps (two's complement). **Floating division by zero** follows IEEE (inf or NaN).
+* **Integer division by zero:** a constant zero divisor is a semantic error (S-U7). A zero divisor at run time stops with `Runtime error: division by zero at line L, col C`.
+* **Int overflow:** `+`, `-`, `*`, unary `-` and `INT64_MIN / -1` on `Int` stop with `Runtime error: Int overflow at line L, col C`; a constant expression that overflows is the compile-time error `Int overflow in constant expression`. `INT64_MIN % -1` is 0. Each check is an overflow test and a branch; on a loop doing only `Int` arithmetic it costs about 18 %, and on `bench/run.sh` it is within noise. **Floating division by zero** follows IEEE (inf or NaN).
+* **Latitude and longitude** known only at run time (a computed `GroundStation`/`Target` field, an assignment, or a `LoadGroundStations` row) are checked like constants: a latitude or `min_elevation` outside -90 to 90 degrees or a longitude outside -360 to 360 degrees stops with `Runtime error: latitude 95 deg must be within -90deg and 90deg at line L, col C` (from a file: `Runtime error: <path>: station N has latitude 95 deg, outside -90deg to 90deg`).
+* **Earth orientation data:** `vyoma -o prog --eop <file> x.vy`, or the environment variable `VYOMA_EOP_FILE` at run time (it takes precedence), loads an IERS EOP C04 file in GMAT's format (`eopc04_08.62-now`). ECI to ECEF then uses UT1 = UTC + (UT1-UTC) and applies polar motion (x_p, y_p), interpolated linearly by day and held at the last row after the file ends. Without a file nothing changes. A file that cannot be opened stops with `Runtime error: cannot open Earth orientation file <path>`.
 * **Printing:** one value per line. `Int` with `%ld`, `Boolean` as `true`/`false`, `Double` and quantities with `%.6f`; an exact zero prints `0.0`, so values below 5e-7 print as `0.000000`. Quantities print as plain numbers in base units with no suffix: `Distance` in metres, `Angle` in radians, `Duration` in seconds, `Epoch` as seconds since J2000 (`Epoch("2026-01-01T00:00:00Z")` prints `820411200.000000`).
+* **`LoadGroundStations(path)`:** a file whose first non-blank character is `[` or `{` is read as JSON: an array of station objects, or an object whose first array member holds them. Each object needs `latitude` and `longitude` (degrees) and may give `altitude` (metres, default 0) and `min_elevation` (degrees, default 10); other keys are ignored. Malformed JSON stops with `Runtime error: <path>: invalid ground-station JSON (...)`. Any other file is read as lines `lat,lon,alt,minel` (comma or space separated). A missing file stops with `Runtime error: cannot open <path>`.
+* **Keplerian eccentricity:** an `e` known only at run time is checked; `e < 0` or `e >= 1` stops with `Runtime error: Keplerian eccentricity e must satisfy 0 <= e < 1 at line L, col C`.
+* **TimeGrid:** start and step known only at run time are checked: a step of zero or less, or a start not earlier than the end, stops with a runtime error.
 * **Evaluation order:** left to right for arguments and operands.
 * **`WalkerDelta` orbits:** the runtime builds every orbit with eccentricity e = 0.001 (`runtime/vyoma_rt.c`, `walker_delta`), not a circular orbit, so the altitude varies by about a·e around the requested value (about ±6.9 km at `alt: 500.0km`).
-* **Memory:** arrays and constellations are heap-allocated and never freed, so long sweeps with matrix results grow memory (known bug).
+* **Memory:** arrays, matrix results and tabulation buffers are heap-allocated and freed after their last use (MLIR ownership-based buffer deallocation, run before LLVM lowering), so a long sweep that calls `inverse()` at every step runs in constant memory.
 
 ## 11. Grammar summary
 
@@ -363,7 +370,7 @@ Expression operators and their precedence are in §6. Only `Frame::X` is accepte
 
 Every diagnostic has the form `line:col: message` on stderr, and the compiler continues after it. Each phase ends with `N lexical error(s)`, `N syntax error(s)` or `N semantic error(s)` and exit status 1. A lexical or syntax error stops the compiler before semantic analysis. The parser and the checker stop after 50 errors.
 
-**Lexical errors:** unknown character (`@`, `#`, `$`), unterminated string, unterminated block comment, unknown unit suffix (`120.0kg`), integer out of range (`99999999999999999999`), bad escape (`"\q"`).
+**Lexical errors:** unknown character (`@`, `#`, `$`), unterminated string, unterminated block comment, unknown unit suffix (`120.0kg`), integer or floating number out of range (`99999999999999999999`, `1e999`), bad escape (`"\q"`). Each gives one message and the lexer passes a placeholder token on, so no syntax error follows; a non-ASCII character (one UTF-8 sequence) is one `unknown character` error.
 
 **Syntax errors** use bison's verbose text; `expecting ...` appears only when at most four tokens are valid. Recovery resynchronises on `;` and `}`.
 
@@ -393,13 +400,13 @@ The semantic test suite (`tests/run_semantic_tests.sh -b build/vyoma`) has a pas
 | Spatial-vector frames and operations | `pass/04_spatial_vectors.vy`, `pass/08_domain_methods.vy`, `pass/09_remaining_domain_rules.vy` | `fail/05_frame_mismatch.vy` |
 | Domain methods and constructors | `pass/08_domain_methods.vy`, `pass/09_remaining_domain_rules.vy` | covered by frame and type failures |
 | Read-only domain attributes | `pass/03_domain_constructors.vy` | `fail/14_readonly_attribute.vy`, `fail/15_readonly_collection.vy` |
-| Domain constant constraints and epoch validation | `pass/09_remaining_domain_rules.vy` | `fail/18_invalid_constant_domain_values.vy`, `fail/19_invalid_epoch.vy` |
+| Domain constant constraints and epoch validation | `pass/09_remaining_domain_rules.vy` | `fail/18_invalid_constant_domain_values.vy`, `fail/19_invalid_epoch.vy`, `fail/44_int_overflow_constant.vy` |
 | Printable values | `pass/05_sweep_when.vy` | `fail/20_invalid_print.vy` |
 | Void declarations and constant diagnostics | — | `fail/21_void_variable.vy`, `fail/22_constant_division_by_zero.vy` |
 | Calendar and time-grid boundaries | `pass/10_leap_day.vy` | `fail/23_invalid_calendar_dates.vy`, `fail/26_timegrid_boundaries.vy` |
-| Matrix element-type validation | — | `fail/25_matrix_element_type.vy` |
+| Matrix element-type validation, static shapes | `pass/16_frames_labels_matrices.vy` | `fail/25_matrix_element_type.vy`, `fail/43_matrix_shape.vy` |
 | Constant modulo by zero | — | `fail/27_constant_modulo_by_zero.vy` |
-| Frames: CartesianState, cross product, ENU, Body | `pass/13_enu_in_frame.vy` | `fail/28_cartesian_state_frame.vy`, `fail/29_cross_frame_mismatch.vy`, `fail/33_enu_bad_arguments.vy`, `fail/34_body_frame_out_of_scope.vy` |
+| Frames: CartesianState, cross product, ENU, Body, every `in_frame` pair, `label` reads | `pass/13_enu_in_frame.vy`, `pass/16_frames_labels_matrices.vy` | `fail/28_cartesian_state_frame.vy`, `fail/29_cross_frame_mismatch.vy`, `fail/33_enu_bad_arguments.vy`, `fail/34_body_frame_out_of_scope.vy`, `fail/42_label_read_only.vy` |
 | Sensor attributes | `pass/11_sensor_attributes.vy` | `fail/31_sensor_bad_attribute.vy`, `fail/32_sensor_boresight_frame.vy` |
 | `print` arguments | — | `fail/30_print_no_arguments.vy` |
 | Mixed ground network | `pass/12_mixed_ground_network.vy` | — |
@@ -413,9 +420,8 @@ The checker also annotates the AST with constant values, purity, read-only paths
 | ID | Limitation |
 |---|---|
 | K1 | Propagation is two-body Kepler, as in the whitepaper's §3 example (I12). `orbit_prep` is described in `Vyoma.td` as also computing J2 secular rates, but no J2 kernel exists; `LoadTLE` loads orbital elements only |
-| K2 | Earth rotation uses GMST only (no precession, nutation or polar motion). Near J2000 the Earth-fixed position is within 0.34 km of NASA GMAT; at a 2026 epoch the missing precession gives up to 45.7 km (section 9.3) |
+| K2 | Earth rotation follows the IAU-76/FK5 reduction (IAU-1976 precession, IAU-1980 nutation, GMST and the equation of the equinoxes). Earth orientation data (polar motion, UT1-UTC) is applied only when an EOP file is given (`--eop` or `VYOMA_EOP_FILE`, section 10); the epoch is used as TT. Against GMAT the largest ECEF difference over 24 h is 0.061 to 0.18 km without the file and 1.0 m with GMAT's file. |
 | K3 | `Epoch` precision: f64 seconds since J2000 resolve about 1e-7 s at +30 years |
 | K4 | No `Frame::Body` conversions. `FOV::Rectangular(azimuth:, elevation:)` is accepted and compiles, so rectangular FOV is supported (I13 narrows I12) |
-| K5 | Not checked by the checker: matrix dimensions (run time only), which `Orbit` variant an attribute belongs to, unknown `AttitudeLaw::` members, and `[]` without a target type |
-| K6 | Calendar dates are converted with 30-day months and a leap day every 4 years (`vy_epoch_parse` in `runtime/vyoma_rt.c`). Elapsed times between epochs written in the same program are consistent, but a named date maps to the wrong instant: `2026-10-01T00:00:00Z` lands 3.74 days early, so Earth rotation and access windows for that date are wrong (section 9.3) |
-| K7 | Station and target latitude and longitude are not range-checked: a latitude of 94° compiles and runs |
+| K5 | Not checked by the checker: matrix dimensions whose shape is not known at compile time (a matrix variable that is reassigned, has a row assigned, or is passed to a function is checked at run time only), which `Orbit` variant an attribute belongs to, unknown `AttitudeLaw::` members, and `[]` without a target type |
+| K6 | Calendar dates use the proleptic Gregorian calendar in UTC with no leap seconds; `Epoch` is seconds since 2000-01-01T12:00:00Z |

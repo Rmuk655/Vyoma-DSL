@@ -66,6 +66,314 @@ double vy_epoch_parse(const char* iso8601) {
                                (double)hour * 3600.0 + (double)min * 60.0 + sec);
 }
 
+// IAU-1980 nutation series (Seidelmann 1982), 106 terms, the table GMAT reads
+// from data/planetary_coeff/NUTATION.DAT. Per row: multipliers of l, l', F,
+// D, Omega; then dpsi = (A + B*T) sin(arg) and deps = (C + D*T) cos(arg),
+// in units of 0.0001 arcsec.
+static const double VY_NUT80[106][9] = {
+    {0, 0, 0, 0, 1, -171996, -174.2, 92025, 8.9},
+    {0, 0, 2, -2, 2, -13187, -1.6, 5736, -3.1},
+    {0, 0, 2, 0, 2, -2274, -0.2, 977, -0.5},
+    {0, 0, 0, 0, 2, 2062, 0.2, -895, 0.5},
+    {0, 1, 0, 0, 0, 1426, -3.4, 54, -0.1},
+    {1, 0, 0, 0, 0, 712, 0.1, -7, 0},
+    {0, 1, 2, -2, 2, -517, 1.2, 224, -0.6},
+    {0, 0, 2, 0, 1, -386, -0.4, 200, 0},
+    {1, 0, 2, 0, 2, -301, 0, 129, -0.1},
+    {0, -1, 2, -2, 2, 217, -0.5, -95, 0.3},
+    {1, 0, 0, -2, 0, -158, 0, -1, 0},
+    {0, 0, 2, -2, 1, 129, 0.1, -70, 0},
+    {-1, 0, 2, 0, 2, 123, 0, -53, 0},
+    {1, 0, 0, 0, 1, 63, 0.1, -33, 0},
+    {0, 0, 0, 2, 0, 63, 0, -2, 0},
+    {-1, 0, 2, 2, 2, -59, 0, 26, 0},
+    {-1, 0, 0, 0, 1, -58, -0.1, 32, 0},
+    {1, 0, 2, 0, 1, -51, 0, 27, 0},
+    {2, 0, 0, -2, 0, 48, 0, 1, 0},
+    {-2, 0, 2, 0, 1, 46, 0, -24, 0},
+    {0, 0, 2, 2, 2, -38, 0, 16, 0},
+    {2, 0, 2, 0, 2, -31, 0, 13, 0},
+    {2, 0, 0, 0, 0, 29, 0, -1, 0},
+    {1, 0, 2, -2, 2, 29, 0, -12, 0},
+    {0, 0, 2, 0, 0, 26, 0, -1, 0},
+    {0, 0, 2, -2, 0, -22, 0, 0, 0},
+    {-1, 0, 2, 0, 1, 21, 0, -10, 0},
+    {0, 2, 0, 0, 0, 17, -0.1, 0, 0},
+    {0, 2, 2, -2, 2, -16, 0.1, 7, 0},
+    {-1, 0, 0, 2, 1, 16, 0, -8, 0},
+    {0, 1, 0, 0, 1, -15, 0, 9, 0},
+    {1, 0, 0, -2, 1, -13, 0, 7, 0},
+    {0, -1, 0, 0, 1, -12, 0, 6, 0},
+    {2, 0, -2, 0, 0, 11, 0, 0, 0},
+    {-1, 0, 2, 2, 1, -10, 0, 5, 0},
+    {1, 0, 2, 2, 2, -8, 0, 3, 0},
+    {0, -1, 2, 0, 2, -7, 0, 3, 0},
+    {0, 0, 2, 2, 1, -7, 0, 3, 0},
+    {1, 1, 0, -2, 0, -7, 0, 0, 0},
+    {0, 1, 2, 0, 2, 7, 0, -3, 0},
+    {-2, 0, 0, 2, 1, -6, 0, 3, 0},
+    {0, 0, 0, 2, 1, -6, 0, 3, 0},
+    {2, 0, 2, -2, 2, 6, 0, -3, 0},
+    {1, 0, 0, 2, 0, 6, 0, 0, 0},
+    {1, 0, 2, -2, 1, 6, 0, -3, 0},
+    {0, 0, 0, -2, 1, -5, 0, 3, 0},
+    {0, -1, 2, -2, 1, -5, 0, 3, 0},
+    {2, 0, 2, 0, 1, -5, 0, 3, 0},
+    {1, -1, 0, 0, 0, 5, 0, 0, 0},
+    {1, 0, 0, -1, 0, -4, 0, 0, 0},
+    {0, 0, 0, 1, 0, -4, 0, 0, 0},
+    {0, 1, 0, -2, 0, -4, 0, 0, 0},
+    {1, 0, -2, 0, 0, 4, 0, 0, 0},
+    {2, 0, 0, -2, 1, 4, 0, -2, 0},
+    {0, 1, 2, -2, 1, 4, 0, -2, 0},
+    {1, 1, 0, 0, 0, -3, 0, 0, 0},
+    {1, -1, 0, -1, 0, -3, 0, 0, 0},
+    {-1, -1, 2, 2, 2, -3, 0, 1, 0},
+    {0, -1, 2, 2, 2, -3, 0, 1, 0},
+    {1, -1, 2, 0, 2, -3, 0, 1, 0},
+    {3, 0, 2, 0, 2, -3, 0, 1, 0},
+    {-2, 0, 2, 0, 2, -3, 0, 1, 0},
+    {1, 0, 2, 0, 0, 3, 0, 0, 0},
+    {-1, 0, 2, 4, 2, -2, 0, 1, 0},
+    {1, 0, 0, 0, 2, -2, 0, 1, 0},
+    {-1, 0, 2, -2, 1, -2, 0, 1, 0},
+    {0, -2, 2, -2, 1, -2, 0, 1, 0},
+    {-2, 0, 0, 0, 1, -2, 0, 1, 0},
+    {2, 0, 0, 0, 1, 2, 0, -1, 0},
+    {3, 0, 0, 0, 0, 2, 0, 0, 0},
+    {1, 1, 2, 0, 2, 2, 0, -1, 0},
+    {0, 0, 2, 1, 2, 2, 0, -1, 0},
+    {1, 0, 0, 2, 1, -1, 0, 0, 0},
+    {1, 0, 2, 2, 1, -1, 0, 1, 0},
+    {1, 1, 0, -2, 1, -1, 0, 0, 0},
+    {0, 1, 0, 2, 0, -1, 0, 0, 0},
+    {0, 1, 2, -2, 0, -1, 0, 0, 0},
+    {0, 1, -2, 2, 0, -1, 0, 0, 0},
+    {1, 0, -2, 2, 0, -1, 0, 0, 0},
+    {1, 0, -2, -2, 0, -1, 0, 0, 0},
+    {1, 0, 2, -2, 0, -1, 0, 0, 0},
+    {1, 0, 0, -4, 0, -1, 0, 0, 0},
+    {2, 0, 0, -4, 0, -1, 0, 0, 0},
+    {0, 0, 2, 4, 2, -1, 0, 0, 0},
+    {0, 0, 2, -1, 2, -1, 0, 0, 0},
+    {-2, 0, 2, 4, 2, -1, 0, 1, 0},
+    {2, 0, 2, 2, 2, -1, 0, 0, 0},
+    {0, -1, 2, 0, 1, -1, 0, 0, 0},
+    {0, 0, -2, 0, 1, -1, 0, 0, 0},
+    {0, 0, 4, -2, 2, 1, 0, 0, 0},
+    {0, 1, 0, 0, 2, 1, 0, 0, 0},
+    {1, 1, 2, -2, 2, 1, 0, -1, 0},
+    {3, 0, 2, -2, 2, 1, 0, 0, 0},
+    {-2, 0, 2, 2, 2, 1, 0, -1, 0},
+    {-1, 0, 0, 0, 2, 1, 0, -1, 0},
+    {0, 0, -2, 2, 1, 1, 0, 0, 0},
+    {0, 1, 2, 0, 1, 1, 0, 0, 0},
+    {-1, 0, 4, 0, 2, 1, 0, 0, 0},
+    {2, 1, 0, -2, 0, 1, 0, 0, 0},
+    {2, 0, 0, 2, 0, 1, 0, 0, 0},
+    {2, 0, 2, -2, 1, 1, 0, -1, 0},
+    {2, 0, -2, 0, 1, 1, 0, 0, 0},
+    {1, -1, 0, -2, 0, 1, 0, 0, 0},
+    {-1, 0, 0, 1, 1, 1, 0, 0, 0},
+    {-1, -1, 0, 2, 1, 1, 0, 0, 0},
+    {0, 1, 0, 1, 0, 1, 0, 0, 0},
+};
+
+#define VY_ARCSEC (M_PI / (180.0 * 3600.0))
+
+// a = b * a for 3x3 matrices.
+static void mat3_premul(const double b[3][3], double a[3][3]) {
+    double r[3][3];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            r[i][j] = b[i][0] * a[0][j] + b[i][1] * a[1][j] + b[i][2] * a[2][j];
+    memcpy(a, r, sizeof(r));
+}
+
+// a = R_axis(angle) * a, with the frame-rotation matrices
+// R1 = [[1,0,0],[0,c,s],[0,-s,c]], R2 = [[c,0,-s],[0,1,0],[s,0,c]],
+// R3 = [[c,s,0],[-s,c,0],[0,0,1]].
+static void rotate_frame(int axis, double angle, double a[3][3]) {
+    const double c = cos(angle), s = sin(angle);
+    double r[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const int i = (axis + 1) % 3, j = (axis + 2) % 3;
+    r[i][i] = c; r[i][j] = s;
+    r[j][i] = -s; r[j][j] = c;
+    mat3_premul(r, a);
+}
+
+// Optional IERS Earth orientation data (polar motion xp, yp and UT1-UTC),
+// read from an IERS C04 file in the format GMAT uses (its EOP_FILE,
+// data/planetary_coeff/eopc04_08.62-now). The file is named by the
+// VYOMA_EOP_FILE environment variable or, when that is unset, by the path the
+// driver's --eop flag builds into the program. Without a file no Earth
+// orientation data is applied.
+static const char* vy_eop_builtin_path;
+static int vy_eop_state;      // 0 = not loaded, 1 = loaded, 2 = no file
+static int vy_eop_lock;
+static int64_t vy_eop_count;
+static double* vy_eop_rows;   // per row: MJD (0h UTC), xp ("), yp ("), UT1-UTC (s)
+
+void vy_eop_set_path(const char* path) {
+    vy_eop_builtin_path = path;
+}
+
+static void eop_load(void) {
+    const char* path = getenv("VYOMA_EOP_FILE");
+    if (!path || !*path) path = vy_eop_builtin_path;
+    if (!path || !*path) {
+        vy_eop_state = 2;
+        return;
+    }
+    FILE* f = fopen(path, "r");
+    if (!f) {
+        fprintf(stderr, "Runtime error: cannot open Earth orientation file %s\n", path);
+        exit(1);
+    }
+    char line[512];
+    int64_t capacity = 0;
+    while (fgets(line, sizeof(line), f)) {
+        int year, month, day;
+        double mjd, xp, yp, dut1;
+        if (sscanf(line, "%d %d %d %lf %lf %lf %lf", &year, &month, &day, &mjd, &xp, &yp,
+                   &dut1) != 7 || year < 1900 || month < 1 || month > 12)
+            continue;
+        if (vy_eop_count == capacity) {
+            capacity = capacity ? capacity * 2 : 32768;
+            double* grown = realloc(vy_eop_rows, (size_t)capacity * 4 * sizeof(double));
+            if (!grown) {
+                fprintf(stderr, "Runtime error: out of memory reading %s\n", path);
+                exit(1);
+            }
+            vy_eop_rows = grown;
+        }
+        double* row = vy_eop_rows + vy_eop_count * 4;
+        if (vy_eop_count > 0 && mjd <= row[-4]) continue;  // rows must be in date order
+        row[0] = mjd; row[1] = xp; row[2] = yp; row[3] = dut1;
+        vy_eop_count++;
+    }
+    fclose(f);
+    if (vy_eop_count == 0) {
+        fprintf(stderr, "Runtime error: %s holds no Earth orientation rows\n", path);
+        exit(1);
+    }
+    vy_eop_state = 1;
+}
+
+// Polar motion (radians) and UT1-UTC (seconds) at MJD (UTC), interpolated
+// linearly between daily rows; outside the file the nearest row is used.
+// Returns 0 when no Earth orientation file is in use.
+static int eop_at(double mjd, double* xp, double* yp, double* dut1) {
+    if (__atomic_load_n(&vy_eop_state, __ATOMIC_ACQUIRE) == 0) {
+        while (__atomic_test_and_set(&vy_eop_lock, __ATOMIC_ACQUIRE)) {}
+        if (vy_eop_state == 0) {
+            eop_load();
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+        }
+        __atomic_clear(&vy_eop_lock, __ATOMIC_RELEASE);
+    }
+    if (vy_eop_state != 1) return 0;
+    const double* r = vy_eop_rows;
+    int64_t n = vy_eop_count;
+    if (mjd <= r[0] || n == 1) {
+        *xp = r[1]; *yp = r[2]; *dut1 = r[3];
+    } else if (mjd >= r[(n - 1) * 4]) {
+        r += (n - 1) * 4;
+        *xp = r[1]; *yp = r[2]; *dut1 = r[3];
+    } else {
+        int64_t lo = 0, hi = n - 1;
+        while (hi - lo > 1) {
+            int64_t mid = lo + (hi - lo) / 2;
+            if (r[mid * 4] <= mjd) lo = mid; else hi = mid;
+        }
+        const double* a = r + lo * 4;
+        const double* b = r + hi * 4;
+        const double w = (mjd - a[0]) / (b[0] - a[0]);
+        double next = b[3];
+        // A leap second between the rows steps UT1-UTC by 1 s; interpolate
+        // the continuous part and keep the step at the day boundary.
+        if (next - a[3] > 0.5) next -= 1.0;
+        else if (next - a[3] < -0.5) next += 1.0;
+        *xp = a[1] + w * (b[1] - a[1]);
+        *yp = a[2] + w * (b[2] - a[2]);
+        *dut1 = a[3] + w * (next - a[3]);
+    }
+    *xp *= VY_ARCSEC;
+    *yp *= VY_ARCSEC;
+    return 1;
+}
+
+// Row-major rotation from the J2000 mean equator and equinox (ECI) to
+// Earth-fixed (ECEF): M = W R3(GAST) N P, the FK5 reduction GMAT's EarthFixed
+// uses. W (polar motion) and UT1-UTC are applied only when an Earth
+// orientation file is in use (see eop_at); without one W is the identity.
+//   P = R3(-z) R2(theta) R3(-zeta): IAU-1976 precession (Lieske et al. 1977).
+//   N = R1(-(eps + deps)) R3(-dpsi) R1(eps): IAU-1980 nutation, mean
+//       obliquity eps of Lieske et al. 1977.
+//   GAST = GMST (IAU-1982, Aoki et al. 1982) + dpsi cos(eps)
+//          + 0.00264" sin(Omega) + 0.000063" sin(2 Omega) (IAU 1994).
+// t is seconds since J2000 (UTC) and is used as TT: TT-UTC (about 69 s) is not
+// applied. Without an Earth orientation file t is also used as UT1; with one,
+// UT1 = t + (UT1-UTC) sets the Earth rotation angle.
+void vy_frame_matrix(double t, double* out) {
+    double xp = 0.0, yp = 0.0, dut1 = 0.0;
+    const int use_eop = eop_at(51544.5 + t / 86400.0, &xp, &yp, &dut1);
+    const double days = t / 86400.0;
+    const double T = days / 36525.0;
+    const double ut1_days = use_eop ? (t + dut1) / 86400.0 : days;
+
+    // Delaunay arguments (radians), IAU-1980 expressions.
+    const double turn = 1296000.0;
+    const double l = (fmod(485866.733 + (715922.633 + (31.310 + 0.064 * T) * T) * T, turn) +
+                      fmod(1325.0 * T, 1.0) * turn) * VY_ARCSEC;
+    const double lp = (fmod(1287099.804 + (1292581.224 + (-0.577 - 0.012 * T) * T) * T, turn) +
+                       fmod(99.0 * T, 1.0) * turn) * VY_ARCSEC;
+    const double F = (fmod(335778.877 + (295263.137 + (-13.257 + 0.011 * T) * T) * T, turn) +
+                      fmod(1342.0 * T, 1.0) * turn) * VY_ARCSEC;
+    const double D = (fmod(1072261.307 + (1105601.328 + (-6.891 + 0.019 * T) * T) * T, turn) +
+                      fmod(1236.0 * T, 1.0) * turn) * VY_ARCSEC;
+    const double Om = (fmod(450160.280 + (-482890.539 + (7.455 + 0.008 * T) * T) * T, turn) +
+                       fmod(-5.0 * T, 1.0) * turn) * VY_ARCSEC;
+
+    double dpsi = 0.0, deps = 0.0;
+    for (int k = 105; k >= 0; k--) {  // smallest terms first
+        const double* n = VY_NUT80[k];
+        const double arg = n[0] * l + n[1] * lp + n[2] * F + n[3] * D + n[4] * Om;
+        dpsi += (n[5] + n[6] * T) * sin(arg);
+        deps += (n[7] + n[8] * T) * cos(arg);
+    }
+    dpsi *= 1e-4 * VY_ARCSEC;
+    deps *= 1e-4 * VY_ARCSEC;
+
+    const double eps = (84381.448 + (-46.8150 + (-0.00059 + 0.001813 * T) * T) * T) * VY_ARCSEC;
+    const double zeta = (2306.2181 + (0.30188 + 0.017998 * T) * T) * T * VY_ARCSEC;
+    const double z = (2306.2181 + (1.09468 + 0.018203 * T) * T) * T * VY_ARCSEC;
+    const double theta = (2004.3109 + (-0.42665 - 0.041833 * T) * T) * T * VY_ARCSEC;
+
+    double gmst = fmod(280.46061837 + 360.98564736629 * ut1_days +
+                       (0.000387933 - T / 38710000.0) * T * T, 360.0);
+    if (gmst < 0.0) gmst += 360.0;
+    const double gast = gmst * (M_PI / 180.0) + dpsi * cos(eps) +
+                        (0.00264 * sin(Om) + 0.000063 * sin(2.0 * Om)) * VY_ARCSEC;
+
+    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    rotate_frame(2, -zeta, m);
+    rotate_frame(1, theta, m);
+    rotate_frame(2, -z, m);
+    rotate_frame(0, eps, m);
+    rotate_frame(2, -dpsi, m);
+    rotate_frame(0, -(eps + deps), m);
+    rotate_frame(2, gast, m);
+    if (use_eop) {
+        // W = R1(-yp) R2(-xp): pseudo Earth-fixed to ITRF (IERS 2010, s' omitted).
+        rotate_frame(1, -xp, m);
+        rotate_frame(0, -yp, m);
+    }
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            out[3 * i + j] = m[i][j];
+}
+
 void vy_bounds_check_fail(int64_t index, int64_t size, int32_t line, int32_t col) {
     fprintf(stderr, "Runtime error: array index out of bounds: index %ld, size %ld at line %d, col %d\n",
             (long)index, (long)size, line, col);
@@ -99,6 +407,178 @@ void vy_zero_vector_fail(int32_t line, int32_t col) {
 
 void vy_step_fail(int32_t line, int32_t col) {
     fprintf(stderr, "Runtime error: TimeGrid step must be positive at line %d, col %d\n", line, col);
+    exit(1);
+}
+
+void vy_eccentricity_fail(int32_t line, int32_t col) {
+    fprintf(stderr, "Runtime error: Keplerian eccentricity e must satisfy 0 <= e < 1 at line %d, col %d\n",
+            line, col);
+    exit(1);
+}
+
+void vy_int_overflow_fail(int32_t line, int32_t col) {
+    fprintf(stderr, "Runtime error: Int overflow at line %d, col %d\n", line, col);
+    exit(1);
+}
+
+// Latitude and min_elevation must lie in [-90deg, 90deg] and longitude in
+// [-360deg, 360deg], the bounds the checker applies to constants. field uses
+// the ground row layout: 0 latitude, 1 longitude, 3 min_elevation.
+void vy_ground_angle_check(int64_t field, double radians, int32_t line, int32_t col) {
+    const double degrees = radians * (180.0 / M_PI);
+    const double limit = field == 1 ? 360.0 : 90.0;
+    if (fabs(degrees) <= limit + 1e-9) return;
+    const char* name = field == 0 ? "latitude" : field == 1 ? "longitude" : "min_elevation";
+    fprintf(stderr, "Runtime error: %s %g deg must be within -%gdeg and %gdeg at line %d, col %d\n",
+            name, degrees, limit, limit, line, col);
+    exit(1);
+}
+
+static void ground_file_angle_check(const char* path, int64_t station, double lat_deg,
+                                    double lon_deg, double min_el_deg) {
+    const char* name = NULL;
+    double value = 0.0, limit = 90.0;
+    if (!(fabs(lat_deg) <= 90.0)) { name = "latitude"; value = lat_deg; }
+    else if (!(fabs(lon_deg) <= 360.0)) { name = "longitude"; value = lon_deg; limit = 360.0; }
+    else if (!(fabs(min_el_deg) <= 90.0)) { name = "min_elevation"; value = min_el_deg; }
+    if (!name) return;
+    fprintf(stderr, "Runtime error: %s: station %lld has %s %g deg, outside -%gdeg to %gdeg\n",
+            path, (long long)(station + 1), name, value, limit, limit);
+    exit(1);
+}
+
+// Asset labels. A row stores a label id: 0 for none, otherwise 1 + an index
+// into this table of (pointer, length) pairs. Constructor labels point at the
+// program's string constants; labels read from files are copied.
+typedef struct {
+    const char* p;
+    int64_t len;
+} vy_label;
+static vy_label* vy_labels;
+static int64_t vy_label_count, vy_label_capacity;
+static const char** vy_label_constants;  // constant pointer per constructor label
+static double* vy_label_constant_ids;
+static int64_t vy_label_constant_count, vy_label_constant_capacity;
+static int vy_label_lock;
+
+static void label_lock(void) {
+    while (__atomic_test_and_set(&vy_label_lock, __ATOMIC_ACQUIRE)) {}
+}
+
+static void label_unlock(void) {
+    __atomic_clear(&vy_label_lock, __ATOMIC_RELEASE);
+}
+
+static void* label_grow(void* data, int64_t* capacity, size_t element) {
+    int64_t next = *capacity ? *capacity * 2 : 64;
+    void* grown = realloc(data, (size_t)next * element);
+    if (!grown) runtime_fail("out of memory storing asset labels");
+    *capacity = next;
+    return grown;
+}
+
+// Caller holds the lock.
+static double label_add(const char* p, int64_t len) {
+    if (vy_label_count == vy_label_capacity)
+        vy_labels = label_grow(vy_labels, &vy_label_capacity, sizeof(vy_label));
+    vy_labels[vy_label_count].p = p;
+    vy_labels[vy_label_count].len = len;
+    return (double)++vy_label_count;
+}
+
+double vy_label_intern(const char* p, int64_t len) {
+    label_lock();
+    for (int64_t i = 0; i < vy_label_constant_count; i++) {
+        if (vy_label_constants[i] == p) {
+            double id = vy_label_constant_ids[i];
+            label_unlock();
+            return id;
+        }
+    }
+    double id = label_add(p, len);
+    if (vy_label_constant_count == vy_label_constant_capacity) {
+        int64_t capacity = vy_label_constant_capacity;
+        vy_label_constants = label_grow((void*)vy_label_constants, &capacity, sizeof(char*));
+        vy_label_constant_ids = label_grow(vy_label_constant_ids, &vy_label_constant_capacity,
+                                           sizeof(double));
+    }
+    vy_label_constants[vy_label_constant_count] = p;
+    vy_label_constant_ids[vy_label_constant_count++] = id;
+    label_unlock();
+    return id;
+}
+
+// Copies a label read from a file and returns its id.
+static double label_copy(const char* text, size_t len) {
+    char* copy = malloc(len + 1);
+    if (!copy) runtime_fail("out of memory storing asset labels");
+    memcpy(copy, text, len);
+    copy[len] = '\0';
+    label_lock();
+    double id = label_add(copy, (int64_t)len);
+    label_unlock();
+    return id;
+}
+
+// Label id for a generated name such as "station-3" (kind 0 "sat", 1
+// "station"); each name is stored once and reused.
+static double* vy_numbered_ids[2];
+static int64_t vy_numbered_capacity[2];
+
+static double label_numbered(int kind, int64_t number) {
+    label_lock();
+    double id = number < vy_numbered_capacity[kind] ? vy_numbered_ids[kind][number] : 0.0;
+    label_unlock();
+    if (id != 0.0) return id;
+    char name[64];
+    int len = snprintf(name, sizeof(name), "%s-%lld", kind == 0 ? "sat" : "station",
+                       (long long)number);
+    id = label_copy(name, (size_t)len);
+    label_lock();
+    while (number >= vy_numbered_capacity[kind]) {
+        int64_t old = vy_numbered_capacity[kind];
+        vy_numbered_ids[kind] = label_grow(vy_numbered_ids[kind], &vy_numbered_capacity[kind],
+                                           sizeof(double));
+        for (int64_t i = old; i < vy_numbered_capacity[kind]; i++) vy_numbered_ids[kind][i] = 0.0;
+    }
+    if (vy_numbered_ids[kind][number] == 0.0) vy_numbered_ids[kind][number] = id;
+    id = vy_numbered_ids[kind][number];
+    label_unlock();
+    return id;
+}
+
+// Copies text without surrounding blanks; an empty result gives 0.
+static double label_trimmed(const char* text) {
+    while (*text == ' ' || *text == '\t') text++;
+    size_t len = strlen(text);
+    while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\t' ||
+                       text[len - 1] == '\r' || text[len - 1] == '\n'))
+        len--;
+    return len ? label_copy(text, len) : 0.0;
+}
+
+// The text a label id names; an unknown id gives "". The text itself never
+// moves, only the table does, so the entry is copied under the lock.
+static vy_label label_find(double id) {
+    vy_label label = {"", 0};
+    if (!(id >= 1.0) || id != floor(id)) return label;
+    label_lock();
+    if ((int64_t)id <= vy_label_count) label = vy_labels[(int64_t)id - 1];
+    label_unlock();
+    return label;
+}
+
+const char* vy_label_ptr(double id) {
+    return label_find(id).p;
+}
+
+int64_t vy_label_len(double id) {
+    return label_find(id).len;
+}
+
+void vy_timegrid_order_fail(int32_t line, int32_t col) {
+    fprintf(stderr, "Runtime error: TimeGrid start must be earlier than end at line %d, col %d\n",
+            line, col);
     exit(1);
 }
 
@@ -379,8 +859,8 @@ static int64_t walker_delta(int64_t num_sats, int64_t num_planes, int64_t f_phas
                 row[13] = 0.0;
                 // 14: sensor FOV param
                 row[14] = 0.0;
-                // 15: label_id
-                row[15] = (double)idx;
+                // 15: label id, "sat-<index>"
+                row[15] = label_numbered(0, idx);
             }
             count++;
         }
@@ -453,12 +933,16 @@ static int64_t load_tle(const char* path, double* out_buffer, int64_t capacity) 
     const double mu = VY_MU_EARTH;
 
     int have_line1 = 0;  // line1 already holds a line read as a possible line 2
+    char name[256] = {0};  // title line before the record, if any: the label
     while (have_line1 || fgets(line1, sizeof(line1), f)) {
         have_line1 = 0;
         strip_line_end(line1);
 
         // If line is header (doesn't start with '1 '), advance
         if (line1[0] != '1' || line1[1] != ' ') {
+            // 3LE title lines may start with "0 ".
+            const char* title = (line1[0] == '0' && line1[1] == ' ') ? line1 + 2 : line1;
+            snprintf(name, sizeof(name), "%s", line1[0] == '2' && line1[1] == ' ' ? "" : title);
             continue;
         }
 
@@ -545,11 +1029,19 @@ static int64_t load_tle(const char* path, double* out_buffer, int64_t capacity) 
                     row[12] = 10000000.0;
                     row[13] = 0.0;
                     row[14] = 0.0;
-                    row[15] = (double)sat_count;
+                    double label = label_trimmed(name);
+                    if (label == 0.0) {
+                        // No title line: the catalog number (line 1 columns 3-7).
+                        char catalog[8];
+                        snprintf(catalog, sizeof(catalog), "%.5s", line1 + 2);
+                        label = label_trimmed(catalog);
+                    }
+                    row[15] = label;
                 }
                 sat_count++;
             }
         }
+        name[0] = '\0';
     }
 
     fclose(f);
@@ -568,6 +1060,142 @@ int64_t vy_load_tle_bounded(const char* path, double* out_buffer, int64_t capaci
     return load_tle(path, out_buffer, capacity);
 }
 
+// JSON ground-station files: an array of objects, or an object whose first
+// array member holds them, e.g.
+//   [{"label": "Chennai", "latitude": 13.0, "longitude": 80.2,
+//     "altitude": 6.0, "min_elevation": 10.0}]
+// latitude, longitude and min_elevation are in degrees, altitude in metres;
+// altitude defaults to 0 and min_elevation to 10. Other members are ignored.
+typedef struct {
+    const char* p;
+    const char* end;
+    const char* path;
+} vy_json;
+
+static void json_fail(const vy_json* j, const char* what) {
+    fprintf(stderr, "Runtime error: %s: invalid ground-station JSON (%s)\n", j->path, what);
+    exit(1);
+}
+
+static void json_ws(vy_json* j) {
+    while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r'))
+        j->p++;
+}
+
+static int json_peek(vy_json* j) {
+    json_ws(j);
+    return j->p < j->end ? (unsigned char)*j->p : -1;
+}
+
+static void json_expect(vy_json* j, char c) {
+    if (json_peek(j) != c) {
+        char what[24];
+        snprintf(what, sizeof(what), "expected '%c'", c);
+        json_fail(j, what);
+    }
+    j->p++;
+}
+
+// Reads a string; copies at most size-1 bytes of it into out (escapes kept raw).
+static void json_string(vy_json* j, char* out, size_t size) {
+    json_expect(j, '"');
+    size_t n = 0;
+    while (j->p < j->end && *j->p != '"') {
+        if (*j->p == '\\' && j->p + 1 < j->end) j->p++;
+        if (out && n + 1 < size) out[n++] = *j->p;
+        j->p++;
+    }
+    if (j->p >= j->end) json_fail(j, "unterminated string");
+    j->p++;
+    if (out) out[n] = '\0';
+}
+
+static double json_number(vy_json* j) {
+    json_ws(j);
+    char* stop = NULL;
+    double v = strtod(j->p, &stop);
+    if (stop == j->p || stop > j->end) json_fail(j, "expected a number");
+    j->p = stop;
+    return v;
+}
+
+static void json_skip_value(vy_json* j) {
+    int c = json_peek(j);
+    if (c == '"') {
+        json_string(j, NULL, 0);
+    } else if (c == '[' || c == '{') {
+        char close = c == '[' ? ']' : '}';
+        j->p++;
+        if (json_peek(j) == close) { j->p++; return; }
+        for (;;) {
+            if (close == '}') { json_string(j, NULL, 0); json_expect(j, ':'); }
+            json_skip_value(j);
+            if (json_peek(j) == ',') { j->p++; continue; }
+            json_expect(j, close);
+            return;
+        }
+    } else if (c == 't' || c == 'f' || c == 'n') {
+        while (j->p < j->end && *j->p >= 'a' && *j->p <= 'z') j->p++;
+    } else {
+        json_number(j);
+    }
+}
+
+static int64_t load_ground_stations_json(vy_json* j, double* out_buffer, int64_t capacity) {
+    if (json_peek(j) == '{') {
+        // Wrapper object: use its first array member.
+        j->p++;
+        for (;;) {
+            json_string(j, NULL, 0);
+            json_expect(j, ':');
+            if (json_peek(j) == '[') break;
+            json_skip_value(j);
+            if (json_peek(j) != ',') json_fail(j, "no array of stations");
+            j->p++;
+        }
+    }
+    json_expect(j, '[');
+    int64_t count = 0;
+    if (json_peek(j) == ']') return 0;
+    for (;;) {
+        double lat = NAN, lon = NAN, alt = 0.0, min_el = 10.0;
+        char label[256] = {0};
+        json_expect(j, '{');
+        if (json_peek(j) != '}') {
+            for (;;) {
+                char key[32];
+                json_string(j, key, sizeof(key));
+                json_expect(j, ':');
+                if (strcmp(key, "label") == 0 && json_peek(j) == '"')
+                    json_string(j, label, sizeof(label));
+                else if (strcmp(key, "latitude") == 0) lat = json_number(j);
+                else if (strcmp(key, "longitude") == 0) lon = json_number(j);
+                else if (strcmp(key, "altitude") == 0) alt = json_number(j);
+                else if (strcmp(key, "min_elevation") == 0) min_el = json_number(j);
+                else json_skip_value(j);
+                if (json_peek(j) == ',') { j->p++; continue; }
+                break;
+            }
+        }
+        json_expect(j, '}');
+        if (isnan(lat) || isnan(lon)) json_fail(j, "a station has no latitude or longitude");
+        ground_file_angle_check(j->path, count, lat, lon, min_el);
+        if (out_buffer && count < capacity) {
+            double* row = out_buffer + count * 5;
+            row[0] = lat * (M_PI / 180.0);
+            row[1] = lon * (M_PI / 180.0);
+            row[2] = alt;
+            row[3] = min_el * (M_PI / 180.0);
+            double id = label_trimmed(label);
+            row[4] = id != 0.0 ? id : label_numbered(1, count);
+        }
+        count++;
+        if (json_peek(j) == ',') { j->p++; continue; }
+        json_expect(j, ']');
+        return count;
+    }
+}
+
 static int64_t load_ground_stations(const char* path, double* out_buffer,
                                     int64_t capacity) {
     if (!path) return 0;
@@ -576,6 +1204,37 @@ static int64_t load_ground_stations(const char* path, double* out_buffer,
         fprintf(stderr, "Runtime error: cannot open %s\n", path);
         exit(1);
     }
+
+    int first = fgetc(f);
+    while (first == ' ' || first == '\t' || first == '\n' || first == '\r') first = fgetc(f);
+    if (first == '[' || first == '{') {
+        // JSON: read the whole file.
+        size_t size = 0, cap = 4096;
+        char* text = malloc(cap);
+        if (!text) runtime_fail("out of memory reading a ground-station file");
+        text[size++] = (char)first;
+        int c;
+        while ((c = fgetc(f)) != EOF) {
+            if (size + 1 >= cap) {
+                cap *= 2;
+                char* grown = realloc(text, cap);
+                if (!grown) runtime_fail("out of memory reading a ground-station file");
+                text = grown;
+            }
+            text[size++] = (char)c;
+        }
+        text[size] = '\0';
+        fclose(f);
+        vy_json j = {text, text + size, path};
+        int64_t count = load_ground_stations_json(&j, out_buffer, capacity);
+        free(text);
+        if (out_buffer && count > capacity) {
+            fprintf(stderr, "Runtime error: ground-station file changed while it was being loaded\n");
+            abort();
+        }
+        return count;
+    }
+    rewind(f);
 
     char line[256];
     int64_t stn_count = 0;
@@ -588,20 +1247,33 @@ static int64_t load_ground_stations(const char* path, double* out_buffer,
 
         // Format: lat, lon, alt, min_el, [label]
         double lat_deg = 0.0, lon_deg = 0.0, alt_m = 0.0, min_el_deg = 10.0;
-        int parsed = sscanf(line, "%lf,%lf,%lf,%lf", &lat_deg, &lon_deg, &alt_m, &min_el_deg);
+        int used = -1;  // characters before the optional label
+        int parsed = sscanf(line, "%lf,%lf,%lf,%lf%n", &lat_deg, &lon_deg, &alt_m, &min_el_deg,
+                            &used);
         if (parsed < 2) {
             // Try whitespace separated
-            parsed = sscanf(line, "%lf %lf %lf %lf", &lat_deg, &lon_deg, &alt_m, &min_el_deg);
+            used = -1;
+            parsed = sscanf(line, "%lf %lf %lf %lf%n", &lat_deg, &lon_deg, &alt_m, &min_el_deg,
+                            &used);
         }
 
         if (parsed >= 2) {
+            if (parsed < 4) min_el_deg = 10.0;
+            ground_file_angle_check(path, stn_count, lat_deg, lon_deg, min_el_deg);
             if (out_buffer && stn_count < capacity) {
                 double* row = out_buffer + stn_count * 5;
                 row[0] = lat_deg * (M_PI / 180.0);
                 row[1] = lon_deg * (M_PI / 180.0);
                 row[2] = (parsed >= 3) ? alt_m : 0.0;
-                row[3] = (parsed >= 4) ? min_el_deg * (M_PI / 180.0) : (10.0 * M_PI / 180.0);
-                row[4] = (double)stn_count;
+                row[3] = min_el_deg * (M_PI / 180.0);
+                double id = 0.0;
+                if (parsed == 4 && used >= 0) {
+                    const char* rest = line + used;
+                    while (*rest == ' ' || *rest == '\t') rest++;
+                    if (*rest == ',') rest++;
+                    id = label_trimmed(rest);
+                }
+                row[4] = id != 0.0 ? id : label_numbered(1, stn_count);
             }
             stn_count++;
         }

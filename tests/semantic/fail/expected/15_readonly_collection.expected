@@ -1,2 +1,3 @@
 2:1: error: cannot assign to read-only collection attribute 'size'
-1 semantic error(s)
+3:1: error: cannot assign to read-only collection attribute 'label'
+2 semantic error(s)

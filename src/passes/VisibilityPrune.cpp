@@ -3,7 +3,8 @@
 // `<=` form) and has_line_of_sight calls inside sweeps. For every satellite and
 // station pair it proves, from constant Keplerian elements and station fields,
 // that the satellite can never rise above the mask (a cone test on the orbit's
-// latitude band and minimum range), then replaces the predicate with false and
+// latitude band, widened by the precession/nutation pole tilt over the
+// sweep's epochs, and minimum range), then replaces the predicate with false and
 // removes the dead guard. Safe because the bounds hold for every epoch and the
 // pass gives up on any mutation, opaque call or escaping store.
 
@@ -17,17 +18,49 @@
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
+#include <cstdio>
+
 namespace vyoma::opt {
 namespace {
 using namespace mlir;
 using namespace vyoma::dialect;
 using namespace visibility;
 
+// Largest |T| (Julian centuries from J2000) an epoch value can take: a float
+// constant, Epoch("...") of a string literal, or the time argument of `sweep`
+// over a grid with such ends. Returns -1 when unknown.
+double epochCenturies(Value epoch, Operation* sweep) {
+    double seconds;
+    if (constant(epoch, seconds)) return std::abs(seconds) / (36525.0 * 86400.0);
+    if (auto construct = epoch.getDefiningOp<ConstructOp>()) {
+        if (construct->getNumOperands() != 1) return -1.0;
+        auto text = construct->getOperand(0).getDefiningOp<ConstStringOp>();
+        int year = 0;
+        if (!text || std::sscanf(text.getValue().str().c_str(), "%d-", &year) != 1) return -1.0;
+        // One year of slack covers the month, day and time of day.
+        return (std::abs(year - 2000) + 1.0) / 100.0;
+    }
+    auto argument = mlir::dyn_cast<BlockArgument>(epoch);
+    if (!sweep || !argument || !sweep->hasAttr("has_time") ||
+        argument.getOwner() != &sweep->getRegion(0).front() ||
+        argument.getArgNumber() + 1 != argument.getOwner()->getNumArguments())
+        return -1.0;
+    auto grid = sweep->getOperands().back().getDefiningOp<TimeGridOp>();
+    if (!grid) return -1.0;
+    double start = epochCenturies(grid.getStart(), nullptr);
+    double end = epochCenturies(grid.getEnd(), nullptr);
+    return start < 0.0 || end < 0.0 ? -1.0 : std::max(start, end);
+}
+
 // Recognize both frontend propagation and its O3 preparation/evaluation split.
-// Only the known ECI->ECEF rotation preserves the orbital latitude bound.
-Value satelliteOf(Value position) {
+// Only the known ECI->ECEF rotation preserves the orbital latitude bound (up
+// to the pole tilt, see pairInvisible); `centuries` gets the epoch bound.
+Value satelliteOf(Value position, Operation* sweep, double& centuries) {
     auto rotate = position.getDefiningOp<RotateOp>();
-    if (!rotate || !rotate.getMatrix().getDefiningOp<FrameMatrixOp>()) return {};
+    auto matrix = rotate ? rotate.getMatrix().getDefiningOp<FrameMatrixOp>() : FrameMatrixOp();
+    if (!matrix) return {};
+    centuries = epochCenturies(matrix.getEpoch(), sweep);
+    if (centuries < 0.0) return {};
     Value inertial = rotate.getVector();
     if (auto position = inertial.getDefiningOp<SatPositionOp>())
         return position.getSatellite();
@@ -39,7 +72,7 @@ Value satelliteOf(Value position) {
 
 // True only when this satellite can never reach elevation asin(sinMask) above
 // this station. Any non-constant or out-of-range field returns false.
-bool pairInvisible(Value satellite, Value station, double sinMask) {
+bool pairInvisible(Value satellite, Value station, double sinMask, double centuries) {
     Value orbit = field(satellite, "orbit");
     auto call = orbit ? orbit.getDefiningOp<CallOp>() : CallOp();
     if (!call || call.getCallee() != "Keplerian") return false;
@@ -60,9 +93,16 @@ bool pairInvisible(Value satellite, Value station, double sinMask) {
     if (!std::isfinite(apogee) || !std::isfinite(minRange) || minRange <= 0.0) return false;
 
     // beta is the maximum geocentric orbital latitude, including retrograde
-    // orbits. Earth rotation about z does not change it. Station latitude is
-    // GEODETIC: it is the latitude of its local up vector, not its radius.
-    const double beta = std::asin(std::abs(std::sin(inclination)));
+    // orbits. Earth rotation about z does not change it, but precession and
+    // nutation tilt the Earth-fixed pole away from the J2000 pole: by at most
+    // theta_A (IAU-76) plus 60 arcsec for nutation (the IAU-80 series sums to
+    // under 20 arcsec). Station latitude is GEODETIC: it is the latitude of
+    // its local up vector, not its radius.
+    const double T = centuries;
+    const double tiltArcsec = (2004.3109 + (0.42665 + 0.041833 * T) * T) * T + 60.0;
+    const double tilt = tiltArcsec * lowering::PI / (180.0 * 3600.0);
+    const double beta = std::min(lowering::PI / 2.0,
+                                 std::asin(std::abs(std::sin(inclination))) + tilt);
     const double separation = std::max(0.0, std::abs(latitude) - beta);
     const double sinLat = std::sin(latitude);
     const double upDotStation = lowering::WGS84_A *
@@ -82,13 +122,15 @@ bool pairInvisible(Value satellite, Value station, double sinMask) {
 // Applies pairInvisible to every satellite and station the sweep can bind.
 bool alwaysInvisible(Value position, Value station, Operation* sweep, double sinMask) {
     if (!std::isfinite(sinMask) || sinMask < 0.0 || sinMask > 1.0) return false;
-    Value satellite = satelliteOf(position);
+    double centuries = -1.0;
+    Value satellite = satelliteOf(position, sweep, centuries);
     SmallVector<Value> satellites, stations;
-    if (!objects(satellite, sweep, satellites) || !objects(station, sweep, stations)) return false;
+    if (!satellite || !objects(satellite, sweep, satellites) || !objects(station, sweep, stations))
+        return false;
     // A mixed collection must retain its guard if even one pair might be visible.
     for (Value sat : satellites)
         for (Value stn : stations)
-            if (!pairInvisible(sat, stn, sinMask)) return false;
+            if (!pairInvisible(sat, stn, sinMask, centuries)) return false;
     return !satellites.empty() && !stations.empty();
 }
 

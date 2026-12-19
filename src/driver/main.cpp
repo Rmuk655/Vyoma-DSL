@@ -88,8 +88,12 @@ enum class DriverMode
 };
 
 // Constant propagation + AST optimizer, repeated until the tree stops changing.
-static void optimize_ast(ProgramNode *vyoma_ast_root)
+// Returns false (after printing the errors) when a constant Int expression
+// overflows.
+static bool optimize_ast(ProgramNode *vyoma_ast_root)
 {
+    auto &foldErrors = vyoma::semantic::ASTOptimizer::fold_errors();
+    foldErrors.clear();
     vyoma::semantic::ConstantPropagation propagation;
     vyoma::semantic::ASTOptimizer optimizer;
 
@@ -115,13 +119,32 @@ static void optimize_ast(ProgramNode *vyoma_ast_root)
         if (snapshot(vyoma_ast_root) == before)
             break;
     }
+
+    if (foldErrors.empty())
+        return true;
+    // Each fixed-point round folds the same expression again.
+    std::sort(foldErrors.begin(), foldErrors.end(), [](const auto &a, const auto &b) {
+        return a.line != b.line ? a.line < b.line : a.col < b.col;
+    });
+    int count = 0;
+    for (std::size_t i = 0; i < foldErrors.size(); ++i)
+    {
+        if (i > 0 && foldErrors[i].line == foldErrors[i - 1].line &&
+            foldErrors[i].col == foldErrors[i - 1].col)
+            continue;
+        std::fprintf(stderr, "%d:%d: error: %s\n", foldErrors[i].line, foldErrors[i].col,
+                     foldErrors[i].message.c_str());
+        ++count;
+    }
+    std::fprintf(stderr, "%d semantic error(s)\n", count);
+    return false;
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] [-O0 | -O1 | -O2] [--no-domain-opts] [--parallel] [--dump-passes] <file.vy>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] [-O0 | -O1 | -O2] [--no-domain-opts] [--parallel] [--dump-passes] [--eop file] <file.vy>\n", argv[0]);
         return 2;
     }
 
@@ -134,6 +157,7 @@ int main(int argc, char **argv)
     bool domainOpts = true;
     bool parallel = false;
     bool dumpPasses = false;
+    const char *eopPath = nullptr;
 
     // One output mode per run: two different mode flags are an error, not
     // "last flag wins".
@@ -244,6 +268,19 @@ int main(int argc, char **argv)
         {
             dumpPasses = true;
         }
+        else if (arg == "--eop")
+        {
+#ifndef VYOMA_BUILD_BACKEND
+            std::fprintf(stderr, "error: --eop requires a backend build\n");
+            return 2;
+#endif
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                std::fprintf(stderr, "error: --eop requires an Earth orientation file\n");
+                return 2;
+            }
+            eopPath = argv[++i];
+        }
 
         else if (arg == "--no-ast-opt")
         {
@@ -257,7 +294,7 @@ int main(int argc, char **argv)
         else if (arg[0] == '-')
         {
             std::fprintf(stderr, "error: unknown flag '%s'\n", argv[i]);
-            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] [-O0 | -O1 | -O2] [--no-domain-opts] [--parallel] [--dump-passes] <file.vy>\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--dump-tokens | --parse | --dump-ast | --dump-typed-ast | --dump-optimized-ast | --dump-constant-propagated-ast | --dump-combined-optimized-ast | --emit-mlir | --emit-opt-mlir | --emit-llvm | --check] [-o output] [--no-ast-opt] [-O0 | -O1 | -O2] [--no-domain-opts] [--parallel] [--dump-passes] [--eop file] <file.vy>\n", argv[0]);
             return 2;
         }
         else
@@ -276,6 +313,20 @@ int main(int argc, char **argv)
     else if (outputPath && mode != DriverMode::EmitLLVM)
     {
         std::fprintf(stderr, "error: -o is supported with --emit-llvm or native compilation\n");
+        return 2;
+    }
+
+    if (eopPath && mode != DriverMode::CompileNative)
+    {
+        std::fprintf(stderr, "error: --eop is supported only with native compilation (-o)\n");
+        return 2;
+    }
+
+    // The pass pipeline is built only by the optimizing modes.
+    if (dumpPasses && mode != DriverMode::EmitOptMLIR && mode != DriverMode::EmitLLVM &&
+        mode != DriverMode::CompileNative)
+    {
+        std::fprintf(stderr, "error: --dump-passes needs --emit-opt-mlir, --emit-llvm or -o\n");
         return 2;
     }
 
@@ -397,7 +448,12 @@ int main(int argc, char **argv)
 
     if (mode == DriverMode::DumpCombinedOptimizedAST)
     {
-        optimize_ast(vyoma_ast_root);
+        if (!optimize_ast(vyoma_ast_root))
+        {
+            delete vyoma_ast_root;
+            vyoma_ast_root = nullptr;
+            return 1;
+        }
 
         ASTPrinter printer(false);
         vyoma_ast_root->accept(&printer);
@@ -422,8 +478,12 @@ int main(int argc, char **argv)
 
     if (mode == DriverMode::DumpTypedAST)
     {
-        if (!no_ast_opt)
-            optimize_ast(vyoma_ast_root);
+        if (!no_ast_opt && !optimize_ast(vyoma_ast_root))
+        {
+            delete vyoma_ast_root;
+            vyoma_ast_root = nullptr;
+            return 1;
+        }
         ASTPrinter printer(true);
         vyoma_ast_root->accept(&printer);
         delete vyoma_ast_root;
@@ -435,8 +495,12 @@ int main(int argc, char **argv)
     if (mode == DriverMode::EmitMLIR || mode == DriverMode::EmitOptMLIR ||
         mode == DriverMode::EmitLLVM || mode == DriverMode::CompileNative)
     {
-        if (!no_ast_opt)
-            optimize_ast(vyoma_ast_root);
+        if (!no_ast_opt && !optimize_ast(vyoma_ast_root))
+        {
+            delete vyoma_ast_root;
+            vyoma_ast_root = nullptr;
+            return 1;
+        }
 
         mlir::MLIRContext context;
         auto module = vyoma::mlirgen::generate(context, vyoma_ast_root, filepath);
@@ -470,7 +534,7 @@ int main(int argc, char **argv)
             std::string error;
             bool compileNative = mode == DriverMode::CompileNative;
             if (!vyoma::driver::emitLLVM(*module, argv[0], outputPath ? outputPath : "",
-                                         compileNative, error))
+                                         compileNative, eopPath ? eopPath : "", error))
             {
                 std::fprintf(stderr, "error: %s\n", error.c_str());
                 delete vyoma_ast_root;
@@ -489,6 +553,14 @@ int main(int argc, char **argv)
         return 0;
     }
 #endif
+
+    // Check mode: constant Int overflow is a compile-time error here too.
+    if (mode == DriverMode::Check && !no_ast_opt && !optimize_ast(vyoma_ast_root))
+    {
+        delete vyoma_ast_root;
+        vyoma_ast_root = nullptr;
+        return 1;
+    }
 
     delete vyoma_ast_root;
     vyoma_ast_root = nullptr;

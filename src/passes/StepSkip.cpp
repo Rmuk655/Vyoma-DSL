@@ -50,7 +50,9 @@ bool rateBound(Value pos, Value station, Operation* sweep, double& rate) {
         if (!constant(field(s, "altitude"), alt)) return false;
         radius = std::max(radius, lowering::WGS84_A + std::abs(alt));
     }
-    const double omega = lowering::GMST_DEGREES_PER_DAY * lowering::DEGREES_TO_RADIANS / 86400.0;
+    // Earth rotation plus 1e-10 rad/s for the precession and nutation rates
+    // (both below 1e-11 rad/s).
+    const double omega = lowering::GMST_DEGREES_PER_DAY * lowering::DEGREES_TO_RADIANS / 86400.0 + 1e-10;
     rate = 0.0;
     for (Value sat : sats) {
         Value orbit = field(sat, "orbit");

@@ -15,7 +15,7 @@ Each compiler stage has its own suite, so a failure points at one stage:
 | Domain passes | One pass at a time on hand-written `.mlir` with `vyoma-opt`, checked with `+REGEX`, `-REGEX` and ordering directives |
 | Optimization effects | Compile a `.vy` program and check that each optimization actually fired in `--emit-opt-mlir` |
 | Native code | Compile to a binary, run it and compare stdout; same program at `-O0`, `-O1`, `-O2` and `--no-domain-opts` must print identical output (differential testing) |
-| Numerics | An independent pure-Python reference (`tests/reference/vyoma_ref.py`: two-body Kepler, GMST rotation, WGS84 station, elevation) is compared with the numbers printed by compiled programs |
+| Numerics | An independent pure-Python reference (`tests/reference/vyoma_ref.py`: two-body Kepler, IAU-76/FK5 Earth rotation, WGS84 station, elevation) is compared with the numbers printed by compiled programs |
 
 The pass runner supports `xfail` tests for known gaps: such a test is reported as `XFAIL` while the gap is open and as `XPASS` once it is closed, and is then promoted to a normal test. There are none at present.
 
@@ -41,7 +41,7 @@ Counts were taken from the test directories and from runs of the suites.
 
 The first six rows are `make test`. `make test-all` runs all of them and exits non-zero if any fails. All suites passed on this branch (`make test-all` at `dee9dbe`, 2026-11-20). `when_hoist_sweep_invariant` was an xfail until the loop-unswitching pattern was added to `vyoma-when-hoist`; it is now a normal pass test.
 
-Semantic negative tests are named after the rule they exercise and include the examples used in the viva: `Epoch + Epoch`, mixing `SpatialVector<ECI>` with `<ECEF>`, `Distance d = 5;`, a missing `orbit` in a `Satellite`, `when` outside a `sweep`, writes to a satellite or outer variable inside a `sweep`, and invalid `Keplerian` eccentricity.
+Semantic negative tests are named after the rule they exercise and include the examples used in the demo: `Epoch + Epoch`, mixing `SpatialVector<ECI>` with `<ECEF>`, `Distance d = 5;`, a missing `orbit` in a `Satellite`, `when` outside a `sweep`, writes to a satellite or outer variable inside a `sweep`, and invalid `Keplerian` eccentricity.
 
 ## 8.3 Running the tests
 
@@ -117,7 +117,7 @@ The AST optimizer removes sweep bodies that have no effect, so optimization test
 
 ## 8.6 Benchmarks
 
-`bench/run.sh` (driving `bench/run.py`) generates a Vyoma sweep program with `bench/gen_sweep.py`, compiles it with the compiler pipeline at several configurations, and times the native binaries. `bench/results.md` and `bench/results.json` record the run of 2026-11-12 on an AMD Ryzen 7 7840HS (Clang 21.1.8): 8 satellites x 8 stations x 8641 epochs at 10 s; two warmups and seven timed runs per configuration in shuffled order; all outputs byte-identical (32076 lines).
+`bench/run.sh` (driving `bench/run.py`) generates a Vyoma sweep program (`workload()` in `bench/run.py`), compiles it with the compiler pipeline at several configurations, and times the native binaries. `bench/results.md` and `bench/results.json` record the run of 2026-11-12 on an AMD Ryzen 7 7840HS (Clang 21.1.8): 8 satellites x 8 stations x 8641 epochs at 10 s; two warmups and seven timed runs per configuration in shuffled order; all outputs byte-identical (32076 lines).
 
 | Configuration | Median (ms) | Speed-up vs V0 |
 |---|---:|---:|

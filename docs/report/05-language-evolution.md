@@ -1,7 +1,7 @@
 # 5. Language Evolution
 Author: Praneeth Kodavati
 
-The whitepaper (`Whitepaper.pdf`, submitted around Oct 1) was the starting point. This log records every decision that adds to, narrows or departs from it. An entry is never rewritten: a later entry supersedes it.
+The whitepaper (`Whitepaper.pdf`, written around Oct 1) was the starting point. This log records every decision that adds to, narrows or departs from it. An entry is never rewritten: a later entry supersedes it.
 
 **Status values:** `confirmed` (agreed by the team), `default` (chosen during implementation and in effect), `superseded` (replaced by a later entry).
 
@@ -47,7 +47,7 @@ The whitepaper (`Whitepaper.pdf`, submitted around Oct 1) was the starting point
 
 ### 3. Implementation decisions (not visible to Vyoma programs)
 
-These do not change the language, but a viva question may ask why.
+These do not change the language; the reasons are recorded here.
 
 | # | Date | Decision | Alternatives rejected | Reason | Source |
 |---|---|---|---|---|---|
@@ -56,7 +56,7 @@ These do not change the language, but a viva question may ask why.
 | I3 | 2026-10-12 | Flex entry point renamed with `#define YY_DECL int vyoma_lex()`; `yylex()` in `parser.y` is a wrapper that calls it and fills `yylval` from `vyoma_lval` | `%option prefix` (would also rename `yytext` / `yyin`) | Smallest change; `--dump-tokens` keeps working | parser-plan §5.3 |
 | I4 | 2026-10 | Token list owned by `parser.y` (`TOK_*`); `token.h` includes the generated `vyoma.tab.h` and keeps `VyomaUnit`, `VyomaLVal` and the `vyoma_*` globals | Hand-written enum in `token.h` | One source of truth | parser-plan §5.2 |
 | I5 | 2026-10 | Backend is MLIR with a small custom `vyoma` dialect, lowering through the standard dialects to LLVM IR and a small C runtime | C++ transpiler | Domain passes (hoisting, loop order, strength reduction) are natural at the dialect level |
-| I6 | 2026-10 | Propagation is Kepler + J2; SGP4/TLE, drag, attitude/Body frame, rectangular FOV, GPU were out of scope (**superseded by I12**) | Full SGP4 | Scope for the semester |
+| I6 | 2026-10 | Propagation is Kepler + J2; SGP4/TLE, drag, attitude/Body frame, rectangular FOV, GPU were out of scope (**superseded by I12**) | Full SGP4 | Out of scope |
 | I7 | 2026-10-12 | **No AST (superseded by I10).** The parser only validates; `yylex` is flex's own entry point (no `vyoma_lex` wrapper, no `%union` yet). The semantic phase would have added `%union`, `%destructor` and a scoped symbol table, driven by grammar actions | Building an AST (I1) | Same approach as the Tcl-to-C++ transpiler; not needed for the parser | parser-plan §9.13 |
 | I8 | 2026-10-15 | Error recovery: `error` productions on `;` and on the closing `)` / `}` of `if`, `while`, `when`, `sweep`, function headers and blocks; at most 50 syntax errors, then `YYABORT`. Final line `N syntax error(s)` printed by the driver | Stopping at the first error | Reports several independent mistakes per run | parser-plan §6 |
 | I9 | 2026-10-15 | Assignment target is any `postfix_expr` (`lvalue : postfix_expr`); the semantic phase rejects `f() = 3` | A separate `lvalue` grammar, which gives a reduce/reduce conflict with `expr` on `.` and `[` | Zero conflicts (`%expect 0`) | parser.y |
@@ -74,14 +74,14 @@ Differences found by running the checker against whitepaper §2. Items already c
 
 | # | Whitepaper | Implemented front end | Reason |
 |---|---|---|---|
-| D1 | §2.4: `label` is a readable `String` attribute (`display_name = sentinel.label`) | `label` is accepted in an initializer but reading it or assigning it is `reading the 'label' field is not supported in the compiler` | Reason not recorded (rejected since commit 6325617) |
-| D2 | §2.4: `Constellation` and `GroundNetwork` have `label` | `type 'Constellation' has no attribute 'label'`; only `size` exists | Not implemented (docs/plan.md C23) |
+| D1 | §2.4: `label` is a readable `String` attribute (`display_name = sentinel.label`) | Implemented 2026-12: `s.label` is a read-only `String` (the initializer's label, or a name from the loader file, `station-N`, `sat-N` or the TLE catalog number); assigning it is an error | Matches the whitepaper; read-only like `Constellation.label` |
+| D2 | §2.4: `Constellation` and `GroundNetwork` have `label` | Implemented 2026-12: `fleet.label` is the collection's variable name (`"fleet"`), read-only | Matches the whitepaper; the whitepaper gives no other way to set it |
 | D3 | §2.4: fleet and network membership is immutable after creation | `fleet[0] = sat1;` passes `--check` | Reason not recorded |
-| D4 | §2.4: `LoadGroundStations` loads JSON configuration files | Reads comma or space separated `lat,lon,alt,minel` lines; a missing file gives an empty network with no error | Reason not recorded |
-| D5 | §2.8: `in_frame` converts to ECEF, ENU and Body from any source frame | Only ECI to ECEF and ECEF to ENU; ECEF to ECI, ENU back to ECEF and Body are rejected (Body: I12, L19) | Body: out of scope (I12). Other conversions: reason not recorded |
+| D4 | §2.4: `LoadGroundStations` loads JSON configuration files | Implemented 2026-12: reads a JSON array of station objects (`latitude`, `longitude`, optional `altitude`, `min_elevation`), and still reads comma or space separated `lat,lon,alt,minel` lines; a missing file or malformed JSON is a runtime error | Matches the whitepaper; the line format is kept for existing data files |
+| D5 | §2.8: `in_frame` converts to ECEF, ENU and Body from any source frame | Implemented 2026-12 for every pair of ECI, ECEF and ENU (ECI and ENU conversions take an `Epoch`, ENU conversions a `GroundStation` or `Target`); Body is rejected (I12, L19) | Body: out of scope (I12) |
 | D6 | §2.8: `.distance()` also takes "a target ground entity" | The argument must be a `SpatialVector` of the same frame; `p.distance(gs)` is `distance() expects a SpatialVector argument` | Reason not recorded |
 | D7 | §2.6: `%` is one of the arithmetic operators on `Int` and `Double` | `%` accepts `Int` operands only (`modulo operator '%' requires Int operands`) | Reason not recorded |
 | D8 | §2.5: `Orbit` attributes depend on the variant | The checker accepts `a e i raan argp nu` and `pos vel` on any `Orbit` | Reason not recorded; the whitepaper does not forbid it |
 | D9 | §2.8, §2.9: positions inside a sweep are written as `...` | Added `s.position(t)` (`Satellite`, `Epoch` to `SpatialVector<ECI>`) and `g.position()` (`GroundStation`, `Target`, giving `SpatialVector<ECEF>`) | Open design gap 3 in the project notes (2026-10) |
 | D10 | §2.2: every read and write is bounds-checked | Checked at run time by the C runtime; at compile time only a constant index into a literal of known size | Matches the whitepaper; recorded because the diagnostic differs by case |
-| D11 | None: a variable cannot be used before it is declared | Enforced inside blocks and sweep bodies. At the top level `Int z = w; Int w = 1;` passes `--check` and fails in MLIR generation | Bug, not a decision; see S-N6 in the reference manual |
+| D11 | None: a variable cannot be used before it is declared | Enforced inside blocks and sweep bodies. At the top level `Int z = w; Int w = 1;` is also an error (`use of variable 'w' before its declaration`) | Was a bug (top level passed `--check`); fixed, see S-N6 in the reference manual |

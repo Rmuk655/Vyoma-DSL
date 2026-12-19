@@ -1,0 +1,6 @@
+2:12: error: det() requires a square matrix
+4:26: error: matrix dimensions are incompatible for mult()
+5:26: error: inverse() requires a square matrix
+7:31: error: mult() with a SpatialVector requires a 3x3 matrix
+9:12: error: det() requires a matrix whose rows all have the same length
+5 semantic error(s)

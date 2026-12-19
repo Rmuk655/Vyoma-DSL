@@ -223,6 +223,93 @@ mlir::Value stringPointer(mlir::Location loc, mlir::Value value,
     return rewriter.create<mlir::LLVM::ExtractValueOp>(loc, value, 0);
 }
 
+// i32 line and column constants for a runtime error message.
+std::pair<mlir::Value, mlir::Value> lineColumn(mlir::Location loc,
+                                               mlir::PatternRewriter& rewriter) {
+    int32_t line = 0, column = 0;
+    if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
+        line = static_cast<int32_t>(fileLoc.getLine());
+        column = static_cast<int32_t>(fileLoc.getColumn());
+    }
+    return {rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32),
+            rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32)};
+}
+
+// Label id (f64) of an asset label given as a vyoma.const_string: the text
+// becomes a private global and vy_label_intern returns its id.
+mlir::Value assetLabelId(mlir::Location loc, mlir::Operation* labelDef,
+                         mlir::PatternRewriter& rewriter) {
+    auto value = labelDef ? labelDef->getAttrOfType<mlir::StringAttr>("value") : nullptr;
+    mlir::ModuleOp module = labelDef ? labelDef->getParentOfType<mlir::ModuleOp>() : nullptr;
+    auto intern = module ? module.lookupSymbol<mlir::func::FuncOp>("vy_label_intern") : nullptr;
+    if (!value || !intern) return {};
+    std::string globalName;
+    for (uint64_t index = 0;; ++index) {
+        globalName = "__vyoma_label_" + std::to_string(index);
+        if (!module.lookupSymbol(globalName)) break;
+    }
+    std::string storage = value.getValue().str();
+    storage.push_back('\0');
+    mlir::Value pointer = mlir::LLVM::createGlobalString(
+        loc, rewriter, globalName, llvm::StringRef(storage.data(), storage.size()),
+        mlir::LLVM::Linkage::Private);
+    mlir::Value length = rewriter.create<mlir::arith::ConstantIntOp>(
+        loc, static_cast<int64_t>(value.getValue().size()), 64);
+    return rewriter.create<mlir::func::CallOp>(loc, intern, mlir::ValueRange{pointer, length})
+        .getResult(0);
+}
+
+// Reads an asset's label as a pointer-length string from its row field.
+mlir::LogicalResult lowerLabelRead(mlir::Operation* op, mlir::Value row, int64_t field,
+                                   const mlir::TypeConverter& typeConverter,
+                                   mlir::PatternRewriter& rewriter) {
+    auto stringType = mlir::dyn_cast_or_null<mlir::LLVM::LLVMStructType>(
+        typeConverter.convertType(op->getResult(0).getType()));
+    auto module = op->getParentOfType<mlir::ModuleOp>();
+    auto pointerOf = module.lookupSymbol<mlir::func::FuncOp>("vy_label_ptr");
+    auto lengthOf = module.lookupSymbol<mlir::func::FuncOp>("vy_label_len");
+    if (!stringType || stringType.getBody().size() != 2 || !pointerOf || !lengthOf)
+        return rewriter.notifyMatchFailure(op, "expected the pointer-length string representation");
+    mlir::Location loc = op->getLoc();
+    mlir::Value id = rewriter.create<mlir::memref::LoadOp>(
+        loc, row, mlir::ValueRange{indexConstant(loc, field, rewriter)});
+    mlir::Value pointer = rewriter.create<mlir::func::CallOp>(
+        loc, pointerOf, mlir::ValueRange{id}).getResult(0);
+    mlir::Value length = rewriter.create<mlir::func::CallOp>(
+        loc, lengthOf, mlir::ValueRange{id}).getResult(0);
+    mlir::Value string = rewriter.create<mlir::LLVM::UndefOp>(loc, stringType);
+    string = rewriter.create<mlir::LLVM::InsertValueOp>(loc, string, pointer, 0);
+    string = rewriter.create<mlir::LLVM::InsertValueOp>(loc, string, length, 1);
+    rewriter.replaceOp(op, string);
+    return mlir::success();
+}
+
+// Stops the program when a latitude, longitude or min_elevation known only at
+// run time is out of range; constants are checked by sema.
+void groundAngleCheck(mlir::Operation* op, int64_t field, mlir::Value radians,
+                      mlir::PatternRewriter& rewriter) {
+    if (field != 0 && field != 1 && field != 3) return;
+    if (radians.getDefiningOp<mlir::arith::ConstantOp>()) return;
+    auto check = op->getParentOfType<mlir::ModuleOp>()
+                     .lookupSymbol<mlir::func::FuncOp>("vy_ground_angle_check");
+    if (!check) return;
+    mlir::Location loc = op->getLoc();
+    // |angle| > limit, or NaN, calls the runtime, which prints the error and exits.
+    const double limitDegrees = field == 1 ? 360.0 : 90.0;
+    mlir::Value magnitude = rewriter.create<mlir::math::AbsFOp>(loc, radians);
+    mlir::Value bad = rewriter.create<mlir::arith::CmpFOp>(
+        loc, mlir::arith::CmpFPredicate::UGT, magnitude,
+        f64Constant(loc, (limitDegrees + 1e-9) * DEGREES_TO_RADIANS, rewriter));
+    auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, bad, /*withElse=*/false);
+    mlir::OpBuilder::InsertionGuard guard(rewriter);
+    rewriter.setInsertionPointToStart(ifOp.thenBlock());
+    auto [line, column] = lineColumn(loc, rewriter);
+    rewriter.create<mlir::func::CallOp>(
+        loc, check, mlir::ValueRange{
+                        rewriter.create<mlir::arith::ConstantIntOp>(loc, field, 64), radians,
+                        line, column});
+}
+
 mlir::Value collectionDataPointer(mlir::Location loc, mlir::Value collection,
                                   mlir::PatternRewriter& rewriter) {
     auto memrefType = mlir::dyn_cast<mlir::MemRefType>(collection.getType());
@@ -497,52 +584,16 @@ mlir::LogicalResult emitArrayBoundsCheck(mlir::Operation* op, mlir::Value array,
     if (!callee)
         return op->emitOpError("requires the vy_bounds_check_fail runtime declaration");
 
-    // Blocks inside scf regions cannot be split, so there the failure call goes
-    // in an scf.if. Elsewhere split the block and branch with cf. The unsigned
-    // compare also catches negative indices.
-    bool isInsideSCF = op->getParentOfType<mlir::scf::ForOp>() != nullptr ||
-                       op->getParentOfType<mlir::scf::ParallelOp>() != nullptr ||
-                       op->getParentOfType<mlir::scf::IfOp>() != nullptr;
-
-    if (isInsideSCF) {
-        mlir::Value zero = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 0);
-        mlir::Value size = rewriter.create<mlir::memref::DimOp>(loc, array, zero);
-        if (!index.getType().isIndex())
-            index = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getIndexType(), index);
-        mlir::Value outOfBounds = rewriter.create<mlir::arith::CmpIOp>(
-            loc, mlir::arith::CmpIPredicate::uge, index, size);
-        mlir::Value indexI64 = rewriter.create<mlir::arith::IndexCastOp>(
-            loc, rewriter.getI64Type(), index);
-        mlir::Value sizeI64 = rewriter.create<mlir::arith::IndexCastOp>(
-            loc, rewriter.getI64Type(), size);
-        int32_t line = 0;
-        int32_t column = 0;
-        if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
-            line = static_cast<int32_t>(fileLoc.getLine());
-            column = static_cast<int32_t>(fileLoc.getColumn());
-        }
-        mlir::Value lineValue = rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32);
-        mlir::Value columnValue = rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32);
-        auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, outOfBounds, /*withElse=*/false);
-        rewriter.setInsertionPointToStart(ifOp.thenBlock());
-        rewriter.create<mlir::func::CallOp>(
-            loc, callee, mlir::ValueRange{indexI64, sizeI64, lineValue, columnValue});
-        rewriter.setInsertionPoint(op);
-        return mlir::success();
-    }
-
-    mlir::Block* block = op->getBlock();
-    mlir::Region* region = block->getParent();
-    mlir::Block* continuation = rewriter.splitBlock(block, op->getIterator());
-    mlir::Block* failure = rewriter.createBlock(region, continuation->getIterator());
-
-    rewriter.setInsertionPointToEnd(block);
+    // The failure call goes in an scf.if. A cf.cond_br split would also work at
+    // function level, but buffer deallocation (run before LLVM lowering) does not
+    // accept branches with several successors. The unsigned compare also
+    // catches negative indices.
     mlir::Value zero = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 0);
     mlir::Value size = rewriter.create<mlir::memref::DimOp>(loc, array, zero);
     if (!index.getType().isIndex())
         index = rewriter.create<mlir::arith::IndexCastOp>(loc, rewriter.getIndexType(), index);
-    mlir::Value inBounds = rewriter.create<mlir::arith::CmpIOp>(
-        loc, mlir::arith::CmpIPredicate::ult, index, size);
+    mlir::Value outOfBounds = rewriter.create<mlir::arith::CmpIOp>(
+        loc, mlir::arith::CmpIPredicate::uge, index, size);
     mlir::Value indexI64 = rewriter.create<mlir::arith::IndexCastOp>(
         loc, rewriter.getI64Type(), index);
     mlir::Value sizeI64 = rewriter.create<mlir::arith::IndexCastOp>(
@@ -555,13 +606,10 @@ mlir::LogicalResult emitArrayBoundsCheck(mlir::Operation* op, mlir::Value array,
     }
     mlir::Value lineValue = rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32);
     mlir::Value columnValue = rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32);
-    rewriter.create<mlir::cf::CondBranchOp>(
-        loc, inBounds, continuation, mlir::ValueRange{}, failure, mlir::ValueRange{});
-
-    rewriter.setInsertionPointToStart(failure);
+    auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, outOfBounds, /*withElse=*/false);
+    rewriter.setInsertionPointToStart(ifOp.thenBlock());
     rewriter.create<mlir::func::CallOp>(
         loc, callee, mlir::ValueRange{indexI64, sizeI64, lineValue, columnValue});
-    rewriter.create<mlir::cf::BranchOp>(loc, continuation);
     rewriter.setInsertionPoint(op);
     return mlir::success();
 }
@@ -2277,6 +2325,106 @@ struct EnuCallOpLowering
     }
 };
 
+// Lowers v.in_frame(Frame::ECEF, station) for an ENU vector: the ENU axes
+// rotated back to ECEF, plus the station position (inverse of to_enu)
+struct FromEnuCallOpLowering
+    : public mlir::OpRewritePattern<vyoma::dialect::CallOp> {
+    explicit FromEnuCallOpLowering(mlir::MLIRContext* context)
+        : OpRewritePattern(context) {}
+
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::CallOp op,
+                                        mlir::PatternRewriter& rewriter) const override {
+        auto callee = op->getAttrOfType<mlir::StringAttr>("callee");
+        if (!callee || callee.getValue() != "from_enu" ||
+            op->getNumOperands() != 2 || op->getNumResults() != 1)
+            return mlir::failure();
+
+        mlir::Value enu = op->getOperand(0);
+        mlir::Value station = op->getOperand(1);
+        auto enuType = mlir::dyn_cast<mlir::VectorType>(enu.getType());
+        auto stationType = mlir::dyn_cast<mlir::MemRefType>(station.getType());
+        if (!enuType || enuType.getNumElements() != 3 ||
+            !stationType || stationType.getRank() != 1)
+            return mlir::failure();
+
+        mlir::Location loc = op.getLoc();
+        auto mul = [&](mlir::Value a, mlir::Value b) -> mlir::Value {
+            return rewriter.create<mlir::arith::MulFOp>(loc, a, b);
+        };
+        auto add = [&](mlir::Value a, mlir::Value b) -> mlir::Value {
+            return rewriter.create<mlir::arith::AddFOp>(loc, a, b);
+        };
+        auto sub = [&](mlir::Value a, mlir::Value b) -> mlir::Value {
+            return rewriter.create<mlir::arith::SubFOp>(loc, a, b);
+        };
+        mlir::Value east = rewriter.create<mlir::vector::ExtractOp>(loc, enu, 0);
+        mlir::Value north = rewriter.create<mlir::vector::ExtractOp>(loc, enu, 1);
+        mlir::Value up = rewriter.create<mlir::vector::ExtractOp>(loc, enu, 2);
+
+        mlir::Value lat = loadStationField(loc, station, 0, rewriter);
+        mlir::Value lon = loadStationField(loc, station, 1, rewriter);
+        mlir::Value sinLat = rewriter.create<mlir::math::SinOp>(loc, lat);
+        mlir::Value cosLat = rewriter.create<mlir::math::CosOp>(loc, lat);
+        mlir::Value sinLon = rewriter.create<mlir::math::SinOp>(loc, lon);
+        mlir::Value cosLon = rewriter.create<mlir::math::CosOp>(loc, lon);
+
+        // h = cos(lat) u - sin(lat) n: the offset's length in the equatorial plane
+        mlir::Value horizontal = sub(mul(cosLat, up), mul(sinLat, north));
+        // dx = cos(lon) h - sin(lon) e, dy = sin(lon) h + cos(lon) e
+        mlir::Value dx = sub(mul(cosLon, horizontal), mul(sinLon, east));
+        mlir::Value dy = add(mul(sinLon, horizontal), mul(cosLon, east));
+        // dz = cos(lat) n + sin(lat) u
+        mlir::Value dz = add(mul(cosLat, north), mul(sinLat, up));
+
+        mlir::Value stationPos = stationPosition(loc, station, rewriter);
+        auto shifted = [&](mlir::Value offset, int64_t axis) -> mlir::Value {
+            return add(rewriter.create<mlir::vector::ExtractOp>(loc, stationPos, axis), offset);
+        };
+        rewriter.replaceOp(op, makeVector(loc, {shifted(dx, 0), shifted(dy, 1), shifted(dz, 2)},
+                                          rewriter));
+        return mlir::success();
+    }
+};
+
+// Lowers rotate_transpose(matrix, v) = matrix^T v. The frame matrix is a
+// rotation, so its transpose is the ECEF -> ECI rotation.
+struct RotateTransposeCallOpLowering
+    : public mlir::OpRewritePattern<vyoma::dialect::CallOp> {
+    explicit RotateTransposeCallOpLowering(mlir::MLIRContext* context)
+        : OpRewritePattern(context) {}
+
+    mlir::LogicalResult matchAndRewrite(vyoma::dialect::CallOp op,
+                                        mlir::PatternRewriter& rewriter) const override {
+        auto callee = op->getAttrOfType<mlir::StringAttr>("callee");
+        if (!callee || callee.getValue() != "rotate_transpose" ||
+            op->getNumOperands() != 2 || op->getNumResults() != 1)
+            return mlir::failure();
+        mlir::Value matrix = op->getOperand(0);
+        mlir::Value vector = op->getOperand(1);
+        auto matrixType = mlir::dyn_cast<mlir::VectorType>(matrix.getType());
+        auto vectorType = mlir::dyn_cast<mlir::VectorType>(vector.getType());
+        if (!matrixType || !vectorType || matrixType.getNumElements() != 9 ||
+            vectorType.getNumElements() != 3)
+            return mlir::failure();
+
+        mlir::Location loc = op.getLoc();
+        llvm::SmallVector<mlir::Value, 3> results;
+        for (int64_t column = 0; column < 3; ++column) {
+            mlir::Value sum;
+            for (int64_t row = 0; row < 3; ++row) {
+                mlir::Value product = rewriter.create<mlir::arith::MulFOp>(
+                    loc, rewriter.create<mlir::vector::ExtractOp>(loc, matrix, row * 3 + column),
+                    rewriter.create<mlir::vector::ExtractOp>(loc, vector, row));
+                sum = sum ? rewriter.create<mlir::arith::AddFOp>(loc, sum, product).getResult()
+                          : product;
+            }
+            results.push_back(sum);
+        }
+        rewriter.replaceOp(op, makeVector(loc, results, rewriter));
+        return mlir::success();
+    }
+};
+
 // Lowers ground asset construction to its row representation
 struct GroundAssetConstructOpLowering
     : public mlir::OpRewritePattern<vyoma::dialect::ConstructOp> {
@@ -2313,7 +2461,7 @@ struct GroundAssetConstructOpLowering
             f64Constant(loc, 0.0, rewriter)
         };
         llvm::SmallVector<mlir::Operation*, 1> labels;
-        // Initialize the label ID until the string table lowering is added
+        // Field 4 is the label id (0 = no label until the label operand is stored).
         for (int64_t field = 0; field < static_cast<int64_t>(defaults.size()); ++field) {
             mlir::Value index = indexConstant(loc, field, rewriter);
             rewriter.create<mlir::memref::StoreOp>(
@@ -2325,9 +2473,16 @@ struct GroundAssetConstructOpLowering
             if (!name)
                 return rewriter.notifyMatchFailure(op, "expected named ground asset fields");
             if (name.getValue() == "label") {
-                if (mlir::Operation* label = op->getOperand(index).getDefiningOp())
-                    labels.push_back(label);
-                // Keep label handling for the string table lowering
+                mlir::Operation* label = op->getOperand(index).getDefiningOp();
+                // A non-constant label keeps id 0 (no label).
+                if (!label || label->getName().getStringRef() != "vyoma.const_string")
+                    continue;
+                labels.push_back(label);
+                mlir::Value id = assetLabelId(loc, label, rewriter);
+                if (!id)
+                    return rewriter.notifyMatchFailure(op, "requires the label runtime");
+                rewriter.create<mlir::memref::StoreOp>(
+                    loc, id, row, mlir::ValueRange{indexConstant(loc, 4, rewriter)});
                 continue;
             }
 
@@ -2335,6 +2490,7 @@ struct GroundAssetConstructOpLowering
             mlir::Value operand = op->getOperand(index);
             if (field < 0 || !operand.getType().isF64())
                 return rewriter.notifyMatchFailure(op, "unsupported ground asset field");
+            groundAngleCheck(op, field, operand, rewriter);
             mlir::Value fieldIndex = indexConstant(loc, field, rewriter);
             rewriter.create<mlir::memref::StoreOp>(
                 loc, operand, row, mlir::ValueRange{fieldIndex});
@@ -2354,8 +2510,9 @@ private:
 // Lowers numeric ground asset field reads to memref.load
 struct GroundAssetGetFieldOpLowering
     : public mlir::OpRewritePattern<vyoma::dialect::GetFieldOp> {
-    explicit GroundAssetGetFieldOpLowering(mlir::MLIRContext* context)
-        : OpRewritePattern(context) {}
+    GroundAssetGetFieldOpLowering(mlir::MLIRContext* context,
+                                  const mlir::TypeConverter& typeConverter)
+        : OpRewritePattern(context), typeConverter(typeConverter) {}
 
     mlir::LogicalResult matchAndRewrite(vyoma::dialect::GetFieldOp op,
                                         mlir::PatternRewriter& rewriter) const override {
@@ -2366,6 +2523,9 @@ struct GroundAssetGetFieldOpLowering
             !memrefType.getElementType().isF64() || !fieldAttr)
             return mlir::failure();
 
+        if (fieldAttr.getValue() == "label")
+            return lowerLabelRead(op, op.getObject(), 4, typeConverter, rewriter);
+
         int64_t field = groundAssetFieldIndex(fieldAttr.getValue());
         if (field < 0 || !op.getResult().getType().isF64())
             return mlir::failure();
@@ -2375,6 +2535,9 @@ struct GroundAssetGetFieldOpLowering
             op, op.getObject(), mlir::ValueRange{index});
         return mlir::success();
     }
+
+private:
+    const mlir::TypeConverter& typeConverter;
 };
 
 // Lowers numeric ground asset field writes to memref.store
@@ -2397,6 +2560,7 @@ struct GroundAssetSetFieldOpLowering
         if (field < 0)
             return mlir::failure();
 
+        groundAngleCheck(op, field, op.getValue(), rewriter);
         mlir::Value index = indexConstant(op.getLoc(), field, rewriter);
         rewriter.create<mlir::memref::StoreOp>(
             op.getLoc(), op.getValue(), op.getObject(), mlir::ValueRange{index});
@@ -2502,6 +2666,11 @@ struct SatelliteConstructOpLowering
         mlir::Value dragIndex = indexConstant(loc, 8, rewriter);
         rewriter.create<mlir::memref::StoreOp>(
             loc, drag, row, mlir::ValueRange{dragIndex});
+        mlir::Value labelId = assetLabelId(loc, labelDef, rewriter);
+        if (!labelId)
+            return rewriter.notifyMatchFailure(op, "requires the label runtime");
+        rewriter.create<mlir::memref::StoreOp>(
+            loc, labelId, row, mlir::ValueRange{indexConstant(loc, 15, rewriter)});
 
         if (attitudeVec) {
             mlir::Value kind = rewriter.create<mlir::vector::ExtractOp>(loc, attitude, 0);
@@ -2609,6 +2778,9 @@ struct SatelliteGetFieldOpLowering
             rewriter.replaceOp(op, sensor);
             return mlir::success();
         }
+
+        if (fieldAttr.getValue() == "label")
+            return lowerLabelRead(op, op.getObject(), 15, typeConverter, rewriter);
 
         int64_t field = satelliteFieldIndex(fieldAttr.getValue());
         if (field < 0 || !typeConverter.convertType(op.getResult().getType()).isF64())
@@ -3083,6 +3255,29 @@ struct KeplerianCallOpLowering
         }
 
         mlir::Location loc = op.getLoc();
+        // A run-time eccentricity outside [0, 1) (or NaN) stops the program;
+        // constant values were already checked by sema.
+        if (!orbitArgs[1].getDefiningOp<mlir::arith::ConstantOp>()) {
+            if (auto fail = op->getParentOfType<mlir::ModuleOp>()
+                                .lookupSymbol<mlir::func::FuncOp>("vy_eccentricity_fail")) {
+                mlir::Value below = rewriter.create<mlir::arith::CmpFOp>(
+                    loc, mlir::arith::CmpFPredicate::ULT, orbitArgs[1], f64Constant(loc, 0.0, rewriter));
+                mlir::Value above = rewriter.create<mlir::arith::CmpFOp>(
+                    loc, mlir::arith::CmpFPredicate::UGE, orbitArgs[1], f64Constant(loc, 1.0, rewriter));
+                mlir::Value bad = rewriter.create<mlir::arith::OrIOp>(loc, below, above);
+                auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, bad, /*withElse=*/false);
+                mlir::OpBuilder::InsertionGuard guard(rewriter);
+                rewriter.setInsertionPointToStart(ifOp.thenBlock());
+                int32_t line = 0, column = 0;
+                if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
+                    line = static_cast<int32_t>(fileLoc.getLine());
+                    column = static_cast<int32_t>(fileLoc.getColumn());
+                }
+                rewriter.create<mlir::func::CallOp>(loc, fail, mlir::ValueRange{
+                    rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32),
+                    rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32)});
+            }
+        }
         mlir::Value eccentricitySquared = rewriter.create<mlir::arith::MulFOp>(
             loc, orbitArgs[1], orbitArgs[1]);
         mlir::Value oneMinusEccentricitySquared = rewriter.create<mlir::arith::SubFOp>(
@@ -3643,7 +3838,9 @@ private:
     const mlir::TypeConverter& typeConverter;
 };
 
-// Lowers vyoma.frame_matrix to the GMST rotation matrix
+// Lowers vyoma.frame_matrix to the ECI -> ECEF rotation matrix: precession,
+// nutation and Earth rotation (IAU-76/FK5), computed by the runtime's
+// vy_frame_matrix into a stack buffer.
 struct FrameMatrixOpLowering : public mlir::OpRewritePattern<vyoma::dialect::FrameMatrixOp> {
     FrameMatrixOpLowering(mlir::MLIRContext* context,
                           const mlir::TypeConverter& typeConverter)
@@ -3653,34 +3850,28 @@ struct FrameMatrixOpLowering : public mlir::OpRewritePattern<vyoma::dialect::Fra
                                         mlir::PatternRewriter& rewriter) const override {
         auto resultType = mlir::dyn_cast<mlir::VectorType>(
             typeConverter.convertType(op.getMatrix().getType()));
-        if (!resultType || resultType.getNumElements() != 9)
+        if (!resultType || resultType.getNumElements() != 9 ||
+            !resultType.getElementType().isF64())
             return rewriter.notifyMatchFailure(op, "expected a nine-element frame matrix representation");
+        auto runtime = op->getParentOfType<mlir::ModuleOp>()
+                           .lookupSymbol<mlir::func::FuncOp>("vy_frame_matrix");
+        if (!runtime)
+            return rewriter.notifyMatchFailure(op, "vy_frame_matrix is not declared");
 
         mlir::Location loc = op.getLoc();
-        mlir::Value days = rewriter.create<mlir::arith::DivFOp>(
-            loc, op.getEpoch(), f64Constant(loc, SECONDS_PER_DAY, rewriter));
-        mlir::Value degrees = rewriter.create<mlir::arith::MulFOp>(
-            loc, days, f64Constant(loc, GMST_DEGREES_PER_DAY, rewriter));
-        degrees = rewriter.create<mlir::arith::AddFOp>(
-            loc, degrees, f64Constant(loc, GMST_J2000_DEGREES, rewriter));
-        degrees = rewriter.create<mlir::arith::RemFOp>(
-            loc, degrees, f64Constant(loc, DEGREES_PER_REVOLUTION, rewriter));
-        mlir::Value isNegative = rewriter.create<mlir::arith::CmpFOp>(
-            loc, mlir::arith::CmpFPredicate::OLT, degrees,
-            f64Constant(loc, 0.0, rewriter));
-        mlir::Value normalized = rewriter.create<mlir::arith::AddFOp>(
-            loc, degrees, f64Constant(loc, DEGREES_PER_REVOLUTION, rewriter));
-        degrees = rewriter.create<mlir::arith::SelectOp>(loc, isNegative, normalized, degrees);
-        mlir::Value radians = rewriter.create<mlir::arith::MulFOp>(
-            loc, degrees, f64Constant(loc, DEGREES_TO_RADIANS, rewriter));
-        mlir::Value cosine = rewriter.create<mlir::math::CosOp>(loc, radians);
-        mlir::Value sine = rewriter.create<mlir::math::SinOp>(loc, radians);
-        mlir::Value zero = f64Constant(loc, 0.0, rewriter);
-        mlir::Value one = f64Constant(loc, 1.0, rewriter);
-        mlir::Value matrix = makeVector(
-            loc, {cosine, sine, zero, rewriter.create<mlir::arith::NegFOp>(loc, sine),
-                  cosine, zero, zero, zero, one}, rewriter);
-        rewriter.replaceOp(op, matrix);
+        // The alloca scope frees the buffer at its end, also inside loops.
+        auto scope = rewriter.create<mlir::memref::AllocaScopeOp>(loc, mlir::TypeRange{resultType});
+        mlir::Block* body = rewriter.createBlock(&scope.getBodyRegion());
+        rewriter.setInsertionPointToStart(body);
+        auto bufferType = mlir::MemRefType::get({9}, rewriter.getF64Type());
+        mlir::Value buffer = rewriter.create<mlir::memref::AllocaOp>(loc, bufferType);
+        mlir::Value pointer = memrefDataPointer(loc, buffer, rewriter);
+        rewriter.create<mlir::func::CallOp>(loc, runtime, mlir::ValueRange{op.getEpoch(), pointer});
+        mlir::Value zero = rewriter.create<mlir::arith::ConstantIndexOp>(loc, 0);
+        mlir::Value matrix = rewriter.create<mlir::vector::LoadOp>(
+            loc, resultType, buffer, mlir::ValueRange{zero});
+        rewriter.create<mlir::memref::AllocaScopeReturnOp>(loc, mlir::ValueRange{matrix});
+        rewriter.replaceOp(op, scope.getResults());
         return mlir::success();
     }
 
@@ -3978,6 +4169,15 @@ struct VyomaToStdPass
         declareRuntime("vy_array_size_fail",
                        {builder.getI64Type(), builder.getI32Type(), builder.getI32Type()}, {});
         declareRuntime("vy_zero_vector_fail", {builder.getI32Type(), builder.getI32Type()}, {});
+        declareRuntime("vy_eccentricity_fail", {builder.getI32Type(), builder.getI32Type()}, {});
+        declareRuntime("vy_frame_matrix", {builder.getF64Type(), pointerType}, {});
+        declareRuntime("vy_label_intern", {pointerType, builder.getI64Type()},
+                       {builder.getF64Type()});
+        declareRuntime("vy_label_ptr", {builder.getF64Type()}, {pointerType});
+        declareRuntime("vy_label_len", {builder.getF64Type()}, {builder.getI64Type()});
+        declareRuntime("vy_ground_angle_check",
+                       {builder.getI64Type(), builder.getF64Type(), builder.getI32Type(),
+                        builder.getI32Type()}, {});
         declareRuntime("vy_str_eq",
                        {pointerType, builder.getI64Type(), pointerType, builder.getI64Type()},
                        {builder.getI32Type()});
@@ -4073,7 +4273,8 @@ struct VyomaToStdPass
         patterns.add<ScalarArrayLiteralOpLowering>(ctx, typeConverter);
         patterns.add<FunctionCallOpLowering>(ctx, typeConverter);
         patterns.add<CollectionLengthCallOpLowering>(ctx);
-        patterns.add<GroundAssetGetFieldOpLowering, GroundAssetSetFieldOpLowering>(ctx);
+        patterns.add<GroundAssetGetFieldOpLowering>(ctx, typeConverter);
+        patterns.add<GroundAssetSetFieldOpLowering>(ctx);
         patterns.add<SatelliteGetFieldOpLowering, SatelliteSetFieldOpLowering>(
             ctx, typeConverter);
         patterns.add<SensorGetFieldOpLowering>(ctx);
@@ -4081,7 +4282,7 @@ struct VyomaToStdPass
                      FovGetFieldOpLowering>(ctx);
         patterns.add<VectorCallOpLowering>(ctx, typeConverter);
         patterns.add<DomainEqCallOpLowering>(ctx);
-        patterns.add<EnuCallOpLowering>(ctx);
+        patterns.add<EnuCallOpLowering, FromEnuCallOpLowering, RotateTransposeCallOpLowering>(ctx);
         patterns.add<DomainMethodCallOpLowering>(ctx, typeConverter);
         patterns.add<KeplerianCallOpLowering, CartesianStateCallOpLowering,
                      FovCallOpLowering>(ctx, typeConverter);

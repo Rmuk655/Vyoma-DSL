@@ -8,6 +8,6 @@ namespace vyoma::driver {
 
 bool emitLLVM(mlir::ModuleOp module, const char *driverPath,
               const std::string &outputPath, bool compileNative,
-              std::string &error);
+              const std::string &eopPath, std::string &error);
 
 }

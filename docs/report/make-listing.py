@@ -2,7 +2,7 @@
 """Build the section 10 source listing from one commit.
 
 Usage (from the repo root):  python3 docs/report/make-listing.py [REV]
-REV defaults to HEAD; use the final main commit for the submitted report.
+REV defaults to HEAD; use the final main commit for the published report.
 Writes docs/report/source-listing.html. Print it to PDF with any browser
 (Ctrl+P, or headless Edge/Chrome --print-to-pdf).
 Only committed content is listed, so local edits never leak in.

@@ -19,9 +19,10 @@ module {
     %zero = arith.constant 0 : index
     memref.store %component, %slice[%zero] : memref<1xf64, strided<[1], offset: 1>>
     %loaded = memref.load %slice[%zero] : memref<1xf64, strided<[1], offset: 1>>
-    %called = func.call @external(%loaded) : (f64) -> f64
 
+    // The call inside the branch keeps the scf.if from folding to a select.
     %result = scf.if %condition -> (f64) {
+      %called = func.call @external(%loaded) : (f64) -> f64
       scf.yield %called : f64
     } else {
       scf.yield %math_result_with_asin : f64

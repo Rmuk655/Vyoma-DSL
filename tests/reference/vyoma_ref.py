@@ -2,7 +2,7 @@
 """Independent numeric reference for Vyoma programs.
 
 Pure Python (no compiler code): two-body Kepler propagation, ECI to ECEF
-rotation (GMST), WGS84 station position and elevation. With --vyoma it
+rotation (IAU-76/FK5 precession, nutation, GMST), WGS84 station position and elevation. With --vyoma it
 compiles small Vyoma programs, runs them and compares the printed numbers
 with this reference.
 
@@ -71,10 +71,168 @@ def state(orbit, t):
     return pos, vel
 
 
+# IAU-1980 nutation series (106 terms): multipliers of l, l', F, D, Omega;
+# dpsi = (A + B*T) sin(arg), deps = (C + D*T) cos(arg), in 0.0001 arcsec.
+NUT80 = (
+    (0, 0, 0, 0, 1, -171996, -174.2, 92025, 8.9),
+    (0, 0, 2, -2, 2, -13187, -1.6, 5736, -3.1),
+    (0, 0, 2, 0, 2, -2274, -0.2, 977, -0.5),
+    (0, 0, 0, 0, 2, 2062, 0.2, -895, 0.5),
+    (0, 1, 0, 0, 0, 1426, -3.4, 54, -0.1),
+    (1, 0, 0, 0, 0, 712, 0.1, -7, 0),
+    (0, 1, 2, -2, 2, -517, 1.2, 224, -0.6),
+    (0, 0, 2, 0, 1, -386, -0.4, 200, 0),
+    (1, 0, 2, 0, 2, -301, 0, 129, -0.1),
+    (0, -1, 2, -2, 2, 217, -0.5, -95, 0.3),
+    (1, 0, 0, -2, 0, -158, 0, -1, 0),
+    (0, 0, 2, -2, 1, 129, 0.1, -70, 0),
+    (-1, 0, 2, 0, 2, 123, 0, -53, 0),
+    (1, 0, 0, 0, 1, 63, 0.1, -33, 0),
+    (0, 0, 0, 2, 0, 63, 0, -2, 0),
+    (-1, 0, 2, 2, 2, -59, 0, 26, 0),
+    (-1, 0, 0, 0, 1, -58, -0.1, 32, 0),
+    (1, 0, 2, 0, 1, -51, 0, 27, 0),
+    (2, 0, 0, -2, 0, 48, 0, 1, 0),
+    (-2, 0, 2, 0, 1, 46, 0, -24, 0),
+    (0, 0, 2, 2, 2, -38, 0, 16, 0),
+    (2, 0, 2, 0, 2, -31, 0, 13, 0),
+    (2, 0, 0, 0, 0, 29, 0, -1, 0),
+    (1, 0, 2, -2, 2, 29, 0, -12, 0),
+    (0, 0, 2, 0, 0, 26, 0, -1, 0),
+    (0, 0, 2, -2, 0, -22, 0, 0, 0),
+    (-1, 0, 2, 0, 1, 21, 0, -10, 0),
+    (0, 2, 0, 0, 0, 17, -0.1, 0, 0),
+    (0, 2, 2, -2, 2, -16, 0.1, 7, 0),
+    (-1, 0, 0, 2, 1, 16, 0, -8, 0),
+    (0, 1, 0, 0, 1, -15, 0, 9, 0),
+    (1, 0, 0, -2, 1, -13, 0, 7, 0),
+    (0, -1, 0, 0, 1, -12, 0, 6, 0),
+    (2, 0, -2, 0, 0, 11, 0, 0, 0),
+    (-1, 0, 2, 2, 1, -10, 0, 5, 0),
+    (1, 0, 2, 2, 2, -8, 0, 3, 0),
+    (0, -1, 2, 0, 2, -7, 0, 3, 0),
+    (0, 0, 2, 2, 1, -7, 0, 3, 0),
+    (1, 1, 0, -2, 0, -7, 0, 0, 0),
+    (0, 1, 2, 0, 2, 7, 0, -3, 0),
+    (-2, 0, 0, 2, 1, -6, 0, 3, 0),
+    (0, 0, 0, 2, 1, -6, 0, 3, 0),
+    (2, 0, 2, -2, 2, 6, 0, -3, 0),
+    (1, 0, 0, 2, 0, 6, 0, 0, 0),
+    (1, 0, 2, -2, 1, 6, 0, -3, 0),
+    (0, 0, 0, -2, 1, -5, 0, 3, 0),
+    (0, -1, 2, -2, 1, -5, 0, 3, 0),
+    (2, 0, 2, 0, 1, -5, 0, 3, 0),
+    (1, -1, 0, 0, 0, 5, 0, 0, 0),
+    (1, 0, 0, -1, 0, -4, 0, 0, 0),
+    (0, 0, 0, 1, 0, -4, 0, 0, 0),
+    (0, 1, 0, -2, 0, -4, 0, 0, 0),
+    (1, 0, -2, 0, 0, 4, 0, 0, 0),
+    (2, 0, 0, -2, 1, 4, 0, -2, 0),
+    (0, 1, 2, -2, 1, 4, 0, -2, 0),
+    (1, 1, 0, 0, 0, -3, 0, 0, 0),
+    (1, -1, 0, -1, 0, -3, 0, 0, 0),
+    (-1, -1, 2, 2, 2, -3, 0, 1, 0),
+    (0, -1, 2, 2, 2, -3, 0, 1, 0),
+    (1, -1, 2, 0, 2, -3, 0, 1, 0),
+    (3, 0, 2, 0, 2, -3, 0, 1, 0),
+    (-2, 0, 2, 0, 2, -3, 0, 1, 0),
+    (1, 0, 2, 0, 0, 3, 0, 0, 0),
+    (-1, 0, 2, 4, 2, -2, 0, 1, 0),
+    (1, 0, 0, 0, 2, -2, 0, 1, 0),
+    (-1, 0, 2, -2, 1, -2, 0, 1, 0),
+    (0, -2, 2, -2, 1, -2, 0, 1, 0),
+    (-2, 0, 0, 0, 1, -2, 0, 1, 0),
+    (2, 0, 0, 0, 1, 2, 0, -1, 0),
+    (3, 0, 0, 0, 0, 2, 0, 0, 0),
+    (1, 1, 2, 0, 2, 2, 0, -1, 0),
+    (0, 0, 2, 1, 2, 2, 0, -1, 0),
+    (1, 0, 0, 2, 1, -1, 0, 0, 0),
+    (1, 0, 2, 2, 1, -1, 0, 1, 0),
+    (1, 1, 0, -2, 1, -1, 0, 0, 0),
+    (0, 1, 0, 2, 0, -1, 0, 0, 0),
+    (0, 1, 2, -2, 0, -1, 0, 0, 0),
+    (0, 1, -2, 2, 0, -1, 0, 0, 0),
+    (1, 0, -2, 2, 0, -1, 0, 0, 0),
+    (1, 0, -2, -2, 0, -1, 0, 0, 0),
+    (1, 0, 2, -2, 0, -1, 0, 0, 0),
+    (1, 0, 0, -4, 0, -1, 0, 0, 0),
+    (2, 0, 0, -4, 0, -1, 0, 0, 0),
+    (0, 0, 2, 4, 2, -1, 0, 0, 0),
+    (0, 0, 2, -1, 2, -1, 0, 0, 0),
+    (-2, 0, 2, 4, 2, -1, 0, 1, 0),
+    (2, 0, 2, 2, 2, -1, 0, 0, 0),
+    (0, -1, 2, 0, 1, -1, 0, 0, 0),
+    (0, 0, -2, 0, 1, -1, 0, 0, 0),
+    (0, 0, 4, -2, 2, 1, 0, 0, 0),
+    (0, 1, 0, 0, 2, 1, 0, 0, 0),
+    (1, 1, 2, -2, 2, 1, 0, -1, 0),
+    (3, 0, 2, -2, 2, 1, 0, 0, 0),
+    (-2, 0, 2, 2, 2, 1, 0, -1, 0),
+    (-1, 0, 0, 0, 2, 1, 0, -1, 0),
+    (0, 0, -2, 2, 1, 1, 0, 0, 0),
+    (0, 1, 2, 0, 1, 1, 0, 0, 0),
+    (-1, 0, 4, 0, 2, 1, 0, 0, 0),
+    (2, 1, 0, -2, 0, 1, 0, 0, 0),
+    (2, 0, 0, 2, 0, 1, 0, 0, 0),
+    (2, 0, 2, -2, 1, 1, 0, -1, 0),
+    (2, 0, -2, 0, 1, 1, 0, 0, 0),
+    (1, -1, 0, -2, 0, 1, 0, 0, 0),
+    (-1, 0, 0, 1, 1, 1, 0, 0, 0),
+    (-1, -1, 0, 2, 1, 1, 0, 0, 0),
+    (0, 1, 0, 1, 0, 1, 0, 0, 0),
+)
+ARCSEC = DEG / 3600.0
+
+
+def rot(axis, angle):
+    """Frame rotation R1/R2/R3 (axis 0/1/2) as a 3x3 list."""
+    c, s = math.cos(angle), math.sin(angle)
+    r = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    i, j = (axis + 1) % 3, (axis + 2) % 3
+    r[i][i], r[i][j], r[j][i], r[j][j] = c, s, -s, c
+    return r
+
+
+def matmul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def frame_matrix(t):
+    """ECI (J2000) to ECEF: R3(GAST) N P, IAU-1976 precession, IAU-1980
+    nutation, IAU-1982 GMST plus the equation of the equinoxes; t used as
+    UT1 and TT, no polar motion."""
+    days = t / 86400.0
+    T = days / 36525.0
+    turn = 1296000.0
+    def arg(c0, c1, c2, c3, rev):
+        return (math.fmod(c0 + (c1 + (c2 + c3 * T) * T) * T, turn) + math.fmod(rev * T, 1.0) * turn) * ARCSEC
+    l = arg(485866.733, 715922.633, 31.310, 0.064, 1325.0)
+    lp = arg(1287099.804, 1292581.224, -0.577, -0.012, 99.0)
+    F = arg(335778.877, 295263.137, -13.257, 0.011, 1342.0)
+    D = arg(1072261.307, 1105601.328, -6.891, 0.019, 1236.0)
+    om = arg(450160.280, -482890.539, 7.455, 0.008, -5.0)
+    dpsi = deps = 0.0
+    for n in reversed(NUT80):
+        a = n[0] * l + n[1] * lp + n[2] * F + n[3] * D + n[4] * om
+        dpsi += (n[5] + n[6] * T) * math.sin(a)
+        deps += (n[7] + n[8] * T) * math.cos(a)
+    dpsi *= 1e-4 * ARCSEC
+    deps *= 1e-4 * ARCSEC
+    eps = (84381.448 + (-46.8150 + (-0.00059 + 0.001813 * T) * T) * T) * ARCSEC
+    zeta = (2306.2181 + (0.30188 + 0.017998 * T) * T) * T * ARCSEC
+    z = (2306.2181 + (1.09468 + 0.018203 * T) * T) * T * ARCSEC
+    theta = (2004.3109 + (-0.42665 - 0.041833 * T) * T) * T * ARCSEC
+    gmst = math.fmod(GMST_J2000_DEG + GMST_DEG_PER_DAY * days + (0.000387933 - T / 38710000.0) * T * T, 360.0)
+    gast = gmst * DEG + dpsi * math.cos(eps) + (0.00264 * math.sin(om) + 0.000063 * math.sin(2.0 * om)) * ARCSEC
+    m = rot(2, -zeta)
+    for axis, angle in ((1, theta), (2, -z), (0, eps), (2, -dpsi), (0, -(eps + deps)), (2, gast)):
+        m = matmul(rot(axis, angle), m)
+    return m
+
+
 def eci_to_ecef(v, t):
-    theta = math.fmod(GMST_J2000_DEG + GMST_DEG_PER_DAY * t / 86400.0, 360.0) * DEG
-    c, s = math.cos(theta), math.sin(theta)
-    return (c * v[0] + s * v[1], -s * v[0] + c * v[1], v[2])
+    m = frame_matrix(t)
+    return tuple(sum(m[i][k] * v[k] for k in range(3)) for i in range(3))
 
 
 def station_ecef(lat, lon, alt):
@@ -98,6 +256,8 @@ ORBIT = "Keplerian(a: 7000.0km, e: 0.05, i: 51.6deg, raan: 40.0deg, argp: 30.0de
 ORB = keplerian(7.0e6, 0.05, 51.6 * DEG, 40.0 * DEG, 30.0 * DEG, 10.0 * DEG)
 EPOCH = "2000-01-01T12:20:00Z"
 T = epoch_seconds(EPOCH)
+EPOCH_2026 = "2026-10-01T06:00:00Z"   # 27 years of precession
+T_2026 = epoch_seconds(EPOCH_2026)
 STATION = (0.0, 30.0 * DEG, 0.0)
 HEADER = (f"Orbit orbit = {ORBIT};\n"
           "Satellite sat = Satellite { orbit: orbit };\n"
@@ -108,6 +268,7 @@ def cases():
     pos_eci, _ = state(ORB, T)
     pos0, vel0 = state(ORB, ORB["t0"])
     ecef = eci_to_ecef(pos_eci, T)
+    ecef_2026 = eci_to_ecef(state(ORB, T_2026)[0], T_2026)
     return [
         ("eci_position", HEADER +
          "SpatialVector<Frame::ECI> p = sat.position(t);\n"
@@ -120,6 +281,9 @@ def cases():
         ("ecef_position", HEADER +
          "SpatialVector<Frame::ECEF> p = sat.position(t).in_frame(Frame::ECEF, t);\n"
          "print(p.x);\nprint(p.y);\nprint(p.z);\n", list(ecef)),
+        ("ecef_position_2026", HEADER.replace(EPOCH, EPOCH_2026) +
+         "SpatialVector<Frame::ECEF> p = sat.position(t).in_frame(Frame::ECEF, t);\n"
+         "print(p.x);\nprint(p.y);\nprint(p.z);\n", list(ecef_2026)),
         ("elevation", HEADER +
          "GroundStation gs = GroundStation { latitude: 0.0deg, longitude: 30.0deg, "
          "altitude: 0.0m, min_elevation: 10.0deg };\n"

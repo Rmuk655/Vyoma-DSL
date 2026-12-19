@@ -1,0 +1,9 @@
+Array<Array<Double>> m = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
+Double d = m.det();
+Array<Array<Double>> t = m.transpose();
+Array<Array<Double>> p = m.mult(m);
+Array<Array<Double>> i = t.inverse();
+SpatialVector<Frame::ECI> v = SpatialVector<Frame::ECI>(x: 1.0, y: 0.0, z: 0.0);
+SpatialVector<Frame::ECI> w = t.mult(v);
+Array<Array<Double>> ragged = [[1.0, 2.0], [3.0]];
+Double r = ragged.det();

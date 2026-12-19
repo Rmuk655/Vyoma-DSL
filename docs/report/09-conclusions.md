@@ -79,7 +79,7 @@ generators and the raw results (`results.json`, `accuracy.json`) are in the
 | Constants | `Earth.Mu = 398600.4418 km^3/s^2`, equatorial radius 6378.137 km, flattening 1/298.257223563 (same as Vyoma) |
 | Stations | on the ellipsoid with geodetic latitude; no light-time delay, aberration or refraction |
 | Access in GMAT | one `ContactLocator` per satellite, all stations as observers, step equal to the Vyoma step |
-| Epochs | Vyoma orbit elements are defined at J2000. GMAT gets the true anomaly at the window start in `EarthMJ2000Eq` and the epoch J2000 + t, where t is Vyoma's epoch value, so both tools use the same elapsed time and Earth rotation angle (see 9.3.4 for why) |
+| Epochs | Vyoma orbit elements are defined at J2000. GMAT gets the true anomaly at the window start in `EarthMJ2000Eq` and the epoch J2000 + t, where t is Vyoma's epoch value, so both tools use the same elapsed time (with the Gregorian calendar this is also the real UTC date) |
 | Timing | Vyoma compile and run measured separately, 5 repetitions, median. GMAT whole process, 3 repetitions, median. GMAT's empty-mission start-up time is 0.42 s |
 
 GMAT was set up with a non-default point-mass model so that both tools solve
@@ -153,26 +153,29 @@ has a closed form that the compiler can exploit with the passes of section 6.
 
 Propagated position of satellite 1, 1441 samples over 24 h at 60 s:
 
-| Epoch | Max ECI difference | Max ECEF difference | Cause of the ECEF gap |
-|---|---:|---:|---|
-| J2000 (2000-01-01 12:00) | 0.99 m | 0.34 km | GMAT adds nutation, polar motion and UT1−UTC; Vyoma uses one GMST angle |
-| Vyoma `2026-10-01` | 0.99 m | 45.7 km | Vyoma's ECI to ECEF rotation has no precession |
+| Epoch | Max ECI difference | Max ECEF difference, no EOP file | Max ECEF difference, with EOP file |
+|---|---:|---:|---:|
+| J2000 (2000-01-01 12:00) | 0.99 m | 0.18 km | 0.0010 km |
+| `2026-10-01` | 0.99 m | 0.061 km | 0.0010 km |
 
 Inertial positions agree to about 1 m after 24 h, so Vyoma's Kepler solver and
-constants match GMAT's integrator. Earth-fixed positions differ because GMAT
-applies the full IAU-76/FK5 reduction and Vyoma rotates by GMST only. At a 2026
-epoch, 26 years of precession is about 0.36°, or about 44 km at a radius of
-7000 km; 45.7 km was measured. This attribution rests on the size match; we
-did not switch precession off in GMAT to confirm it.
+constants match GMAT's integrator. Both tools apply the IAU-76/FK5 reduction.
+Without an Earth orientation (EOP) file the Earth-fixed gap is UT1−UTC (+0.355 s
+at J2000, 0.18 km of Earth rotation at 7000 km) and polar motion, which GMAT
+applies. Given GMAT's IERS file (`vyoma --eop <file>` or `VYOMA_EOP_FILE`),
+Vyoma applies both and the gap falls to 1.0 m, the same as the inertial gap.
+These rows were measured on 2026-12-19. Before the frame fix Vyoma rotated
+by GMST only and the gaps were 0.34 km at J2000 and 45.7 km at the 2026 epoch,
+the missing precession (section 9.3.7).
 
 Access windows (GMAT windows clipped to the scenario span):
 
 | Case | Vyoma passes / GMAT windows | First visible Vyoma sample minus GMAT start (s) | GMAT stop minus last Vyoma sample (s) | Visible time Vyoma / GMAT (s) |
 |---|---|---|---|---|
 | 01, J2000 epoch, 1 s step | 3 / 3 | 0.00 to 0.66 | 0.36 to 0.97 | 1209 / 1209.2 |
-| 01, example epoch, 60 s step | 3 / 3 | −5.6 to 61.2 | 8.7 to 38.2 | 1140 / 1096.6 |
+| 01, example epoch, 60 s step | 2 / 2 | 29.7 to 48.1 | 28.8 to 60.0 | 960 / 1006.6 |
 | 02, J2000 epoch, 30 s step | 7 / 10 (4 matched) | 4.7 to 24.9 | 1.8 to 19.5 | 3810 / 3774.4 |
-| 02, example epoch, 30 s step | 9 / 10 (5 matched) | 15.0 to 34.6 | 8.2 to 34.3 | 3630 / 3347.9 |
+| 02, example epoch, 30 s step | 7 / 10 (4 matched) | 0.2 to 10.8 | 4.8 to 26.9 | 3630 / 3600.0 |
 | large 100 × 10, J2000 | | | | 1,661,010 / 1,660,993 (0.001 %) |
 | medium 24 × 5, J2000 | | | | 199,260 / 199,253 (0.003 %) |
 | small 8 × 5, J2000 | | | | 16,320 / 16,126 (1.2 %) |
@@ -181,23 +184,21 @@ With a 1 s step every window edge of scenario 01 agrees with GMAT to within
 one step, which is the best a sampled edge can do. Slant range on the 464
 common samples differs by at most 165.6 m. In scenario 02, Vyoma prints
 visible samples without the satellite and station names, so overlapping passes
-of different pairs merge and only 4 or 5 windows can be matched one to one. At
-the example epoch, a pass can start up to 5.6 s earlier in Vyoma than in GMAT,
-which is consistent with the 45.7 km ECEF offset. For the benchmarks (epoch
+of different pairs merge and only 4 windows can be matched one to one. At
+the example epoch every edge agrees within one step (example-epoch rows
+measured on 2026-12-19; before the calendar and frame fixes a pass could start
+up to 5.6 s earlier in Vyoma than in GMAT). For the benchmarks (epoch
 J2000, no frame offset) the total visible time agrees to within 1.2 %; Vyoma's
 visible time is the number of visible samples times the step, so step
 quantization is the likely cause of the 1.2 % in the smallest case. That case
 was not investigated further.
 
-Vyoma reads dates with a simplified calendar of 30-day months
-(`vy_epoch_parse` in `runtime/vyoma_rt.c`). For `2026-10-01T00:00:00Z` it
-returns a time that is really 2026-09-27 06:17 UTC, 3.74 days early. Elapsed
-time from the orbit epoch is still consistent, so inertial positions are not
-affected, but Earth rotation, elevation and access windows for a named date
-are. This is why GMAT was given Vyoma's effective epoch above. A separate GMAT
-run at the real 2026-10-01 finds 2 passes in 24 h, the first 20,910 s after
-the window start; Vyoma reports 3 passes, the first at 0 s. A user who names a
-real date in Vyoma does not get that date's geometry.
+Until 2026-12 Vyoma read dates with a simplified calendar of 30-day months
+(`vy_epoch_parse` in `runtime/vyoma_rt.c`): `2026-10-01T00:00:00Z` landed 3.74
+days early, so a GMAT run at the real date found 2 passes, the first 20,910 s
+after the window start, while Vyoma reported 3 passes, the first at 0 s. Dates
+now use the Gregorian calendar, and at the real 2026-10-01 both tools find the
+same 2 passes (the example-epoch row above).
 
 ### 9.3.5 Errors found before the program runs
 
@@ -212,13 +213,14 @@ frame types and no sweep construct, so cases 1, 2 and 5 are analogues.
 | 3 | misspelled variable | compile error: `use of undeclared identifier 'slant_rnge'` | error when the script loads; nothing runs |
 | 4 | wrong argument type | compile error: `first argument to elevation() must be GroundStation or Target` | error at initialization, before propagation |
 | 5 | change an asset inside a sweep | compile error: `cannot assign to read-only variable 's'` | allowed by design; runs, exit 0 |
-| 6 | station latitude 94° | not detected; compiles and prints 114 meaningless "visible" samples | error when the script loads: latitude must be between −90 and 90 |
+| 6 | station latitude 94° | compile error: `field 'latitude' in GroundStation must be within -90deg and 90deg` | error when the script loads: latitude must be between −90 and 90 |
 
-Vyoma reports 5 of the 6 mistakes at compile time with a line and column.
+Vyoma reports all 6 mistakes at compile time with a line and column.
 GMAT stops on 3 of 6 before the run and runs the other 3. The two mistakes
 GMAT accepts silently, unit and frame mismatches, are the ones Vyoma's type
-system was designed for (sections 3 and 5). Case 6 is a gap in Vyoma: station
-coordinates are not range-checked.
+system was designed for (sections 3 and 5). For case 6 Vyoma checks constant
+coordinates at compile time; a computed latitude, or one read by
+`LoadGroundStations`, is checked when the program runs.
 
 ### 9.3.6 Deployment
 
@@ -253,7 +255,7 @@ The number of Vyoma samples equals the number of grid points that fall inside
 GMAT's windows (exactly at 60 s and 10 s, two off at 1 s). The 1.2 % difference
 is therefore sampling at a coarse step, not a geometry error.
 
-**Precession explains the Earth-fixed offset.** For scenario 02 at a 2026 epoch,
+**Precession explained the Earth-fixed offset (before the frame fix).** For scenario 02 at a 2026 epoch,
 Vyoma's inertial position agrees with GMAT's EarthMJ2000Eq to 0.001 km, and
 its Earth-fixed position differs from GMAT's EarthFixed by 12.1 to 45.7 km.
 GMAT's mean-of-date frame (MODEq) differs from MJ2000 by the same 45.7 km.
@@ -262,6 +264,8 @@ of GMAT's EarthFixed, and the fitted J2000-to-mean-of-date rotation is 0.374°
 (residual 2.3 m). Applying that rotation to Vyoma's output also leaves
 0.33 km. The missing precession is the whole 45.7 km; the remaining 0.33 km is
 nutation, polar motion and UT1, the same size as the 0.34 km seen at J2000.
+Vyoma now applies precession and nutation, and polar motion and UT1 when given
+an EOP file (section 9.3.4).
 
 **Effect of the two-body model.** The same orbits were propagated in GMAT
 with richer force models and compared with Vyoma's two-body positions
@@ -312,16 +316,16 @@ reported but not used in any ratio.
 
 | Aspect | Better tool | Evidence |
 |---|---|---|
-| Checking units, frames and read-only assets before the run | Vyoma | 5 of 6 seeded mistakes at compile time; GMAT 3 of 6 |
+| Checking units, frames and read-only assets before the run | Vyoma | 6 of 6 seeded mistakes at compile time; GMAT 3 of 6 |
 | Program size for parameter sweeps | Vyoma | 18 to 23 lines against 214 to 1915 |
 | Run time for sampled two-body access | Vyoma | 2.1× to 38.5× faster including a 1.5 s compile (104× for the 7-day GPS-like case); about 38× to 230× for the run phase |
 | Size of the deployed program | Vyoma | 30.8 KB binary against a 701 MB install |
 | Physical fidelity | GMAT | Vyoma is two-body only (477 to 1,030 km from a J2 orbit after one day in LEO); GMAT has harmonic gravity, drag, solar radiation pressure, third bodies, relativity |
-| Frames and time | GMAT | full IAU-76/FK5 reduction, Earth orientation data, leap seconds, TAI/TT/TDB; Vyoma is GMST-only (45.7 km offset at 2026) with a simplified calendar |
+| Frames and time | GMAT | full IAU-76/FK5 reduction, Earth orientation data, leap seconds, TAI/TT/TDB; Vyoma has the IAU-76/FK5 rotation and optional Earth orientation data (0.06 to 0.18 km without the file, 1.0 m with it) and no leap seconds |
 | Event precision | GMAT | root-found window edges, light-time and aberration options, horizon masks; Vyoma edges are quantized to the step |
 | Mission design | GMAT | maneuvers, targeters, optimizers, estimation; Vyoma has none |
-| Input range validation | GMAT | rejects latitude 94°; Vyoma accepts it |
-| Tooling and qualification | GMAT | GUI, 3D views, plots, MATLAB and Python APIs, flight qualification; Vyoma has a course test suite |
+| Input range validation | Tie | both reject a constant latitude of 94° and check loaded values |
+| Tooling and qualification | GMAT | GUI, 3D views, plots, MATLAB and Python APIs, flight qualification; Vyoma has a golden-file test suite |
 
 Vyoma is the better tool for what it was designed for: writing a short,
 statically checked sweep over many satellites and stations and running it
@@ -329,9 +333,10 @@ quickly, over short time spans in low Earth orbit (section 9.3.7 gives the drift
 fidelity or mission design. The comparison also found two Vyoma limitations
 that the test suite did not catch: the missing precession and the
 30-day-month calendar. The Python reference model used by the tests
-(`tests/reference/vyoma_ref.py`) also rotates by GMST only and copies the
-runtime's calendar rule, so the tests could
-not see either one. Both are now listed in section 3, §13 (K2 and K6).
+(`tests/reference/vyoma_ref.py`) also rotated by GMST only and copied the
+runtime's calendar rule, so the tests could not see either one. Both are
+fixed (2026-12), and the reference model now follows the IAU-76/FK5 reduction
+and the Gregorian calendar; section 3, §13 (K2 and K6) gives what remains.
 
 ### 9.3.9 Limits of this comparison
 
@@ -361,7 +366,7 @@ Removing general control flow (L20) looked like a loss at first, but it made
 the grammar smaller, removed whole groups of checker rules, and let `sweep`
 and `when` carry the meaning that the optimizer needs. Writing every decision
 into the evolution log, instead of rewriting the whitepaper, kept the
-reference manual, the tests and the viva answers consistent.
+reference manual and the tests consistent.
 
 **System architect.** The first plan was a parser without an AST, with the
 checks done in grammar actions (I7). It was replaced five days later by an AST

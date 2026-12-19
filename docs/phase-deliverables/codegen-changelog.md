@@ -33,7 +33,7 @@ Period: Oct 28 to Nov 12, 2026, branch `feature/vyoma-mlir-codegen`. Generated f
 |---|---|---|
 | Stale reads at -O2 | Done | Fixed at 0947745 (re-checked 2026-11-14 at -O0/-O1/-O2). Was: `vyoma.get_field` and `vyoma.index` are marked `[Pure]`, so CSE merges a read before `set_field`/`set_index` with the read after it. Whitepaper §3.5 prints `sat.orbit.vel.y` 7500 instead of 7515 after `sat.orbit` is reassigned; `a[0] = 5.0` then `a[0]` reads 1.0. Correct at -O0/-O1 |
 | `has_line_of_sight` inside a sweep at -O1/-O2 | Done | Fixed at 0947745 (re-checked 2026-11-14 at -O0/-O1/-O2). Was: Native compile fails: `Vyoma operation remains after standard lowering` (`vyoma.call`/`vyoma.lookup` left after O2 tabulation). Works at -O0 and with `--no-domain-opts`. Breaks the whitepaper's typical access program at the default level |
-| Reading a String `label` field (`g.label`, `s.label`) | Partly fixed | Rejected at `--check` since 6325617 (was: native compile failed); the spec allows reading it |
+| Reading a String `label` field (`g.label`, `s.label`) | Fixed | Read-only `String` (2026-12-19); was rejected at `--check` since 6325617 |
 | Compound assignment `+= -= *= /=` | Done | Fixed at 6325617. Was: operator applied twice (`x = 1; x += 10` printed 12) |
 | Sweep reduction at -O2 | Done | Fixed at 6325617. Was: the update was dropped at -O2 (printed 0) and applied twice at -O0/-O1 |
 | `.elevation` / `has_line_of_sight` in a fleet × network sweep at -O1/-O2 | Done | Fixed at 0947745 (re-checked 2026-11-14 at -O0/-O1/-O2). Was: `vyoma.lookup` indexed by `!vyoma.ground_asset` is not lowered; `tests/optimizations/O4/pass/01_elevation_strength_reduction.vy` fails to build natively |

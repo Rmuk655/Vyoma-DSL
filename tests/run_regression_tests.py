@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native optimizer regressions, including conservative visibility step skipping."""
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -259,6 +260,21 @@ sweep (i in indices) {
         runtime_error('c28_negative_size', 'Array<Int> v = [-3];\nArray<Int> a = Array<Int>(v[0], 0);\nprint(a[0]);\n', 'array size -3 is negative or too large')
         # C26: a missing file is an error, not an empty collection.
         runtime_error('c26_missing_file', 'GroundNetwork n = LoadGroundStations("' + str(work / 'missing.csv') + '");\nprint(n[0].latitude);\n', 'cannot open')
+        # C26: a JSON station file loads the same values as the CSV form; bad JSON is an error.
+        stations_csv = work / 'stations.csv'
+        stations_csv.write_text('17.4,78.5,500.0,5.0\n-33.9,18.4,0.0,10.0\n')
+        stations_json = work / 'stations.json'
+        stations_json.write_text('{"stations": [\n  {"name": "a", "latitude": 17.4, "longitude": 78.5, "altitude": 500.0, "min_elevation": 5.0},\n'
+                                 '  {"latitude": -33.9, "longitude": 18.4}\n]}\n')
+        def station_prog(path):
+            return ('GroundNetwork n = LoadGroundStations("' + str(path) + '");\n'
+                    'print(n[0].latitude);\nprint(n[0].altitude);\nprint(n[1].longitude);\nprint(n[1].min_elevation);\n')
+        assert outputs('c26_csv', station_prog(stations_csv)) == outputs('c26_json', station_prog(stations_json)), 'C26 JSON'
+        bad_json = work / 'bad.json'
+        bad_json.write_text('[{"latitude": 1.0,}]\n')
+        runtime_error('c26_bad_json', station_prog(bad_json), 'invalid ground-station JSON')
+        # C23: label of a collection is its variable name.
+        assert outputs('c23_label', fleet_lines + 'GroundNetwork net = LoadGroundStations("' + str(stations_csv) + '");\nprint(fleet.label);\nprint(net.label);\n').split() == ['fleet', 'net'], 'C23'
         # E8: inverse of a singular matrix.
         runtime_error('e8_singular', 'Array<Array<Double>> m = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];\nprint(m.inverse()[0][0]);\n', 'nonsingular')
         # E10: unit() of the zero vector.
@@ -266,6 +282,12 @@ sweep (i in indices) {
         # E13: a step of zero known only at run time.
         runtime_error('e13_zero_step', fleet_lines + 'Array<Double> a = [0.0];\nDuration d = a[0] * 1.0s;\nEpoch e0 = Epoch("2026-10-01T00:00:00Z");\n'
                       'TimeGrid w = e0 to e0 + 10.0s step d;\nsweep (s in fleet) over (t in w) {\n    print(t);\n}\n', 'step must be positive')
+        # E20: a TimeGrid whose start is not before its end, known only at run time.
+        runtime_error('e20_grid_order', fleet_lines + 'Array<Double> a = [20.0];\nDuration d = a[0] * 1.0s;\nEpoch e0 = Epoch("2026-10-01T00:00:00Z");\n'
+                      'TimeGrid w = e0 + d to e0 step 1.0s;\nsweep (s in fleet) over (t in w) {\n    print(t);\n}\n', 'start must be earlier than end')
+        # E14: Keplerian eccentricity known only at run time.
+        runtime_error('e14_eccentricity', 'Array<Double> v = [1.5];\nOrbit o = Keplerian(a: 7000.0km, e: v[0], i: 0.0deg, raan: 0.0deg, argp: 0.0deg, nu: 0.0deg);\n'
+                      'print(o.e);\n', 'eccentricity e must satisfy')
         # E14: WalkerDelta arguments known only at run time.
         runtime_error('e14_walker', 'Array<Int> v = [7];\nConstellation c = WalkerDelta(sats: v[0], planes: 3, inc: 53.0deg, alt: 550.0km);\n'
                       'print(c[0].position(Epoch("2026-10-01T00:00:00Z")).x);\n', 'WalkerDelta needs positive')
@@ -325,6 +347,16 @@ sweep (i in indices) {
         # E17: an out-of-range literal gives one error, no follow-on syntax error; a BOM is skipped.
         err = driver_error(['--check', write('e17_range', 'Int x = 99999999999999999999;\n')], 'integer out of range')
         assert 'syntax error' not in err, ('E17', err)
+        # E15: --dump-passes needs a mode that runs the passes.
+        driver_error(['--dump-passes', '--check', one], '--dump-passes needs')
+        # E20: lexical errors give one message each and no follow-on syntax error.
+        err = driver_error(['--check', write('e20_utf8', 'Int x = 1\u00e9;\n')], 'unknown character')
+        assert err.count('unknown character') == 1 and 'syntax error' not in err, ('E20 utf8', err)
+        for name, text, needle in [('e20_double', 'Double x = 1e999;\n', 'out of range'),
+                                   ('e20_escape', 'String s = "a\\q";\n', 'escape'),
+                                   ('e20_unit', 'Double x = 3.0parsec;\n', 'unit')]:
+            err = driver_error(['--check', write(name, text)], needle)
+            assert 'syntax error' not in err, (name, err)
         run([compiler, '--check', write('e17_bom', b'\xef\xbb\xbfprint(1);\n')])
         # E2: a constant index past a literal held in a never-reassigned variable warns at
         # compile time; the program is still accepted and the run-time check stops it.
@@ -335,7 +367,77 @@ sweep (i in indices) {
         e2_reassigned = 'Array<Double> masses = [1.0, 2.0, 3.0];\nmasses = [1.0, 2.0, 3.0, 4.0];\nprint(masses[3]);\n'
         check = subprocess.run([str(compiler), '--check', str(write('e2_reassigned', e2_reassigned))], capture_output=True, timeout=120)
         assert check.returncode == 0 and 'warning' not in check.stderr.decode(), ('E2 reassigned', check)
-        print('PASS bug-fix regressions (C2-C28, E1-E21)')
+        # K1: .label of Satellite, GroundStation and Target reads the constructor
+        # label; loaders give file labels or generated names.
+        labelled = ('GroundStation g = GroundStation { label: "SHAR", latitude: 13.7deg, longitude: 80.2deg };\n'
+                    'Target tg = Target { label: "Site", latitude: 1.0deg, longitude: 2.0deg };\n' + orbit_line +
+                    'Satellite s1 = Satellite { orbit: orb, label: "Sat-A" };\nprint(g.label);\nprint(tg.label);\nprint(s1.label);\n')
+        assert outputs('k1_label', labelled).split() == ['SHAR', 'Site', 'Sat-A'], 'K1 constructor'
+        named_csv = work / 'named.csv'
+        named_csv.write_text('17.4,78.5,500.0,5.0,Hyderabad\n-33.9,18.4,0.0,10.0\n')
+        named_tle = work / 'named.tle'
+        named_tle.write_text('\n'.join(['0 ISS (ZARYA)', l1a, l2, l1b, l2]) + '\n')
+        assert outputs('k1_tle', 'Constellation c = LoadTLE("' + str(named_tle) + '");\nprint(c[0].label);\nprint(c[1].label);\n').splitlines() == ['ISS (ZARYA)', '25544'], 'K1 TLE'
+        assert outputs('k1_loaders', 'GroundNetwork n = LoadGroundStations("' + str(named_csv) + '");\nprint(n[0].label);\nprint(n[1].label);\n'
+                       'Constellation w = WalkerDelta(sats: 2, planes: 1, inc: 53.0deg, alt: 550.0km);\nprint(w[1].label);\n').split() == ['Hyderabad', 'station-1', 'sat-1'], 'K1 loaders'
+        # K3: in_frame round trips for every frame pair.
+        frames = ('GroundStation g = GroundStation { latitude: 17.4deg, longitude: 78.5deg, altitude: 500.0m };\nEpoch e = Epoch("2026-10-01T00:00:00Z");\n'
+                  'SpatialVector<Frame::ECI> p = SpatialVector<Frame::ECI>(x: 7000000.0, y: 1000000.0, z: 2000000.0);\n'
+                  'SpatialVector<Frame::ECEF> f = p.in_frame(Frame::ECEF, e);\n'
+                  'SpatialVector<Frame::ENU> n = p.in_frame(Frame::ENU, g, e);\n'
+                  'print((f.in_frame(Frame::ECI, e) - p).magnitude());\n'
+                  'print((n.in_frame(Frame::ECI, g, e) - p).magnitude());\n'
+                  'print((f.in_frame(Frame::ENU, g).in_frame(Frame::ECEF, g) - f).magnitude());\n'
+                  'print((n.in_frame(Frame::ECEF, g) - f).magnitude());\n'
+                  'print((f.in_frame(Frame::ENU, g) - n).magnitude());\n'
+                  'print((f - p.in_frame(Frame::ECEF, e)).magnitude());\n'
+                  'print(f.magnitude() - p.magnitude());\n')
+        residuals = [abs(float(x)) for x in outputs('k3_frames', frames).split()]
+        assert len(residuals) == 7 and max(residuals) < 1e-6, ('K3', residuals)
+        # K7: latitude and longitude known only at run time.
+        runtime_error('k7_latitude', 'Array<Double> v = [95.0];\nGroundStation g = GroundStation { latitude: v[0] * 1.0deg, longitude: 0.0deg };\nprint(g.latitude);\n',
+                      'latitude 95 deg must be within -90deg and 90deg at line 2')
+        runtime_error('k7_longitude', 'Array<Double> v = [400.0];\nGroundStation g = GroundStation { latitude: 0.0deg, longitude: 0.0deg };\ng.longitude = v[0] * 1.0deg;\nprint(g.longitude);\n',
+                      'longitude 400 deg must be within -360deg and 360deg at line 3')
+        bad_csv = work / 'bad_angle.csv'
+        bad_csv.write_text('17.4,78.5,500.0,5.0\n95.0,18.4,0.0,10.0\n')
+        runtime_error('k7_file', station_prog(bad_csv), 'station 2 has latitude 95 deg')
+        # K5: a shape that may change keeps the run-time check.
+        assert outputs('k5_reshaped', 'Array<Array<Double>> m = [[1.0, 2.0, 3.0]];\nm = [[2.0, 0.0], [0.0, 3.0]];\nprint(m.det());\n').split()[0].startswith('6'), 'K5 reshaped'
+        runtime_error('k5_runtime', 'Array<Array<Double>> m = [[1.0, 2.0, 3.0]];\nm = [[4.0, 5.0, 6.0]];\nprint(m.det());\n', 'square')
+        # K2: Earth orientation data from VYOMA_EOP_FILE or --eop; without it the output is unchanged.
+        eop = work / 'eop.txt'
+        eop.write_text('2026  9 30  61313   0.200000   0.300000   0.1000000   0.0010000   0.000000   0.000000\n'
+                       '2026 10  1  61314   0.200000   0.300000   0.1000000   0.0010000   0.000000   0.000000\n'
+                       '2026 10  2  61315   0.200000   0.300000   0.1000000   0.0010000   0.000000   0.000000\n')
+        eop_prog = write('k2_eop', 'SpatialVector<Frame::ECI> p = SpatialVector<Frame::ECI>(x: 7000000.0, y: 0.0, z: 0.0);\n'
+                         'SpatialVector<Frame::ECEF> f = p.in_frame(Frame::ECEF, Epoch("2026-10-01T06:00:00Z"));\nprint(f.x);\nprint(f.y);\nprint(f.z);\n')
+        run([compiler, '-o', binary, eop_prog])
+        plain = [float(x) for x in run([binary]).split()]
+        with_env = subprocess.run([str(binary)], capture_output=True, timeout=120, env={**os.environ, 'VYOMA_EOP_FILE': str(eop)})
+        assert with_env.returncode == 0, ('K2 env', with_env.stderr)
+        corrected = [float(x) for x in with_env.stdout.split()]
+        shift = sum((a - b) ** 2 for a, b in zip(plain, corrected)) ** 0.5
+        # 0.1 s of UT1-UTC turns the Earth by about 51 m at 7000 km; polar motion adds about 12 m.
+        assert 40.0 < shift < 70.0, ('K2 shift', shift)
+        run([compiler, '--eop', eop, '-o', binary, eop_prog])
+        assert [float(x) for x in run([binary]).split()] == corrected, 'K2 --eop'
+        missing = subprocess.run([str(binary)], capture_output=True, timeout=120, env={**os.environ, 'VYOMA_EOP_FILE': str(work / 'none.txt')})
+        assert missing.returncode != 0 and b'cannot open Earth orientation file' in missing.stderr, ('K2 missing', missing.stderr)
+        driver_error(['--eop', eop, '--emit-llvm', eop_prog], '--eop is supported only with native compilation')
+        # K6: signed Int overflow is a run-time error, and a compile-time error for constants.
+        for name, text, line in [('k6_add', 'Array<Int> v = [9223372036854775807];\nprint(v[0] + 1);\n', 2),
+                                 ('k6_sub', 'Array<Int> v = [-9223372036854775807];\nInt x = 0;\nx = v[0] - 2;\nprint(x);\n', 3),
+                                 ('k6_mul', 'Array<Int> v = [4611686018427387904];\nprint(v[0] * 2);\n', 2),
+                                 ('k6_neg', 'Array<Int> v = [-9223372036854775807];\nInt m = v[0] - 1;\nprint(-m);\n', 3),
+                                 ('k6_div', 'Array<Int> v = [-9223372036854775807, -1];\nInt m = v[0] - 1;\nprint(m / v[1]);\n', 3)]:
+            runtime_error(name, text, 'Int overflow at line ' + str(line))
+        assert outputs('k6_no_overflow', 'Array<Int> v = [9223372036854775806, -9223372036854775807];\nprint(v[0] + 1);\nprint(v[1] - 1 + 1);\nprint(v[0] * -1);\n').split() == \
+            ['9223372036854775807', '-9223372036854775807', '-9223372036854775806'], 'K6 no overflow'
+        const_ovf = write('k6_constant', 'Int x = 9223372036854775807 * 2;\nprint(x);\n')
+        assert driver_error(['--check', const_ovf], 'error: Int overflow in constant expression').startswith('1:'), 'K6 constant'
+        driver_error(['-o', binary, const_ovf], 'Int overflow in constant expression')
+        print('PASS bug-fix regressions (C2-C28, E1-E21, K1-K7)')
     print('all regression tests passed')
 
 

@@ -15,6 +15,8 @@
 #include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
 #include "mlir/Conversion/VectorToLLVM/ConvertVectorToLLVMPass.h"
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
+#include "mlir/Dialect/Bufferization/IR/Bufferization.h"
+#include "mlir/Dialect/Bufferization/Pipelines/Passes.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
@@ -48,6 +50,7 @@ struct ConvertStandardToLLVMPass
 
     void getDependentDialects(mlir::DialectRegistry& registry) const override {
         registry.insert<mlir::affine::AffineDialect,
+                        mlir::bufferization::BufferizationDialect,
                         mlir::cf::ControlFlowDialect,
                         mlir::func::FuncDialect,
                         mlir::memref::MemRefDialect,
@@ -56,6 +59,11 @@ struct ConvertStandardToLLVMPass
 
     void runOnOperation() override {
         mlir::OpPassManager pipeline(mlir::ModuleOp::getOperationName());
+
+        // Free every memref.alloc (tabulation buffers, matrix results,
+        // array temporaries) once it is dead; without this a long sweep leaks.
+        mlir::bufferization::buildBufferDeallocationPipeline(
+            pipeline, mlir::bufferization::BufferDeallocationPipelineOptions());
 
         // Structured ops first: affine and scf become plain branches, math
         // ops become LLVM intrinsics or libm calls, memrefs become pointers.

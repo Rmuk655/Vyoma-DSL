@@ -647,7 +647,7 @@ public:
                 returnValue = builder.create<mlir::arith::NegFOp>(l, v);
             } else if (ty.isSignlessInteger() && !ty.isInteger(1)) {
                 auto zero = builder.create<mlir::arith::ConstantIntOp>(l, 0, ty.getIntOrFloatBitWidth());
-                returnValue = builder.create<mlir::arith::SubIOp>(l, zero, v);
+                returnValue = checkedIntOp(l, BinOp::Sub, zero, v);
             } else if (isSpatialVectorType(ty)) {
                 returnValue = emit1(
                     opname::Call, l, ty, {v},
@@ -792,8 +792,8 @@ public:
             if (!isFloat) {
                 // Int division and remainder: a zero divisor is a runtime error
                 // (vy_div_zero prints the position and exits). INT64_MIN / -1
-                // wraps like other Int overflow: divide by 1 instead (MIN / 1 = MIN
-                // = -MIN wrapped, MIN % 1 = 0).
+                // overflows: a runtime error for /. For % the result is 0, so
+                // divide by 1 instead (MIN % 1 = 0) to avoid the hardware trap.
                 if (std::is_same_v<IOp, mlir::arith::DivSIOp> || std::is_same_v<IOp, mlir::arith::RemSIOp>) {
                     const unsigned width = rhs.getType().getIntOrFloatBitWidth();
                     mlir::Value zero = builder.create<mlir::arith::ConstantIntOp>(l, 0, width);
@@ -818,9 +818,16 @@ public:
                     mlir::Value overflow = builder.create<mlir::arith::AndIOp>(l,
                         builder.create<mlir::arith::CmpIOp>(l, mlir::arith::CmpIPredicate::eq, lhs, minValue),
                         builder.create<mlir::arith::CmpIOp>(l, mlir::arith::CmpIPredicate::eq, rhs, minusOne));
+                    if (std::is_same_v<IOp, mlir::arith::DivSIOp>)
+                        emitIntOverflowCheck(l, overflow);
                     mlir::Value divisor = builder.create<mlir::arith::SelectOp>(l, overflow, one, rhs);
                     return builder.create<IOp>(l, lhs, divisor).getResult();
                 }
+            }
+            if (!isFloat && !lhs.getType().isInteger(1)) {
+                if (std::is_same_v<IOp, mlir::arith::AddIOp>) return checkedIntOp(l, BinOp::Add, lhs, rhs);
+                if (std::is_same_v<IOp, mlir::arith::SubIOp>) return checkedIntOp(l, BinOp::Sub, lhs, rhs);
+                if (std::is_same_v<IOp, mlir::arith::MulIOp>) return checkedIntOp(l, BinOp::Mul, lhs, rhs);
             }
             return isFloat ? builder.create<FOp>(l, lhs, rhs).getResult()
                            : builder.create<IOp>(l, lhs, rhs).getResult();
@@ -885,6 +892,16 @@ public:
 
     void visit(AttributeAccessNode* node) override {
         mlir::Location l = locOf(node);
+        // Constellation/GroundNetwork label: the variable name (whitepaper 2.4).
+        const semantic::Type* collType = node->object->semantic_type;
+        if (node->field == "label" && collType &&
+            (collType->kind == K::Constellation || collType->kind == K::GroundNetwork)) {
+            if (IdentifierNode* id = findIdentifier(node->object)) {
+                returnValue = emit1(opname::ConstString, l, opaque("string"), {},
+                                    {builder.getNamedAttr("value", builder.getStringAttr(id->name))});
+                return;
+            }
+        }
         mlir::Value obj = evalValue(node->object);
         mlir::Type ty = lowerType(node->semantic_type, l);
         if (!obj || !ty) return;
@@ -949,42 +966,79 @@ public:
                 return;
             }
 
-            // ECEF-to-ENU conversion anchored at a GroundStation or Target
-            if (receiverType->frame == semantic::FrameKind::ECEF &&
-                resultType->frame == semantic::FrameKind::ENU && args.size() == 2) {
-                // args[0] is the Frame::ENU symbol, args[1] the ground asset
-                auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
-                returnValue = emit1(opname::Call, l, results[0], {obj, args[1]},
-                                    {builder.getNamedAttr("callee", builder.getStringAttr("to_enu")),
-                                     builder.getNamedAttr("arg_names", emptyNames)});
-                return;
-            }
-
-            if (receiverType->frame != semantic::FrameKind::ECI ||
-                resultType->frame != semantic::FrameKind::ECEF) {
-                fail(l) << "MLIR generation currently supports only ECI-to-ECEF "
-                           "in_frame() conversions";
-                return;
-            }
-
+            // Each conversion goes through ECEF: ECI <-> ECEF uses the frame
+            // matrix at the Epoch argument (its transpose for ECEF to ECI) and
+            // ECEF <-> ENU the GroundStation or Target argument.
+            using semantic::FrameKind;
+            const FrameKind source = receiverType->frame;
+            const FrameKind target = resultType->frame;
             mlir::Value epoch;
-            for (size_t i = 0; i < node->args.size() && i < args.size(); ++i) {
+            mlir::Value station;
+            for (size_t i = 1; i < node->args.size() && i < args.size(); ++i) {
                 const auto* argType =
                     node->args[i]->value ? node->args[i]->value->semantic_type : nullptr;
-                if (argType && argType->kind == K::Epoch) {
+                if (!argType) continue;
+                if (argType->kind == K::Epoch && !epoch)
                     epoch = coerce(l, args[i], builder.getF64Type());
-                    break;
-                }
+                else if ((argType->kind == K::GroundStation || argType->kind == K::Target ||
+                          argType->kind == K::GroundAsset) && !station)
+                    station = args[i];
             }
-
-            if (!epoch) {
-                fail(l) << "ECI-to-ECEF in_frame() conversion requires an Epoch argument";
+            const bool known = [](FrameKind f) {
+                return f == FrameKind::ECI || f == FrameKind::ECEF || f == FrameKind::ENU;
+            }(source) && (target == FrameKind::ECI || target == FrameKind::ECEF ||
+                          target == FrameKind::ENU);
+            if (!known) {
+                fail(l) << "in_frame() supports only Frame::ECI, Frame::ECEF and Frame::ENU";
                 return;
             }
+            if ((source == FrameKind::ECI) != (target == FrameKind::ECI) && !epoch) {
+                fail(l) << "in_frame() conversion to or from ECI requires an Epoch argument";
+                return;
+            }
+            if ((source == FrameKind::ENU) != (target == FrameKind::ENU) && !station) {
+                fail(l) << "in_frame() conversion to or from ENU requires a GroundStation or Target";
+                return;
+            }
+            auto emptyNames = builder.getArrayAttr({builder.getStringAttr(""), builder.getStringAttr("")});
+            auto call = [&](llvm::StringRef callee, mlir::Value a, mlir::Value b) {
+                return emit1(opname::Call, l, results[0], {a, b},
+                             {builder.getNamedAttr("callee", builder.getStringAttr(callee)),
+                              builder.getNamedAttr("arg_names", emptyNames)});
+            };
+            auto frameMatrix = [&]() { return emit1(opname::FrameMatrix, l, opaque("matrix"), {epoch}); };
 
-            mlir::Type matTy = opaque("matrix");
-            mlir::Value mat = emit1(opname::FrameMatrix, l, matTy, {epoch});
-            returnValue = emit1(opname::Rotate, l, results[0], {mat, obj});
+            // Step 1: to ECEF.
+            mlir::Value value = obj;
+            if (source == FrameKind::ECI) {
+                if (target == FrameKind::ECEF) {
+                    returnValue = emit1(opname::Rotate, l, results[0], {frameMatrix(), obj});
+                    return;
+                }
+                // ECI to ENU: the ECEF intermediate has the ECEF vector type.
+                value = emit1(opname::Rotate, l,
+                              opaque("vector<ecef>"),
+                              {frameMatrix(), obj});
+                if (!value) return;
+            } else if (source == FrameKind::ENU) {
+                if (target == FrameKind::ECEF) {
+                    returnValue = call("from_enu", obj, station);
+                    return;
+                }
+                value = emit1(opname::Call, l,
+                              opaque("vector<ecef>"),
+                              {obj, station},
+                              {builder.getNamedAttr("callee", builder.getStringAttr("from_enu")),
+                               builder.getNamedAttr("arg_names", emptyNames)});
+                if (!value) return;
+            }
+            // Step 2: from ECEF to the target.
+            if (target == FrameKind::ENU)
+                returnValue = call("to_enu", value, station);
+            else if (target == FrameKind::ECI)
+                returnValue = call("rotate_transpose", frameMatrix(), value);
+            else
+                returnValue = value;
             return;
         }
 
@@ -1186,6 +1240,69 @@ private:
         auto function = builder.create<mlir::func::FuncOp>(builder.getUnknownLoc(), "vy_div_zero", type);
         function.setPrivate();
         return function;
+    }
+
+    // Private declaration of the runtime's `void vy_int_overflow_fail(i32 line, i32 col)`.
+    mlir::func::FuncOp intOverflowFunction() {
+        if (auto existing = module->lookupSymbol<mlir::func::FuncOp>("vy_int_overflow_fail"))
+            return existing;
+        mlir::OpBuilder::InsertionGuard guard(builder);
+        builder.setInsertionPointToStart(module->getBody());
+        auto type = builder.getFunctionType({builder.getI32Type(), builder.getI32Type()}, {});
+        auto function = builder.create<mlir::func::FuncOp>(builder.getUnknownLoc(), "vy_int_overflow_fail", type);
+        function.setPrivate();
+        return function;
+    }
+
+    // Signed Int overflow is a runtime error: when `overflow` is true, report
+    // the source position and exit (vy_int_overflow_fail).
+    void emitIntOverflowCheck(mlir::Location l, mlir::Value overflow) {
+        auto ifOp = builder.create<mlir::scf::IfOp>(l, overflow, /*withElse=*/false);
+        mlir::OpBuilder::InsertionGuard guard(builder);
+        builder.setInsertionPointToStart(ifOp.thenBlock());
+        int32_t line = 0, column = 0;
+        if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(l)) {
+            line = static_cast<int32_t>(fileLoc.getLine());
+            column = static_cast<int32_t>(fileLoc.getColumn());
+        }
+        builder.create<mlir::func::CallOp>(l, intOverflowFunction(), mlir::ValueRange{
+            builder.create<mlir::arith::ConstantIntOp>(l, line, 32),
+            builder.create<mlir::arith::ConstantIntOp>(l, column, 32)});
+    }
+
+    // a + b, a - b, a * b on Int with the overflow check. The test uses plain
+    // arith ops (sign bits of the operands and result; the high half of the
+    // 128-bit product for *), which LLVM folds to a flag test.
+    mlir::Value checkedIntOp(mlir::Location l, BinOp op, mlir::Value a, mlir::Value b) {
+        using IP = mlir::arith::CmpIPredicate;
+        const unsigned width = a.getType().getIntOrFloatBitWidth();
+        mlir::Value zero = builder.create<mlir::arith::ConstantIntOp>(l, 0, width);
+        mlir::Value result, overflow;
+        if (op == BinOp::Mul) {
+            auto product = builder.create<mlir::arith::MulSIExtendedOp>(l, a, b);
+            result = product.getLow();
+            mlir::Value shift = builder.create<mlir::arith::ConstantIntOp>(l, width - 1, width);
+            mlir::Value sign = builder.create<mlir::arith::ShRSIOp>(l, result, shift);
+            overflow = builder.create<mlir::arith::CmpIOp>(l, IP::ne, product.getHigh(), sign);
+        } else {
+            mlir::Value signs;
+            if (op == BinOp::Add) {
+                result = builder.create<mlir::arith::AddIOp>(l, a, b);
+                // Overflow iff a and b have the same sign and the result's differs.
+                signs = builder.create<mlir::arith::AndIOp>(l,
+                    builder.create<mlir::arith::XOrIOp>(l, a, result),
+                    builder.create<mlir::arith::XOrIOp>(l, b, result));
+            } else {
+                result = builder.create<mlir::arith::SubIOp>(l, a, b);
+                // Overflow iff a and b differ in sign and the result's differs from a's.
+                signs = builder.create<mlir::arith::AndIOp>(l,
+                    builder.create<mlir::arith::XOrIOp>(l, a, b),
+                    builder.create<mlir::arith::XOrIOp>(l, a, result));
+            }
+            overflow = builder.create<mlir::arith::CmpIOp>(l, IP::slt, signs, zero);
+        }
+        emitIntOverflowCheck(l, overflow);
+        return result;
     }
 
     mlir::Location locOf(const ASTNode* n) {

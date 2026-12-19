@@ -146,6 +146,9 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
         double v = strtod(yytext, nullptr);
         if (isinf(v)) {
             lex_error(vyoma_line, vyoma_col, "number out of range '%s'", yytext);
+            // Placeholder token, as for an out-of-range Int: no follow-on syntax error.
+            vyoma_lval.double_val = 0.0;
+            return TOK_DOUBLE_LIT;
         } else {
             vyoma_lval.double_val = v;
             return TOK_DOUBLE_LIT;
@@ -159,15 +162,17 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
         const UnitInfo* u = find_unit(suffix);
         if (!u) {
             lex_error(vyoma_line, vyoma_col, "unknown unit '%s'", suffix);
+            // Placeholder: the bare number.
+            vyoma_lval.double_val = isinf(v) ? 0.0 : v;
+            return TOK_DOUBLE_LIT;
         } else {
             if (isinf(v)) {
                 lex_error(vyoma_line, vyoma_col, "number out of range '%s'", yytext);
+                v = 0.0;
             }
-            else{
-                vyoma_lval.unit_val.value = v;
-                vyoma_lval.unit_val.unit  = u->unit;
-                return u->token;
-            }
+            vyoma_lval.unit_val.value = v;
+            vyoma_lval.unit_val.unit  = u->unit;
+            return u->token;
         }
     }
 {DIGIT}+            {
@@ -186,7 +191,6 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
 
 \"([^\"\\\n]|\\.)*\"  {
         std::string out;
-        bool ok = true;
         for (int i = 1; i < yyleng - 1; i++) {
             char c = yytext[i];
             if (c != '\\') { out += c; continue; }
@@ -198,17 +202,19 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
                 case 't':  out += '\t'; break;
                 default:
                     lex_error(vyoma_line, vyoma_col + i - 1, "bad escape '\\%c' in string", e);
-                    ok = false;
             }
         }
-        if (ok) {
-            char* p = (char*)malloc(out.size() + 1);
-            memcpy(p, out.c_str(), out.size() + 1);
-            vyoma_lval.str_val = p;
-            return TOK_STRING_LIT;
-        }
+        // After a bad escape the string is still a (placeholder) token.
+        char* p = (char*)malloc(out.size() + 1);
+        memcpy(p, out.c_str(), out.size() + 1);
+        vyoma_lval.str_val = p;
+        return TOK_STRING_LIT;
     }
-\"([^\"\\\n]|\\.)*\\?  { lex_error(vyoma_line, vyoma_col, "unterminated string"); }
+\"([^\"\\\n]|\\.)*\\?  {
+        lex_error(vyoma_line, vyoma_col, "unterminated string");
+        vyoma_lval.str_val = strdup("");
+        return TOK_STRING_LIT;
+    }
 
 {ID}                { vyoma_lval.str_val = strdup(yytext); return TOK_IDENT; }
 
@@ -244,6 +250,7 @@ DOUBLE  ({DIGIT}+\.{DIGIT}+({EXP})?)|({DIGIT}+{EXP})
 "["                 { return TOK_LBRACKET; }
 "]"                 { return TOK_RBRACKET; }
 
+[\xC2-\xF4][\x80-\xBF]{1,3}  { lex_error(vyoma_line, vyoma_col, "unknown character '%s'", yytext); }
 .                   { lex_error(vyoma_line, vyoma_col, "unknown character '%s'", yytext); }
 
 %%

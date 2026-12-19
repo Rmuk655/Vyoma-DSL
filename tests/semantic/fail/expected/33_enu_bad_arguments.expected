@@ -1,3 +1,3 @@
-4:31: error: in_frame(Frame::ENU, ...) requires a SpatialVector<Frame::ECEF>, got 'SpatialVector<Frame::ECI>'
+4:31: error: ECI-to-ENU in_frame() conversion requires an Epoch argument
 5:31: error: second argument to in_frame(Frame::ENU, ...) must be GroundStation or Target, got 'Epoch'
 2 semantic error(s)

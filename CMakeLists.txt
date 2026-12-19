@@ -20,6 +20,11 @@ if(VYOMA_BUILD_BACKEND)
     if(NOT LLVM_VERSION_MAJOR EQUAL 21)
         message(FATAL_ERROR "Vyoma requires LLVM 21, found LLVM ${LLVM_VERSION_MAJOR}")
     endif()
+    # conda-forge's MLIRConfigVersion.cmake leaves the version empty (found as 0). MLIRConfig.cmake
+    # itself requires the exact LLVM version it was built with, so the LLVM version is MLIR's.
+    if(NOT MLIR_VERSION_MAJOR)
+        set(MLIR_VERSION_MAJOR ${LLVM_VERSION_MAJOR})
+    endif()
     if(NOT MLIR_VERSION_MAJOR EQUAL 21)
         message(FATAL_ERROR "Vyoma requires MLIR 21, found MLIR ${MLIR_VERSION_MAJOR}")
     endif()
@@ -114,6 +119,9 @@ if(VYOMA_BUILD_BACKEND)
     mlir_target_link_libraries(vyoma_lowering PUBLIC
         MLIRArithDialect
         MLIRArithToLLVM
+        MLIRBufferizationDialect
+        MLIRBufferizationPipelines
+        MLIRBufferizationTransforms
         MLIRControlFlowDialect
         MLIRControlFlowToLLVM
         MLIRFuncToLLVM

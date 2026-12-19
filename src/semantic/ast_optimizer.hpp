@@ -9,11 +9,31 @@
 #include <sstream>
 #include <limits>
 #include <unordered_map>
+#include <vector>
 
 namespace vyoma::semantic {
 
 class ASTOptimizer {
+public:
+    struct FoldError {
+        int line;
+        int col;
+        std::string message;
+    };
+
+    // Constant Int expressions whose value does not fit in 64 bits.
+    static std::vector<FoldError>& fold_errors() {
+        static std::vector<FoldError> errors;
+        return errors;
+    }
+
 private:
+    static ExprNode* int_overflow(const ExprNode* expr) {
+        fold_errors().push_back(
+            {expr->line, expr->col, "Int overflow in constant expression"});
+        return nullptr;
+    }
+
     static bool numeric_literal(const ExprNode* expr, double& value) {
         const auto* literal = dynamic_cast<const LiteralNode*>(expr);
         if (!literal) return false;
@@ -112,19 +132,20 @@ private:
                 switch (binary->op) {
                 case BinOp::Add:
                     if (__builtin_add_overflow(a, b, &result))
-                        return nullptr;
+                        return int_overflow(binary);
                     break;
                 case BinOp::Sub:
                     if (__builtin_sub_overflow(a, b, &result))
-                        return nullptr;
+                        return int_overflow(binary);
                     break;
                 case BinOp::Mul:
                     if (__builtin_mul_overflow(a, b, &result))
-                        return nullptr;
+                        return int_overflow(binary);
                     break;
                 case BinOp::Div:
-                    if (b == 0 ||
-                        (a == std::numeric_limits<long long>::min() && b == -1))
+                    if (a == std::numeric_limits<long long>::min() && b == -1)
+                        return int_overflow(binary);
+                    if (b == 0)
                         return nullptr;
                     result = a / b;
                     break;

@@ -66,7 +66,7 @@ module {
         "vyoma.print"(%38) <{type_name = "val"}> : (f64) -> ()
       } {schedule_level = 2 : i64, skip_guard}
       vyoma.yield
-    }) {skip_min_el = 0.17453292519943295 : f64, skip_rate = 0.013114391180501134 : f64} : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
+    }) {skip_min_el = 0.17453292519943295 : f64, skip_rate = 0.013114392317829513 : f64} : (!vyoma.constellation, !vyoma.ground_network, !vyoma.timegrid) -> ()
     return %c0_i32 : i32
   }
 }

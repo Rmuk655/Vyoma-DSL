@@ -2,7 +2,7 @@
 +scf.for
 -memref.copy
 +memref.load
-+cf.cond_br
++scf.if
 +call @vy_bounds_check_fail
 -vyoma.index
 -vyoma.set_index

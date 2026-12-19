@@ -40,17 +40,36 @@ int64_t getStaticCollectionSize(mlir::Value collection) {
     return -1;
 }
 
-// Private declaration of the runtime's `void vy_step_fail(i32 line, i32 col)`.
-mlir::func::FuncOp stepFailFunction(mlir::Operation* op, mlir::PatternRewriter& rewriter) {
+// Private declaration of a runtime failure `void name(i32 line, i32 col)`
+// (vy_step_fail, vy_timegrid_order_fail).
+mlir::func::FuncOp failFunction(mlir::Operation* op, mlir::PatternRewriter& rewriter,
+                                llvm::StringRef name) {
     auto module = op->getParentOfType<mlir::ModuleOp>();
-    if (auto existing = module.lookupSymbol<mlir::func::FuncOp>("vy_step_fail"))
+    if (auto existing = module.lookupSymbol<mlir::func::FuncOp>(name))
         return existing;
     mlir::OpBuilder::InsertionGuard guard(rewriter);
     rewriter.setInsertionPointToStart(module.getBody());
     auto type = rewriter.getFunctionType({rewriter.getI32Type(), rewriter.getI32Type()}, {});
-    auto function = rewriter.create<mlir::func::FuncOp>(module.getLoc(), "vy_step_fail", type);
+    auto function = rewriter.create<mlir::func::FuncOp>(module.getLoc(), name, type);
     function.setPrivate();
     return function;
+}
+
+// Calls `name(line, col)` when `condition` holds.
+void emitRuntimeCheck(mlir::Operation* op, mlir::PatternRewriter& rewriter, mlir::Location loc,
+                      mlir::Value condition, llvm::StringRef name) {
+    auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, condition, /*withElse=*/false);
+    mlir::OpBuilder::InsertionGuard guard(rewriter);
+    rewriter.setInsertionPointToStart(ifOp.thenBlock());
+    int32_t line = 0, column = 0;
+    if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
+        line = static_cast<int32_t>(fileLoc.getLine());
+        column = static_cast<int32_t>(fileLoc.getColumn());
+    }
+    rewriter.create<mlir::func::CallOp>(loc, failFunction(op, rewriter, name),
+        mlir::ValueRange{
+            rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32),
+            rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32)});
 }
 
 struct SweepToLoopsPattern : public mlir::RewritePattern {
@@ -255,18 +274,14 @@ struct SweepToLoopsPattern : public mlir::RewritePattern {
                         loc, rewriter.getF64Type(), llvm::APFloat(0.0));
                     mlir::Value badStep = rewriter.create<mlir::arith::CmpFOp>(
                         loc, mlir::arith::CmpFPredicate::ULE, stepDur, zero);
-                    auto ifOp = rewriter.create<mlir::scf::IfOp>(loc, badStep, /*withElse=*/false);
-                    mlir::OpBuilder::InsertionGuard guard(rewriter);
-                    rewriter.setInsertionPointToStart(ifOp.thenBlock());
-                    int32_t line = 0, column = 0;
-                    if (auto fileLoc = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
-                        line = static_cast<int32_t>(fileLoc.getLine());
-                        column = static_cast<int32_t>(fileLoc.getColumn());
-                    }
-                    rewriter.create<mlir::func::CallOp>(loc, stepFailFunction(op, rewriter),
-                        mlir::ValueRange{
-                            rewriter.create<mlir::arith::ConstantIntOp>(loc, line, 32),
-                            rewriter.create<mlir::arith::ConstantIntOp>(loc, column, 32)});
+                    emitRuntimeCheck(op, rewriter, loc, badStep, "vy_step_fail");
+                }
+                // Sema checks literal epochs; run-time ones need start < end
+                // (also catches NaN), as for literals.
+                {
+                    mlir::Value badOrder = rewriter.create<mlir::arith::CmpFOp>(
+                        loc, mlir::arith::CmpFPredicate::UGE, startEpoch, endEpoch);
+                    emitRuntimeCheck(op, rewriter, loc, badOrder, "vy_timegrid_order_fail");
                 }
 
                 // num_steps = floor(((end - start) / step) + eps) + 1. The slack

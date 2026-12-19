@@ -16,16 +16,14 @@ Author: Praneeth Kodavati
 | Milestone | Date | Status | Deliverables |
 |---|---|---|---|
 | Team formation | Sep 6 | Done | |
-| Whitepaper | end of September | Done | Language design (20% of the grade) |
-| Lexer | Wed Oct 7 | Done | Slides, 2-minute design video, 5-minute demo video, changelog, lines of code per member |
+| Whitepaper | end of September | Done | Language design |
+| Lexer | Wed Oct 7 | Done | Slides, 2-minute design video, 5-minute demo video, changelog |
 | Parser | Thu Oct 15 | Done | Same set |
 | AST construction | Oct 19 (internal) | Done | AST-building parser merged on `main`, `--dump-ast` goldens |
 | Semantic analysis | Tue Oct 27 | Done | Checker, constant folding, AST optimization; changelog with known bugs |
-| Code generation and optimization | originally Tue Nov 3, moved to Fri Nov 20 | Done; open bugs are listed in `docs/CHANGELOG.md` | MLIR generation, `vyoma` dialect, domain passes, lowering, runtime, native binaries |
-| Viva | originally Mon Nov 9, moved to Fri Nov 20 | Scheduled | Two working and two failing example programs, live demo, possible live feature change |
-| Final submission | originally Wed Nov 11, moved to Fri Nov 20 | In progress | Tutorial, reference manual, report, 15-minute video, slides |
-
-On 3 Nov 2026 the code-generation, viva and final dates were merged into a single deadline, Fri Nov 20. Weights: language design 20%, lexer 15%, parser 10%, semantic analysis 30%, code generation and optimization 25%.
+| Code generation and optimization | Fri Nov 20 | Done; open bugs are listed in `docs/CHANGELOG.md` | MLIR generation, `vyoma` dialect, domain passes, lowering, runtime, native binaries |
+| Demo | Fri Nov 20 | Scheduled | Two working and two failing example programs, live demo |
+| Documentation | Fri Nov 20 | In progress | Tutorial, reference manual, report, 15-minute video, slides |
 
 ## 4.3 Stages
 
@@ -78,7 +76,7 @@ The front end is header-only under `src/parser` and `src/semantic`. Generated fi
 
 ## 4.5 Process
 
-* **Authorship:** each member commits their own work under their own name and email; per-member lines of code are graded, and every member must be able to explain every line and implement a small feature live in the viva.
+* **Authorship:** each member commits their own work under their own name and email; per-member authorship is kept in history.
 * **Branches and reviews:** `main` holds the front end and is kept green. Backend work happened on integration branches and feature branches per person, merged by small pull requests with one reviewer. Changes to another member's file went through a pull request that member reviewed.
 * **Tests first:** each rule ID and each optimization has a test that fails before the change and passes after it; `make test` and `make test-all` must pass before merging.
 * **CI:** `.github/workflows/ci.yml` builds the front end, builds the MLIR backend and runs its suites, and runs an AddressSanitizer end-to-end job (section 7).

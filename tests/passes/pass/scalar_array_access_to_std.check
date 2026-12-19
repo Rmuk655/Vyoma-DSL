@@ -1,6 +1,6 @@
 +memref.dim
-+arith.cmpi ult
-+cf.cond_br
++arith.cmpi uge
++scf.if
 +call @vy_bounds_check_fail
 +memref.store
 +memref.load

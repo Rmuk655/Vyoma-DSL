@@ -88,7 +88,7 @@ make test-all    # front end, pass tests, codegen, optimization effects, regress
 
 ## 7.6 Version control and process
 
-The source is on GitHub (`Rmuk655/Vyoma-DSL`). Each member commits their own work under their own name, since per-member authorship and lines of code are graded. Development of the backend happened on the feature branch `feature/vyoma-mlir-codegen`; `main` holds the front end. `build/`, `build-backend/`, `build-asan/` and generated lexer output are git-ignored.
+The source is on GitHub (`Rmuk655/Vyoma-DSL`). Each member commits their own work under their own name, so per-member authorship is visible. Development of the backend happened on the feature branch `feature/vyoma-mlir-codegen`; `main` holds the front end. `build/`, `build-backend/`, `build-asan/` and generated lexer output are git-ignored.
 
 ## 7.7 Clean-clone validation
 

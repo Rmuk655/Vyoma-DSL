@@ -31,6 +31,22 @@ private:
     std::unordered_set<Symbol*> defined_symbols_;
     std::unordered_map<Symbol*, std::size_t> literal_length_;
     std::vector<std::pair<ArrayIndexNode*, Symbol*>> pending_index_checks_;
+    // Matrix shapes known at compile time: rows and columns of an
+    // Array<Array<Double>> variable declared with a literal or a matrix
+    // expression of known shape (columns 0: rows of different lengths).
+    std::unordered_map<Symbol*, std::pair<std::size_t, std::size_t>> matrix_shape_;
+    // Variables whose shape may change: assigned whole or by row, passed to a
+    // function, or copied into another variable.
+    std::unordered_set<Symbol*> matrix_shape_unknown_;
+    // Variables a recorded shape was computed from (`let b = a.transpose()`).
+    std::unordered_map<Symbol*, std::vector<Symbol*>> matrix_shape_sources_;
+    struct PendingMatrixCheck {
+        int line;
+        int col;
+        std::string message;
+        std::vector<Symbol*> symbols;
+    };
+    std::vector<PendingMatrixCheck> pending_matrix_checks_;
     std::string current_decl_var_name_ = "";
     std::unordered_map<VarDeclNode*, Symbol*> declared_vars_;
     std::unordered_set<VarDeclNode*> top_level_declarations_;
@@ -119,6 +135,86 @@ private:
             if (row->elements.size() != cols) return false;
         }
         return cols != 0;
+    }
+
+    // Rows of an Array<Array<Double>> literal; columns 0 when the rows have
+    // different lengths.
+    static bool literal_matrix_rows(const ExprNode* node, std::size_t& rows, std::size_t& cols) {
+        auto matrix = dynamic_cast<const ArrayLiteralNode*>(node);
+        if (!matrix || matrix->elements.empty()) return false;
+        for (const auto* row_expr : matrix->elements)
+            if (!dynamic_cast<const ArrayLiteralNode*>(row_expr)) return false;
+        if (literal_matrix_shape(node, rows, cols)) return true;
+        rows = matrix->elements.size();
+        cols = 0;
+        return true;
+    }
+
+    // Shape of a matrix expression when it is known at compile time: a
+    // literal, a variable with a recorded shape, or transpose/inverse/mult of
+    // those. `symbols` collects the variables the answer depends on.
+    bool static_matrix_shape(const ExprNode* node, std::size_t& rows, std::size_t& cols,
+                             std::vector<Symbol*>& symbols) {
+        if (literal_matrix_rows(node, rows, cols)) return true;
+        if (auto id = dynamic_cast<const IdentifierNode*>(node)) {
+            Symbol* sym = symtab_.lookup(id->name);
+            auto known = sym ? matrix_shape_.find(sym) : matrix_shape_.end();
+            if (known == matrix_shape_.end()) return false;
+            rows = known->second.first;
+            cols = known->second.second;
+            symbols.push_back(sym);
+            const auto& sources = matrix_shape_sources_[sym];
+            symbols.insert(symbols.end(), sources.begin(), sources.end());
+            return true;
+        }
+        auto call = dynamic_cast<const MethodCallNode*>(node);
+        if (!call) return false;
+        std::size_t object_rows = 0, object_cols = 0;
+        if (!static_matrix_shape(call->object, object_rows, object_cols, symbols) ||
+            object_cols == 0)
+            return false;
+        if (call->method_name == "transpose" && call->args.empty()) {
+            rows = object_cols;
+            cols = object_rows;
+            return true;
+        }
+        if (call->method_name == "inverse" && call->args.empty() && object_rows == object_cols) {
+            rows = object_rows;
+            cols = object_cols;
+            return true;
+        }
+        if (call->method_name == "mult" && call->args.size() == 1 && call->args[0]) {
+            std::size_t arg_rows = 0, arg_cols = 0;
+            if (static_matrix_shape(call->args[0]->value, arg_rows, arg_cols, symbols) &&
+                arg_cols != 0 && object_cols == arg_rows) {
+                rows = object_rows;
+                cols = arg_cols;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The variable an array assignment can reshape: `m = ...` or `m[i] = ...`.
+    static bool is_double_matrix(const Type* type) {
+        return type && type->kind == TypeKind::Array && type->elem_type &&
+               type->elem_type->kind == TypeKind::Array && type->elem_type->elem_type &&
+               type->elem_type->elem_type->kind == TypeKind::Double;
+    }
+
+    // A matrix variable handed to other code (call argument, `x = m`) may be
+    // reshaped there.
+    void matrix_escapes(const ExprNode* node) {
+        if (phase_ != Phase::Type) return;
+        if (auto id = dynamic_cast<const IdentifierNode*>(node))
+            if (Symbol* sym = symtab_.lookup(id->name)) matrix_shape_unknown_.insert(sym);
+    }
+
+    static const IdentifierNode* reshaped_array(const ExprNode* lvalue) {
+        if (auto id = dynamic_cast<const IdentifierNode*>(lvalue)) return id;
+        if (auto index = dynamic_cast<const ArrayIndexNode*>(lvalue))
+            return dynamic_cast<const IdentifierNode*>(index->array_obj);
+        return nullptr;
     }
 
     static bool epoch_literal(const ExprNode* node, std::string& value) {
@@ -278,6 +374,14 @@ public:
             }
         }
         pending_index_checks_.clear();
+        // A shape taken from a variable holds only if nothing can change it.
+        for (const auto& check : pending_matrix_checks_) {
+            bool shape_holds = true;
+            for (Symbol* sym : check.symbols)
+                if (matrix_shape_unknown_.count(sym)) shape_holds = false;
+            if (shape_holds) diag_.error(check.line, check.col, check.message);
+        }
+        pending_matrix_checks_.clear();
         phase_ = Phase::Type;
         run_annotation_pass(root);
         return !diag_.has_errors();
@@ -376,6 +480,18 @@ public:
             if (phase_ == Phase::Type && init_literal && decl_type->kind == TypeKind::Array) {
                 literal_length_[node->resolved_symbol] = init_literal->elements.size();
             }
+            std::size_t rows = 0, cols = 0;
+            std::vector<Symbol*> sources;
+            if (phase_ == Phase::Type && is_double_matrix(decl_type) &&
+                static_matrix_shape(node->initializer, rows, cols, sources)) {
+                matrix_shape_[node->resolved_symbol] = {rows, cols};
+                matrix_shape_sources_[node->resolved_symbol] = sources;
+                // `let b = a` shares a's rows: a change to either reshapes both.
+                if (dynamic_cast<IdentifierNode*>(node->initializer)) {
+                    matrix_shape_unknown_.insert(node->resolved_symbol);
+                    for (Symbol* source : sources) matrix_shape_unknown_.insert(source);
+                }
+            }
         }
     }
 
@@ -403,6 +519,12 @@ public:
             return;
         }
         if (!node->lvalue) return;
+
+        if (phase_ == Phase::Type) {
+            if (auto target = reshaped_array(node->lvalue))
+                if (Symbol* sym = symtab_.lookup(target->name)) matrix_shape_unknown_.insert(sym);
+            matrix_escapes(node->rvalue);
+        }
 
         // Check lvalue validity (S-A1)
         bool valid_lvalue = false;
@@ -447,8 +569,12 @@ public:
                 } else if (obj_t->kind == TypeKind::FOV) {
                     diag_.error(node->line, node->col, "cannot assign to read-only attribute '" + attr->field + "' of FOV");
                 } else if ((obj_t->kind == TypeKind::Constellation || obj_t->kind == TypeKind::GroundNetwork) &&
-                           attr->field == "size") {
-                    diag_.error(node->line, node->col, "cannot assign to read-only collection attribute 'size'");
+                           (attr->field == "size" || attr->field == "label")) {
+                    diag_.error(node->line, node->col, "cannot assign to read-only collection attribute '" + attr->field + "'");
+                } else if ((obj_t->kind == TypeKind::Satellite || obj_t->kind == TypeKind::Target ||
+                            is_ground_asset_kind(obj_t->kind)) && attr->field == "label") {
+                    diag_.error(node->line, node->col, "cannot assign to read-only attribute 'label' of " +
+                                obj_t->to_string());
                 }
             }
             }
@@ -1006,10 +1132,7 @@ public:
             if (field == "mass" || field == "drag_coefficient") { set_type(node, types_.double_type()); return; }
             if (field == "primary_sensor") { set_type(node, types_.sensor_type()); return; }
             if (field == "attitude") { set_type(node, types_.attitudelaw_type()); return; }
-            if (field == "label") { 
-                diag_.error(node->line, node->col, "reading the 'label' field is not supported in the compiler");
-                set_type(node, types_.error_type()); return; 
-            }
+            if (field == "label") { set_type(node, types_.string_type()); return; }
         }
 
         // GroundStation
@@ -1018,25 +1141,28 @@ public:
                 set_type(node, types_.angle_type()); return;
             }
             if (field == "altitude") { set_type(node, types_.distance_type()); return; }
-            if (field == "label") { 
-                diag_.error(node->line, node->col, "reading the 'label' field is not supported in the compiler");
-                set_type(node, types_.error_type()); return; 
-            }
+            if (field == "label") { set_type(node, types_.string_type()); return; }
         }
 
         // Target
         if (ot->kind == TypeKind::Target) {
             if (field == "latitude" || field == "longitude") { set_type(node, types_.angle_type()); return; }
             if (field == "altitude") { set_type(node, types_.distance_type()); return; }
-            if (field == "label") { 
-                diag_.error(node->line, node->col, "reading the 'label' field is not supported in the compiler");
-                set_type(node, types_.error_type()); return; 
-            }
+            if (field == "label") { set_type(node, types_.string_type()); return; }
         }
 
         // Collections size
         if (ot->kind == TypeKind::Constellation || ot->kind == TypeKind::GroundNetwork) {
             if (field == "size") { set_type(node, types_.int_type()); return; }
+            // Whitepaper 2.4: label defaults to the variable name.
+            if (field == "label") {
+                if (!dynamic_cast<IdentifierNode*>(node->object)) {
+                    diag_.error(node->line, node->col,
+                                "'label' of a collection needs a named variable");
+                    set_type(node, types_.error_type()); return;
+                }
+                set_type(node, types_.string_type()); return;
+            }
         }
 
         // Orbit
@@ -1074,8 +1200,14 @@ public:
         node->object->accept(this);
         const Type* ot = get_type(node->object);
 
+        const bool matrix_method = node->method_name == "transpose" ||
+                                   node->method_name == "inverse" ||
+                                   node->method_name == "det" || node->method_name == "mult";
         for (auto arg : node->args) {
-            if (arg && arg->value) arg->value->accept(this);
+            if (arg && arg->value) {
+                arg->value->accept(this);
+                if (!matrix_method) matrix_escapes(arg->value);
+            }
         }
 
         if (ot->is_error()) {
@@ -1150,7 +1282,7 @@ public:
             if (method == "in_frame") {
                 if (argc < 1 || argc > 3) {
                     diag_.error(node->line, node->col,
-                                "in_frame() expects a target Frame, optional AttitudeLaw and optional Epoch");
+                                "in_frame() expects a target Frame, then a GroundStation or Target, an AttitudeLaw or an Epoch as the conversion needs");
                     set_type(node, types_.error_type());
                     return;
                 }
@@ -1168,56 +1300,65 @@ public:
                     set_type(node, types_.error_type());
                     return;
                 }
-                if (target != FrameKind::ECEF && target != FrameKind::ENU) {
-                    diag_.error(node->line, node->col, "in_frame() only supports ECI to ECEF and ECEF to ENU");
+                const FrameKind source = ot->frame;
+                if (source != FrameKind::ECI && source != FrameKind::ECEF &&
+                    source != FrameKind::ENU) {
+                    diag_.error(node->line, node->col,
+                                "in_frame() needs a SpatialVector in Frame::ECI, Frame::ECEF or Frame::ENU, got '" +
+                                ot->to_string() + "'");
                     set_type(node, types_.error_type());
                     return;
                 }
-                if (target == FrameKind::ECEF && ot->frame != FrameKind::ECI) {
-                    diag_.error(node->line, node->col, "in_frame(Frame::ECEF) requires a SpatialVector<Frame::ECI>");
-                    set_type(node, types_.error_type());
-                    return;
-                }
-                if (target == FrameKind::ENU) {
-                    // v.in_frame(Frame::ENU, ground_target): offset from the asset in its local axes
-                    if (argc != 2) {
+                // Arguments after the target frame, in order: a GroundStation or
+                // Target when exactly one side is ENU, an AttitudeLaw (accepted only
+                // by ECI to ECEF), and an Epoch when exactly one side is ECI.
+                const bool needs_station = (source == FrameKind::ENU) != (target == FrameKind::ENU);
+                const bool needs_epoch = (source == FrameKind::ECI) != (target == FrameKind::ECI);
+                const std::string conversion =
+                    frame_to_string(source) + "-to-" + frame_to_string(target);
+                size_t next = 1;
+                if (needs_station) {
+                    const std::string form = target == FrameKind::ENU
+                        ? "in_frame(Frame::ENU, ...)"
+                        : conversion + " in_frame()";
+                    if (next >= argc) {
                         diag_.error(node->line, node->col,
-                                    "in_frame(Frame::ENU, ...) expects a GroundStation or Target as its second argument");
+                                    form + " expects a GroundStation or Target as its second argument");
                     } else {
-                        const Type* anchor = get_type(node->args[1]->value);
+                        const Type* anchor = get_type(node->args[next]->value);
                         if (!is_ground_asset_kind(anchor->kind) && !anchor->is_error()) {
                             diag_.error(node->line, node->col,
-                                        "second argument to in_frame(Frame::ENU, ...) must be GroundStation or Target, got '" +
+                                        "second argument to " + form +
+                                        " must be GroundStation or Target, got '" +
                                         anchor->to_string() + "'");
                         }
+                        ++next;
                     }
-                    if (ot->frame != FrameKind::ECEF) {
-                        diag_.error(node->line, node->col,
-                                    "in_frame(Frame::ENU, ...) requires a SpatialVector<Frame::ECEF>, got '" +
-                                    ot->to_string() + "'");
-                    }
-                    set_type(node, types_.get_spatial_vector(FrameKind::ENU));
-                    return;
                 }
-                if (argc == 2 && get_type(node->args[1]->value)->kind != TypeKind::Epoch &&
-                    get_type(node->args[1]->value)->kind != TypeKind::AttitudeLaw) {
+                if (next < argc && get_type(node->args[next]->value)->kind == TypeKind::AttitudeLaw) {
+                    if (source != FrameKind::ECI || target != FrameKind::ECEF) {
+                        diag_.error(node->line, node->col,
+                                    "an AttitudeLaw argument is accepted only by the ECI-to-ECEF in_frame() conversion");
+                    }
+                    ++next;
+                }
+                if (needs_epoch) {
+                    if (next >= argc) {
+                        diag_.error(node->line, node->col,
+                                    conversion + " in_frame() conversion requires an Epoch argument");
+                    } else {
+                        const Type* epoch = get_type(node->args[next]->value);
+                        if (epoch->kind != TypeKind::Epoch && !epoch->is_error()) {
+                            diag_.error(node->line, node->col,
+                                        "argument " + std::to_string(next + 1) + " to " + conversion +
+                                        " in_frame() must be Epoch, got '" + epoch->to_string() + "'");
+                        }
+                        ++next;
+                    }
+                }
+                if (next < argc) {
                     diag_.error(node->line, node->col,
-                                "second argument to in_frame() must be AttitudeLaw or Epoch");
-                }
-                if (argc == 3) {
-                    if (get_type(node->args[1]->value)->kind != TypeKind::AttitudeLaw) {
-                        diag_.error(node->line, node->col,
-                                    "second argument to in_frame() must be AttitudeLaw");
-                    }
-                    if (get_type(node->args[2]->value)->kind != TypeKind::Epoch) {
-                        diag_.error(node->line, node->col,
-                                    "third argument to in_frame() must be Epoch");
-                    }
-                }
-                if (argc == 1 ||
-                    (argc == 2 && get_type(node->args[1]->value)->kind == TypeKind::AttitudeLaw)) {
-                    diag_.error(node->line, node->col,
-                                "ECI-to-ECEF in_frame() conversion requires an Epoch argument");
+                                "too many arguments to in_frame() for the " + conversion + " conversion");
                 }
                 set_type(node, types_.get_spatial_vector(target));
                 return;
@@ -1261,18 +1402,37 @@ public:
                 return;
             }
             std::size_t rows = 0, cols = 0;
-            const bool known_shape = literal_matrix_shape(node->object, rows, cols);
+            std::vector<Symbol*> shape_symbols;
+            bool known_shape = static_matrix_shape(node->object, rows, cols, shape_symbols);
+            // A shape that depends on variables is confirmed after all phases,
+            // once every assignment to them has been seen.
+            auto shape_error = [&](const std::string& message, const std::vector<Symbol*>& symbols) {
+                if (symbols.empty()) {
+                    diag_.error(node->line, node->col, message);
+                } else if (phase_ == Phase::Type &&
+                           std::none_of(pending_matrix_checks_.begin(), pending_matrix_checks_.end(),
+                                        [&](const PendingMatrixCheck& check) {
+                                            return check.line == node->line && check.col == node->col;
+                                        })) {
+                    pending_matrix_checks_.push_back({node->line, node->col, message, symbols});
+                }
+            };
+            if (known_shape && cols == 0) {
+                shape_error(method + "() requires a matrix whose rows all have the same length",
+                            shape_symbols);
+                known_shape = false;
+            }
             if (method == "transpose" || method == "inverse") {
                 if (argc != 0) diag_.error(node->line, node->col, method + "() takes 0 arguments");
                 if (method == "inverse" && known_shape && rows != cols)
-                    diag_.error(node->line, node->col, "inverse() requires a square matrix");
+                    shape_error("inverse() requires a square matrix", shape_symbols);
                 set_type(node, ot);
                 return;
             }
             if (method == "det") {
                 if (argc != 0) diag_.error(node->line, node->col, "det() takes 0 arguments");
                 if (known_shape && rows != cols)
-                    diag_.error(node->line, node->col, "det() requires a square matrix");
+                    shape_error("det() requires a square matrix", shape_symbols);
                 set_type(node, types_.double_type());
                 return;
             }
@@ -1284,6 +1444,8 @@ public:
                 }
                 const Type* arg = get_type(node->args[0]->value);
                 if (arg->kind == TypeKind::SpatialVector) {
+                    if (known_shape && (rows != 3 || cols != 3))
+                        shape_error("mult() with a SpatialVector requires a 3x3 matrix", shape_symbols);
                     set_type(node, arg);
                     return;
                 }
@@ -1297,12 +1459,18 @@ public:
                     return;
                 }
                 std::size_t arg_rows = 0, arg_cols = 0;
-                if (known_shape && literal_matrix_shape(node->args[0]->value, arg_rows, arg_cols) &&
-                    cols != arg_rows) {
-                    diag_.error(node->line, node->col,
-                                "matrix dimensions are incompatible for mult()");
-                    set_type(node, types_.error_type());
-                    return;
+                std::vector<Symbol*> arg_symbols = shape_symbols;
+                const bool known_arg =
+                    static_matrix_shape(node->args[0]->value, arg_rows, arg_cols, arg_symbols);
+                if (known_arg && arg_cols == 0) {
+                    shape_error("mult() requires a matrix whose rows all have the same length",
+                                arg_symbols);
+                } else if (known_shape && known_arg && cols != arg_rows) {
+                    shape_error("matrix dimensions are incompatible for mult()", arg_symbols);
+                    if (arg_symbols.empty()) {
+                        set_type(node, types_.error_type());
+                        return;
+                    }
                 }
                 set_type(node, ot);
                 return;
@@ -1339,7 +1507,10 @@ public:
         }
 
         for (auto arg : node->args) {
-            if (arg && arg->value) arg->value->accept(this);
+            if (arg && arg->value) {
+                arg->value->accept(this);
+                matrix_escapes(arg->value);
+            }
         }
 
         if (func_name == "print") {

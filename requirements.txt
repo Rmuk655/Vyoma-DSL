@@ -1,5 +1,6 @@
 # Vyoma build requirements (Ubuntu 24.04 / WSL2). These are system packages, not pip packages.
-# Install everything:   sudo apt install $(grep -vE '^\s*#|^\s*$' requirements.txt | awk '{print $1}')
+# Install everything:   ./setup.sh   (apt packages, then the "run:" scripts at the end)
+# apt packages only:    sudo apt install $(grep -vE '^\s*#|^\s*$|run:' requirements.txt | awk '{print $1}')
 # Check what is missing: scripts/check-requirements.sh      (or: make check-tools)
 
 # --- front end (lexer, parser, AST, semantic analysis) ---
@@ -19,3 +20,10 @@ llvm-21-tools      # FileCheck-21, llc-21 (test tools)
 # --- optional ---
 ninja-build        # faster builds
 libomp-21-dev      # OpenMP, only for the parallel sweep (optimization tier 3)
+
+# --- NASA GMAT runtime libraries (GMAT is only for the GMAT comparison runs) ---
+libexpat1          # XML parser used by GmatConsole
+libpython3.12t64   # GMAT Python interface plugin (Ubuntu 24.04 name)
+
+# --- not apt packages: setup.sh runs the script after "run:" for each of these lines ---
+gmat               # NASA GMAT R2025a (~400 MB, ~/gmatwork/ex), only for the GMAT comparison runs. run: scripts/get-gmat.sh

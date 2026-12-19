@@ -15,8 +15,10 @@ def generate_program(num_sats=24, num_stations=5, num_steps=60):
 
     stn_names = []
     for g in range(num_stations):
-        lat = 10.0 + (g * 12.0)
-        lon = -50.0 + (g * 30.0)
+        # Wrap so latitude stays in [10, 90) and longitude in [-50, 180);
+        # stations 0-6 keep their earlier coordinates.
+        lat = 10.0 + (g * 12.0) % 80.0
+        lon = -50.0 + (g * 30.0) % 230.0
         name = f"stn_{g}"
         stn_names.append(name)
         lines.append(f"GroundStation {name} = GroundStation {{")

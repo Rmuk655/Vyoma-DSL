@@ -104,5 +104,3 @@ Section 9 gives the conclusions and lessons learned, and section 10 lists the
 source code.
 
 ## 1.6 Team
-
-Team CGPA (declared as the course asks): max 9.35, min 7.00, average 8.44.

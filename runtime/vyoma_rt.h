@@ -25,6 +25,15 @@ void vy_div_zero(int32_t line, int32_t col);
 void vy_array_size_fail(int64_t size, int32_t line, int32_t col);
 void vy_zero_vector_fail(int32_t line, int32_t col);
 void vy_step_fail(int32_t line, int32_t col);
+void vy_eccentricity_fail(int32_t line, int32_t col);
+void vy_frame_matrix(double t, double* out);
+void vy_eop_set_path(const char* path);
+void vy_ground_angle_check(int64_t field, double radians, int32_t line, int32_t col);
+void vy_int_overflow_fail(int32_t line, int32_t col);
+double vy_label_intern(const char* p, int64_t len);
+const char* vy_label_ptr(double id);
+int64_t vy_label_len(double id);
+void vy_timegrid_order_fail(int32_t line, int32_t col);
 int64_t vy_orbit_propagate_count(double start, double duration, double step,
                                  double semi_major_axis, double eccentricity);
 void vy_matrix_dimension_fail(int64_t expected, int64_t actual);
